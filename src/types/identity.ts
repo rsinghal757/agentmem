@@ -5,7 +5,7 @@ export interface IdentityRecord {
 }
 
 /**
- * Authentication / identity resolution (Clerk today; Nostr signers in a later PR).
+ * Authentication / identity resolution (Clerk default on hosted; Nostr via {@link NostrIdentityProvider}).
  */
 export interface IdentityProvider {
   readonly id: string;

@@ -1,3 +1,4 @@
+import { ensureSearchDocsObjectStore } from "@/lib/vault/idb-schema";
 import { vaultStorageKey } from "@/lib/vault/storage-keys";
 import type { VaultSearchDocument, VaultSearchIndex } from "./types";
 
@@ -82,9 +83,7 @@ export class IndexedDbVaultSearchIndex implements VaultSearchIndex {
   }
 }
 
+/** @deprecated Prefer {@link runVaultIdbUpgrade} during database open. */
 export function ensureSearchIndexStore(db: IDBDatabase): void {
-  if (!db.objectStoreNames.contains(VAULT_SEARCH_IDB_STORE)) {
-    const store = db.createObjectStore(VAULT_SEARCH_IDB_STORE, { keyPath: "key" });
-    store.createIndex("by_user", "userId", { unique: false });
-  }
+  ensureSearchDocsObjectStore(db, null);
 }

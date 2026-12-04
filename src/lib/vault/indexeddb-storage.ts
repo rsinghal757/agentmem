@@ -1,17 +1,22 @@
 import type { VaultStorage } from "@/types/vault";
-import {
-  ensureSearchIndexStore,
-  IndexedDbVaultSearchIndex,
-} from "@/lib/vault/retrieval/indexeddb-search-index";
+import { IndexedDbVaultSearchIndex } from "@/lib/vault/retrieval/indexeddb-search-index";
 import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { upsertSearchDocument } from "@/lib/vault/retrieval/index-sync";
 import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
+import {
+  runVaultIdbUpgrade,
+  VAULT_IDB_NAME,
+  VAULT_IDB_STORE,
+  VAULT_IDB_VERSION,
+} from "./idb-schema";
 import { normalizeVaultPath } from "./paths";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 
-export const VAULT_IDB_NAME = "agentmem-vault";
-export const VAULT_IDB_VERSION = 2;
-export const VAULT_IDB_STORE = "notes";
+export {
+  VAULT_IDB_NAME,
+  VAULT_IDB_VERSION,
+  VAULT_IDB_STORE,
+} from "./idb-schema";
 
 export interface VaultNoteRecord {
   key: string;
@@ -82,16 +87,10 @@ export class IndexedDbVaultStorage implements VaultStorage {
     if (!this.dbPromise) {
       this.dbPromise = new Promise((resolve, reject) => {
         const request = this.factory.open(VAULT_IDB_NAME, VAULT_IDB_VERSION);
-        request.onupgradeneeded = () => {
+        request.onupgradeneeded = (event) => {
           const db = request.result;
-          if (!db.objectStoreNames.contains(VAULT_IDB_STORE)) {
-            const store = db.createObjectStore(VAULT_IDB_STORE, { keyPath: "key" });
-            store.createIndex("by_user", "userId", { unique: false });
-            store.createIndex("by_user_updated", ["userId", "updatedAt"], {
-              unique: false,
-            });
-          }
-          ensureSearchIndexStore(db);
+          const oldVersion = event.oldVersion;
+          runVaultIdbUpgrade(db, request.transaction, oldVersion);
         };
         request.onsuccess = () => resolve(request.result);
         request.onerror = () =>
