@@ -14,6 +14,7 @@ import {
   type VaultPersistenceMode,
 } from "@/lib/vault/client/mode";
 import { getVaultEditGuard } from "@/lib/vault/client/vault-edit-guard";
+import { isAgentChatStreamActive } from "@/lib/agent/agent-chat-stream-lock";
 import {
   VaultModeContext,
   type VaultModeContextValue,
@@ -56,6 +57,12 @@ export function VaultModeProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (next === mode) {
+      return;
+    }
+    if (isAgentChatStreamActive()) {
+      window.alert(
+        "Wait for the agent to finish its current response before switching vault mode.",
+      );
       return;
     }
     const canSwitch = await resolveEditGuardBeforeVaultChange();

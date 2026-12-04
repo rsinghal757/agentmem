@@ -23,7 +23,7 @@ describe("createVaultTools encryption policy", () => {
   });
 
   test("vault_write rejects plaintext when policy enabled", async () => {
-    const tools = createVaultTools(userId, policy);
+    const tools = createVaultTools(userId, { storage: policy });
     const result = (await tools.vault_write.execute!(
       { path: "note.md", content: "# Plain", reason: "test" },
       { toolCallId: "1", messages: [] },
@@ -42,7 +42,7 @@ describe("createVaultTools encryption policy", () => {
       plaintext: "# From\n\nBody",
     });
     await inner.write(userId, "from.md", envelope);
-    const tools = createVaultTools(userId, policy);
+    const tools = createVaultTools(userId, { storage: policy });
     const result = (await tools.vault_link.execute!(
       {
         fromPath: "from.md",
@@ -65,7 +65,7 @@ describe("createVaultTools encryption policy", () => {
       plaintext: "# Secret",
     });
     await inner.write(userId, "secret.md", envelope);
-    const tools = createVaultTools(userId, policy);
+    const tools = createVaultTools(userId, { storage: policy });
     const result = (await tools.vault_read.execute!(
       { path: "secret.md" },
       { toolCallId: "3", messages: [] },

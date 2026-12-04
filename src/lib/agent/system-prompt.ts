@@ -1,16 +1,27 @@
 import type { VaultStorage } from "@/types/vault";
-import { getVaultStorage } from "../vault/storage";
+import { getPolicyVaultStorage } from "../vault/storage";
+
+export interface BuildVaultSystemPromptOptions {
+  /** When set, skips storage reads (local vault sends _core.md from the browser). */
+  coreContextOverride?: string;
+}
 
 /** Build agent instructions using the user's own markdown vault as context. */
 export async function buildVaultSystemPrompt(
   userId: string,
-  storage: VaultStorage = getVaultStorage(),
+  storage?: VaultStorage,
+  options?: BuildVaultSystemPromptOptions,
 ): Promise<string> {
   let coreContext = "";
-  try {
-    coreContext = (await storage.read(userId, "_core.md")) || "";
-  } catch {
-    coreContext = "";
+  if (options?.coreContextOverride !== undefined) {
+    coreContext = options.coreContextOverride;
+  } else {
+    const resolvedStorage = storage ?? getPolicyVaultStorage(userId);
+    try {
+      coreContext = (await resolvedStorage.read(userId, "_core.md")) || "";
+    } catch {
+      coreContext = "";
+    }
   }
   const today = new Date().toISOString().split("T")[0];
   const timestamp = new Date().toISOString();
@@ -65,9 +76,8 @@ Content here...
 ## Core Vault Context
 ${coreContext || "No _core.md context exists yet. Create it when you learn durable facts or preferences about the user."}
 
-## Important Guidelines
-- Search before creating a note to avoid duplicates.
-- Briefly mention note changes in the response.
-- Build the graph proactively when a connection is genuinely useful.
-- Keep responses conversational and focused while maintaining the vault in the background.`;
+## Guidelines
+- Use vault tools to search, read, write, link, and list notes.
+- When you create or update notes, include complete frontmatter.
+- Be concise in chat; put durable knowledge in the vault.`;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport } from "ai";
+import { DefaultChatTransport, type UIMessage } from "ai";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -19,7 +19,17 @@ import {
 import { Message } from "@/components/chat/Message";
 import { Button } from "@/components/ui/button";
 import { useVaultMode } from "@/components/workspace/VaultModeProvider";
-import { LOCAL_VAULT_AGENT_NOTICE } from "@/lib/vault/client/mode";
+import {
+  LOCAL_VAULT_AGENT_NOTICE,
+  type VaultPersistenceMode,
+} from "@/lib/vault/client/mode";
+import { setAgentChatStreamActive } from "@/lib/agent/agent-chat-stream-lock";
+import { shouldAutoSubmitLocalToolContinuation } from "@/lib/agent/local-tool-continuation";
+import { buildChatTransportRequestBody } from "@/lib/agent/agent-chat-request";
+import {
+  applyMaxAgentStepsFromPayload,
+  applyMaxAgentStepsFromResponse,
+} from "@/lib/agent/agent-step-budget-client";
 import { cn, DEFAULT_THREAD_ID } from "@/lib/utils";
 import {
   collectUnsavedHistoryMessages,
@@ -34,6 +44,8 @@ import {
   type InferenceGatePayload,
 } from "@/lib/inference/chat-consent";
 import { InferenceConsentPrompt } from "@/components/workspace/InferenceConsentPrompt";
+import { createClientVaultToolOnToolCall } from "@/lib/agent/client-vault-tool-handler";
+import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 
 type ThreadSummary = {
   id: string;
@@ -49,7 +61,7 @@ const OPENERS = [
 ];
 
 export function AgentDock({ onClose }: { onClose?: () => void }) {
-  const { mode: vaultMode } = useVaultMode();
+  const { mode: vaultMode, userId, vaultCacheKey } = useVaultMode();
   const pathname = usePathname();
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [activeThreadId, setActiveThreadId] = useState(DEFAULT_THREAD_ID);
@@ -62,13 +74,33 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   const setInferenceGateRef = useRef(setInferenceGate);
   setInferenceGateRef.current = setInferenceGate;
 
+  const activeChatVaultModeRef = useRef<VaultPersistenceMode>("hosted");
+
   const transport = useMemo(
     () =>
       new DefaultChatTransport({
         api: "/api/chat",
-        body: () => ({ threadId: activeThreadId, vaultMode }),
+        prepareSendMessagesRequest: async ({ messages: outgoingMessages, body }) => {
+          const modeForRequest = vaultMode;
+          activeChatVaultModeRef.current = modeForRequest;
+          let localVaultContext: string | undefined;
+          if (modeForRequest === "local" && userId) {
+            localVaultContext =
+              (await getClientVaultStorage().read(userId, "_core.md")) || "";
+          }
+          return {
+            body: buildChatTransportRequestBody({
+              outgoingMessages,
+              threadId: activeThreadId,
+              vaultMode: modeForRequest,
+              localVaultContext,
+              baseBody: body,
+            }),
+          };
+        },
         fetch: (async (url, init) => {
           const response = await fetch(url, init);
+          applyMaxAgentStepsFromResponse(response);
           const gate = await inferenceGateFromResponse(response);
           if (gate) {
             setInferenceGateRef.current(gate);
@@ -78,12 +110,62 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           return response;
         }) as typeof fetch,
       }),
-    [activeThreadId, vaultMode],
+    [activeThreadId, vaultMode, userId],
   );
 
-  const { messages, setMessages, sendMessage, status, error } = useChat({
-    transport,
-  });
+  const addToolOutputRef = useRef<
+    | ((
+        options:
+          | {
+              state?: "output-available";
+              tool: string;
+              toolCallId: string;
+              output: unknown;
+            }
+          | {
+              state: "output-error";
+              tool: string;
+              toolCallId: string;
+              errorText: string;
+            },
+      ) => void)
+    | null
+  >(null);
+
+  const onLocalVaultToolCall = useMemo(
+    () =>
+      createClientVaultToolOnToolCall({
+        userId,
+        vaultCacheKey,
+        getRequestVaultMode: () => activeChatVaultModeRef.current,
+        addToolOutput: (...args) => {
+          void addToolOutputRef.current?.(...args);
+        },
+      }),
+    [userId, vaultCacheKey],
+  );
+
+  const sendAutomaticallyWhen = useCallback(
+    ({ messages: chatMessages }: { messages: UIMessage[] }) =>
+      shouldAutoSubmitLocalToolContinuation(
+        activeChatVaultModeRef.current,
+        chatMessages,
+      ),
+    [],
+  );
+
+  const { messages, setMessages, sendMessage, status, error, addToolOutput } =
+    useChat({
+      transport,
+      onToolCall: onLocalVaultToolCall,
+      sendAutomaticallyWhen,
+    });
+
+  addToolOutputRef.current = addToolOutput;
+
+  useEffect(() => {
+    setAgentChatStreamActive(status === "streaming" || status === "submitted");
+  }, [status]);
 
   const streamRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -158,14 +240,19 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   useEffect(() => {
     const params = new URLSearchParams({ vaultMode });
     fetch(`/api/inference/status?${params}`)
-      .then((res) => res.json())
+      .then((res) => {
+        applyMaxAgentStepsFromResponse(res);
+        return res.json();
+      })
       .then(
         (data: {
           allowed?: boolean;
           error?: string;
           message?: string;
           settingsUrl?: string;
+          maxAgentStepsPerTurn?: number;
         }) => {
+          applyMaxAgentStepsFromPayload(data);
           if (data.allowed) {
             setInferenceGate(null);
             return;
@@ -185,8 +272,12 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     }
     const params = new URLSearchParams({ vaultMode });
     fetch(`/api/inference/status?${params}`)
-      .then((res) => res.json())
+      .then((res) => {
+        applyMaxAgentStepsFromResponse(res);
+        return res.json();
+      })
       .then((data) => {
+        applyMaxAgentStepsFromPayload(data);
         const gate = inferenceGateFromStatusPayload(data);
         if (gate) {
           setInferenceGate(gate);

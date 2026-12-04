@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-04 (PR 08 encryption in progress; PR 07 merged #63 → `dev`; PR 05 #64; PR 12 #62)
+**Last updated**: 2026-12-04 (PR 13 merged → `dev`; PR 08 encryption in progress; PR 07 merged #63; PR 05 #64; PR 12 #62)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -17,7 +17,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | 2 Local-first workspace | **In progress** | PR 04 merged (#60); PR 05 merged (#64) — offline shell + Markdown ZIP import/export; local IndexedDB vault behind `NEXT_PUBLIC_ENABLE_LOCAL_VAULT` |
 | 3 Nostr sync | **In progress** | PR 07 merged (#63); PR 08 — vault key wrap, at-rest + hosted ciphertext |
 | 4 Chutes inference | **In progress** | PR 12 merged (#62) — Chutes provider, catalogue, consent, settings UI; migration `0003_user_inference_settings` |
-| 5 Local agent | Not started | |
+| 5 Local agent | **In progress** | PR 13 merged — client-side vault tool execution (AI SDK `onToolCall`) |
 | 6 Product & migration | Not started | |
 | 7–8 Post-MVP | Not started | |
 
@@ -29,7 +29,7 @@ Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 |---------|------|----------------|
 | `bun run typecheck` | 0 | Clean |
 | `bun run lint` | 0 | Clean |
-| `bun test` | 0 | 247 tests (incl. crypto: wrap, envelopes, IDB, NIP-44 payload, hosted plaintext guard) |
+| `bun test` | 0 | 270+ tests (crypto, vault tool executors, Nostr identity, chat contracts, inference, PWA) |
 | `bun run build` | 0 | Pass after PR #59 Clerk layout split (`force-dynamic` / client providers) |
 
 Build without Clerk keys was fixed in PR #59; CI supplies test keys via workflow.
@@ -73,7 +73,7 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 ## Next actions
 
 1. Land **PR 08** on `dev`: encryption & key management (`docs/roadmap/08-encryption-key-management.md`).
-2. Continue PR 06 / 09 per `00b-implementation-plan.md`.
+2. Continue PR 06 / 09 / 14 per `00b-implementation-plan.md`.
 
 ## Open PRs
 
