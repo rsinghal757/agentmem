@@ -5,6 +5,8 @@ export type ImportHostedResult = {
   imported: number;
   skipped: number;
   conflicted: number;
+  /** Hosted note differed locally but no unused conflict path could be allocated. */
+  unresolved: number;
 };
 
 export type HostedVaultReader = {
@@ -22,7 +24,12 @@ export async function importHostedVaultIntoLocal(
   hosted: HostedVaultReader = createFetchHostedVaultReader(),
 ): Promise<ImportHostedResult> {
   const files = await hosted.listMarkdownPaths();
-  const result: ImportHostedResult = { imported: 0, skipped: 0, conflicted: 0 };
+  const result: ImportHostedResult = {
+    imported: 0,
+    skipped: 0,
+    conflicted: 0,
+    unresolved: 0,
+  };
 
   for (const path of files) {
     const hostedContent = await hosted.readContent(path);
@@ -44,19 +51,23 @@ export async function importHostedVaultIntoLocal(
       continue;
     }
 
-    const conflictPath = await resolveHostedCopyDestination(
+    const destination = await resolveHostedCopyDestination(
       local,
       userId,
       path,
       hostedContent,
     );
 
-    if (conflictPath === null) {
-      result.skipped += 1;
+    if (destination.action === "skip") {
+      if (destination.reason === "already_imported") {
+        result.skipped += 1;
+      } else {
+        result.unresolved += 1;
+      }
       continue;
     }
 
-    await local.write(userId, conflictPath, hostedContent);
+    await local.write(userId, destination.path, hostedContent);
     result.conflicted += 1;
   }
 
@@ -98,5 +109,10 @@ export function formatImportHostedResult(result: ImportHostedResult): string {
     `${result.skipped} unchanged`,
     `${result.conflicted} hosted cop${result.conflicted === 1 ? "y" : "ies"}`,
   );
+  if (result.unresolved > 0) {
+    parts.push(
+      `${result.unresolved} could not save safely`,
+    );
+  }
   return `Import: ${parts.join(", ")}. Local edits were not overwritten.`;
 }
