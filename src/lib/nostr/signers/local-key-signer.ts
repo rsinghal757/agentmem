@@ -26,6 +26,8 @@ export class LocalKeyNostrSigner implements NostrSigner {
   readonly kind = "local-key" as const;
 
   private secretKey: Uint8Array | null = null;
+  /** True once this signer's key was written to / loaded from storage, so storage is authoritative. */
+  private boundToStorage = false;
 
   constructor(
     private readonly driver: LocalKeyStorageDriver | null = defaultBrowserDriver(),
@@ -49,6 +51,7 @@ export class LocalKeyNostrSigner implements NostrSigner {
         replaceExisting: options.replaceExisting ?? false,
         expectedExistingPubkey: options.expectedExistingPubkey,
       });
+      signer.boundToStorage = true;
     }
     return signer;
   }
@@ -65,6 +68,7 @@ export class LocalKeyNostrSigner implements NostrSigner {
       return false;
     }
     this.secretKey = secretKey;
+    this.boundToStorage = true;
     return true;
   }
 
@@ -75,27 +79,43 @@ export class LocalKeyNostrSigner implements NostrSigner {
     return this.secretKey;
   }
 
+  /**
+   * Secret key for signing/encryption. When this signer is bound to storage, the persisted key
+   * must still be the one in memory (another tab may have replaced or forgotten it).
+   */
+  private requireUsableSecretKey(): Uint8Array {
+    const secretKey = this.requireSecretKey();
+    if (this.boundToStorage && this.driver) {
+      const persistedPubkey = readPersistedPubkeyHexFromStorage(this.driver);
+      if (!persistedPubkey || persistedPubkey !== getPublicKey(secretKey)) {
+        throw new Error("local_key_storage_changed");
+      }
+    }
+    return secretKey;
+  }
+
   async getPublicKey(): Promise<string> {
     return getPublicKey(this.requireSecretKey());
   }
 
   async signEvent(event: EventTemplate): Promise<VerifiedEvent> {
-    return finalizeEvent(event, this.requireSecretKey());
+    return finalizeEvent(event, this.requireUsableSecretKey());
   }
 
   async nip44Encrypt(peerPubkeyHex: string, plaintext: string): Promise<string> {
-    const { encrypt } = nip44WithSecretKey(this.requireSecretKey(), peerPubkeyHex);
+    const { encrypt } = nip44WithSecretKey(this.requireUsableSecretKey(), peerPubkeyHex);
     return encrypt(plaintext);
   }
 
   async nip44Decrypt(peerPubkeyHex: string, ciphertext: string): Promise<string> {
-    const { decrypt } = nip44WithSecretKey(this.requireSecretKey(), peerPubkeyHex);
+    const { decrypt } = nip44WithSecretKey(this.requireUsableSecretKey(), peerPubkeyHex);
     return decrypt(ciphertext);
   }
 
   /** End the in-memory session without deleting the persisted key. */
   async disconnect(): Promise<void> {
     this.secretKey = null;
+    this.boundToStorage = false;
   }
 
   /** Permanently remove the key from browser storage (destructive). */
@@ -106,6 +126,7 @@ export class LocalKeyNostrSigner implements NostrSigner {
       }
     }
     this.secretKey = null;
+    this.boundToStorage = false;
     if (this.driver) {
       clearLocalNostrKeyRecord(this.driver, {
         expectedExistingPubkey: options?.expectedExistingPubkey,

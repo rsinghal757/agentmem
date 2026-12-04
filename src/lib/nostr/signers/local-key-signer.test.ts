@@ -130,4 +130,75 @@ describe("LocalKeyNostrSigner", () => {
     ).rejects.toThrow(/local_key_storage_changed/);
     expect(LocalKeyNostrSigner.hasPersistedKey(driver)).toBe(true);
   });
+
+  describe("use-time guard against drifted storage", () => {
+    const peer = () => getPublicKey(generateSecretKey());
+
+    function persistedSigner(driver: ReturnType<typeof createMemoryDriver>) {
+      return LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
+        persist: true,
+        acknowledgedRisk: true,
+        driver,
+      });
+    }
+
+    const template = () => ({
+      kind: 1,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [],
+      content: "guard",
+    });
+
+    test("sign and encrypt work while storage still matches", async () => {
+      const driver = createMemoryDriver();
+      const signer = persistedSigner(driver);
+      const signed = await signer.signEvent(template());
+      expect(signed.pubkey).toBe(await signer.getPublicKey());
+      const target = peer();
+      const ciphertext = await signer.nip44Encrypt(target, "hi");
+      expect(await signer.nip44Decrypt(target, ciphertext)).toBe("hi");
+    });
+
+    test("rejects signing and nip44 when another tab replaced the stored key", async () => {
+      const driver = createMemoryDriver();
+      const signer = persistedSigner(driver);
+      const pubkey = await signer.getPublicKey();
+      const target = peer();
+      const ciphertext = await signer.nip44Encrypt(target, "hi");
+      driver.raw.clear();
+      writeLocalNostrKeyRecord(driver, generateSecretKey(), true);
+
+      await expect(signer.signEvent(template())).rejects.toThrow(/local_key_storage_changed/);
+      await expect(signer.nip44Encrypt(target, "hi")).rejects.toThrow(/local_key_storage_changed/);
+      await expect(signer.nip44Decrypt(target, ciphertext)).rejects.toThrow(
+        /local_key_storage_changed/,
+      );
+      // Reading the in-memory pubkey stays available so UIs can reconcile.
+      expect(await signer.getPublicKey()).toBe(pubkey);
+    });
+
+    test("rejects signing when another tab forgot the stored key", async () => {
+      const driver = createMemoryDriver();
+      const signer = persistedSigner(driver);
+      driver.raw.clear();
+      await expect(signer.signEvent(template())).rejects.toThrow(/local_key_storage_changed/);
+    });
+
+    test("signer loaded from storage is guarded too", async () => {
+      const driver = createMemoryDriver();
+      writeLocalNostrKeyRecord(driver, generateSecretKey(), true);
+      const signer = new LocalKeyNostrSigner(driver);
+      expect(await signer.loadFromStorage()).toBe(true);
+      driver.raw.clear();
+      writeLocalNostrKeyRecord(driver, generateSecretKey(), true);
+      await expect(signer.signEvent(template())).rejects.toThrow(/local_key_storage_changed/);
+    });
+
+    test("non-persisted in-memory signer is not tied to storage", async () => {
+      const driver = createMemoryDriver();
+      writeLocalNostrKeyRecord(driver, generateSecretKey(), true);
+      const signer = LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), { driver });
+      await expect(signer.signEvent(template())).resolves.toBeDefined();
+    });
+  });
 });

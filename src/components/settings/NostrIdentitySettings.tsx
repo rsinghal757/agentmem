@@ -82,7 +82,18 @@ export function NostrIdentitySettings() {
   useEffect(() => {
     setNip07Available(Nip07NostrSigner.isAvailable());
     void (async () => {
-      const existing = getNostrSigner();
+      let existing = getNostrSigner();
+      if (existing?.kind === "local-key") {
+        // The module-level signer outlives this component; storage may have changed meanwhile.
+        const storedPubkey = readStoredPubkeyHex();
+        const cachedPubkey = await existing.getPublicKey().catch(() => null);
+        if (!storedPubkey || storedPubkey !== cachedPubkey) {
+          await existing.disconnect();
+          setNostrSigner(null);
+          setError(STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE);
+          existing = null;
+        }
+      }
       if (existing) {
         await syncActiveSigner(existing);
         return;
@@ -94,7 +105,7 @@ export function NostrIdentitySettings() {
     })();
     refreshPersistedKeyState();
     void refreshLinkStatus();
-  }, [refreshLinkStatus, refreshPersistedKeyState, syncActiveSigner]);
+  }, [readStoredPubkeyHex, refreshLinkStatus, refreshPersistedKeyState, syncActiveSigner]);
 
   const invalidateDriftedStoredKeyConfirmations = useCallback(
     (storedPubkey: string | null) => {
@@ -130,13 +141,17 @@ export function NostrIdentitySettings() {
       setShowForgetConfirm(false);
       setForgetTargetPubkeyHex(null);
       if (activeSigner?.kind === "local-key") {
+        await activeSigner.disconnect();
         await syncActiveSigner(null);
+        setError((current) => current ?? STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE);
       }
       return;
     }
     if (activeSigner?.kind === "local-key") {
       const memoryPubkey = await activeSigner.getPublicKey();
       if (memoryPubkey !== storedPubkey) {
+        await activeSigner.disconnect();
+        setError((current) => current ?? STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE);
         const reloaded = new LocalKeyNostrSigner();
         if (await reloaded.loadFromStorage()) {
           await syncActiveSigner(reloaded);
@@ -176,8 +191,20 @@ export function NostrIdentitySettings() {
       if (event.key != null && event.key !== LOCAL_NOSTR_KEY_STORAGE_KEY) return;
       void resyncAfterExternalStorageChange();
     };
+    // Storage events can be missed (e.g. throttled background tabs), so also re-check on return.
+    const onFocus = () => void resyncAfterExternalStorageChange();
+    const onVisibility = () => {
+      if (globalThis.document?.visibilityState === "hidden") return;
+      void resyncAfterExternalStorageChange();
+    };
     globalThis.window.addEventListener("storage", onStorage);
-    return () => globalThis.window.removeEventListener("storage", onStorage);
+    globalThis.window.addEventListener("focus", onFocus);
+    globalThis.document?.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      globalThis.window.removeEventListener("storage", onStorage);
+      globalThis.window.removeEventListener("focus", onFocus);
+      globalThis.document?.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [resyncAfterExternalStorageChange]);
 
   function openReplaceStep(kind: "generate" | "import") {
@@ -434,7 +461,12 @@ export function NostrIdentitySettings() {
       }
       await refreshLinkStatus();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Link failed");
+      if (cause instanceof Error && cause.message.includes("local_key_storage_changed")) {
+        setError(STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE);
+        await resyncAfterExternalStorageChange();
+      } else {
+        setError(cause instanceof Error ? cause.message : "Link failed");
+      }
     } finally {
       setBusy(null);
     }
