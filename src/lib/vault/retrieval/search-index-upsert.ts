@@ -13,12 +13,8 @@ export async function upsertSearchIndexDocument(
   index: VaultSearchIndex,
   doc: VaultSearchDocument,
 ): Promise<SearchIndexUpsertOutcome> {
-  const existing = await index.getDocument(doc.userId, doc.path);
-  if (existing && existing.updatedAt > doc.updatedAt) {
-    return "skipped";
-  }
-  await index.upsert(doc);
-  return "written";
+  const outcome = await index.compareAndSetIncremental(doc);
+  return outcome === "written" ? "written" : "skipped";
 }
 
 /**
@@ -40,5 +36,14 @@ export async function upsertSearchIndexFromRebuild(
     return "skipped";
   }
 
-  return upsertSearchIndexDocument(index, doc);
+  const contentHash = doc.contentHash;
+  const outcome = await index.compareAndSetFromRebuild(
+    { ...doc, indexVersion: 0, contentHash },
+    {
+      content: snapshot.content,
+      contentHash,
+      updatedAt: snapshot.updatedAt,
+    },
+  );
+  return outcome === "written" ? "written" : "skipped";
 }

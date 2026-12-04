@@ -11,6 +11,10 @@ export interface VaultSearchDocument {
   wikilinks: string[];
   updatedAt: number;
   wordCount: number;
+  /** Fingerprint of canonical markdown used for compare-and-set index writes. */
+  contentHash: string;
+  /** Incremented on incremental index writes; rebuild writes use 0. */
+  indexVersion: number;
   /** Locally generated embedding vector (feature hashing). Omitted when embeddings disabled. */
   embedding?: number[];
 }
@@ -28,8 +32,15 @@ export interface VaultSearchOptions {
   now?: number;
 }
 
+export type VaultSearchIndexWriteOutcome = "written" | "skipped";
+
 export interface VaultSearchIndex {
   upsert(doc: VaultSearchDocument): Promise<void>;
+  compareAndSetIncremental(doc: VaultSearchDocument): Promise<VaultSearchIndexWriteOutcome>;
+  compareAndSetFromRebuild(
+    doc: VaultSearchDocument,
+    snapshot: { contentHash: string; updatedAt: number; content: string },
+  ): Promise<VaultSearchIndexWriteOutcome>;
   getDocument(userId: string, path: string): Promise<VaultSearchDocument | null>;
   remove(userId: string, path: string): Promise<void>;
   removeAllForUser(userId: string): Promise<void>;

@@ -8,6 +8,8 @@ import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { normalizeVaultPath } from "./paths";
 import { VaultPersistenceUnavailableError } from "./errors";
 
+export { ensureVaultNotesSearchIndexSchema } from "./database-search-schema";
+
 type DbResolver = typeof getDb;
 
 /** PostgreSQL-backed vault storage (default production implementation). */

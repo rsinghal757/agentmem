@@ -2,6 +2,8 @@ import { describe, expect, test, beforeEach } from "bun:test";
 import { InMemoryVaultStorage } from "@/lib/vault/memory-storage";
 import { buildSearchDocument } from "./search-document";
 import { rebuildVaultSearchIndex } from "./rebuild";
+import { hashVaultNoteContent } from "./content-hash";
+import { MemoryVaultSearchIndex } from "./memory-search-index";
 import { upsertSearchIndexFromRebuild } from "./search-index-upsert";
 import { vaultSearch } from "@/lib/vault/search";
 
@@ -91,6 +93,61 @@ describe("rebuildVaultSearchIndex", () => {
     });
     expect(outcome).toBe("removed");
     expect(await index.getDocument(USER, "gone.md")).toBeNull();
+  });
+
+  test("atomic rebuild upsert loses when incremental edit bumps index version at same updatedAt", async () => {
+    const index = new MemoryVaultSearchIndex();
+    const path = "tie.md";
+    const contentA = noteWithUpdated("AlphaToken");
+    const contentB = noteWithUpdated("BetaToken same timestamp");
+    const updatedAt = STABLE_UPDATED_MS;
+
+    const docA = buildSearchDocument(USER, path, contentA, { updatedAt });
+    const docB = buildSearchDocument(USER, path, contentB, { updatedAt });
+    expect(docA).not.toBeNull();
+    expect(docB).not.toBeNull();
+
+    await index.compareAndSetIncremental(docA!);
+    await index.compareAndSetIncremental(docB!);
+
+    const staleA = buildSearchDocument(USER, path, contentA, { updatedAt });
+    const outcome = await index.compareAndSetFromRebuild(
+      { ...staleA!, indexVersion: 0 },
+      {
+        content: contentA,
+        contentHash: hashVaultNoteContent(contentA),
+        updatedAt,
+      },
+    );
+    expect(outcome).toBe("skipped");
+
+    const finalDoc = await index.getDocument(USER, path);
+    expect(finalDoc?.corpus).toContain("betatoken");
+    expect(finalDoc?.corpus).not.toContain("alphatoken");
+    expect(finalDoc!.indexVersion).toBeGreaterThan(0);
+  });
+
+  test("upsertSearchIndexFromRebuild skips when storage changes immediately before CAS", async () => {
+    const contentA = noteWithUpdated("BeforeCasToken");
+    const contentB = noteWithUpdated("AfterCasToken", "2025-04-01T00:00:00.000Z");
+    await storage.write(USER, "cas.md", contentA);
+    const index = storage.getSearchIndex();
+
+    const staleDoc = buildSearchDocument(USER, "cas.md", contentA, {
+      updatedAt: STABLE_UPDATED_MS,
+    });
+    expect(staleDoc).not.toBeNull();
+
+    await storage.write(USER, "cas.md", contentB);
+
+    const outcome = await upsertSearchIndexFromRebuild(index, storage, staleDoc!, {
+      content: contentA,
+      updatedAt: STABLE_UPDATED_MS,
+    });
+    expect(outcome).toBe("skipped");
+
+    const doc = await index.getDocument(USER, "cas.md");
+    expect(doc?.corpus).toContain("aftercastoken");
   });
 
   test("end-to-end search keeps concurrent edits during rebuild", async () => {

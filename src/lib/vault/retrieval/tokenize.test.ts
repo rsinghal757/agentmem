@@ -1,7 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { queryTermsFromSearchQuery, tokenizeForSearch } from "./tokenize";
 import { searchIndexedVaultDocuments } from "./search-from-index";
+import { hashVaultNoteContent } from "./content-hash";
 import type { VaultSearchDocument } from "./types";
+
+function searchDoc(partial: Omit<VaultSearchDocument, "contentHash" | "indexVersion">): VaultSearchDocument {
+  const body = partial.body;
+  return {
+    ...partial,
+    contentHash: hashVaultNoteContent(body),
+    indexVersion: 1,
+  };
+}
 
 describe("search tokenization", () => {
   test("preserves C++, C#, and single-letter R queries", () => {
@@ -15,7 +25,7 @@ describe("search tokenization", () => {
 
   test("indexed fulltext finds notes mentioning C++", () => {
     const docs: VaultSearchDocument[] = [
-      {
+      searchDoc({
         userId: "u",
         path: "langs/cpp.md",
         title: "C++",
@@ -26,8 +36,8 @@ describe("search tokenization", () => {
         wikilinks: [],
         updatedAt: 1000,
         wordCount: 4,
-      },
-      {
+      }),
+      searchDoc({
         userId: "u",
         path: "food.md",
         title: "Bread",
@@ -38,7 +48,7 @@ describe("search tokenization", () => {
         wikilinks: [],
         updatedAt: 2000,
         wordCount: 2,
-      },
+      }),
     ];
 
     const results = searchIndexedVaultDocuments(docs, "C++", {
@@ -50,18 +60,19 @@ describe("search tokenization", () => {
   });
 
   test("indexed fulltext finds C# and R language notes", () => {
-    const mk = (path: string, corpus: string): VaultSearchDocument => ({
-      userId: "u",
-      path,
-      title: null,
-      tags: [],
-      type: "reference",
-      corpus,
-      body: corpus,
-      wikilinks: [],
-      updatedAt: 1,
-      wordCount: 2,
-    });
+    const mk = (notePath: string, corpus: string): VaultSearchDocument =>
+      searchDoc({
+        userId: "u",
+        path: notePath,
+        title: null,
+        tags: [],
+        type: "reference",
+        corpus,
+        body: corpus,
+        wikilinks: [],
+        updatedAt: 1,
+        wordCount: 2,
+      });
 
     const csharp = searchIndexedVaultDocuments([mk("csharp.md", "interop with c# dotnet")], "C#", {
       mode: "fulltext",

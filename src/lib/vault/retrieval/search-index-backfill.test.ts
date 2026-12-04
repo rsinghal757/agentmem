@@ -63,6 +63,8 @@ describe("hosted search index backfill", () => {
 
     const index: VaultSearchIndex = {
       upsert: async () => {},
+      compareAndSetIncremental: async () => "written",
+      compareAndSetFromRebuild: async () => "written",
       getDocument: async () => null,
       remove: async () => {},
       removeAllForUser: async () => {},

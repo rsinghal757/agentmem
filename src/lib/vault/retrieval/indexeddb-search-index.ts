@@ -1,7 +1,16 @@
 import { ensureSearchDocsObjectStore, VAULT_IDB_META_STORE } from "@/lib/vault/idb-schema";
 import { vaultStorageKey } from "@/lib/vault/storage-keys";
+import {
+  acceptIncrementalIndexWrite,
+  acceptRebuildIndexWrite,
+  nextIncrementalIndexVersion,
+} from "./search-index-cas";
 import { VAULT_SEARCH_INDEX_VERSION } from "./search-index-version";
-import type { VaultSearchDocument, VaultSearchIndex } from "./types";
+import type {
+  VaultSearchDocument,
+  VaultSearchIndex,
+  VaultSearchIndexWriteOutcome,
+} from "./types";
 
 export const VAULT_SEARCH_IDB_STORE = "search_docs";
 
@@ -52,6 +61,58 @@ export class IndexedDbVaultSearchIndex implements VaultSearchIndex {
     const tx = db.transaction(VAULT_SEARCH_IDB_STORE, "readwrite");
     tx.objectStore(VAULT_SEARCH_IDB_STORE).put(record);
     await idbTransactionDone(tx);
+  }
+
+  async compareAndSetIncremental(
+    doc: VaultSearchDocument,
+  ): Promise<VaultSearchIndexWriteOutcome> {
+    const db = await this.openDatabase();
+    const key = vaultStorageKey(doc.userId, doc.path);
+    const tx = db.transaction(VAULT_SEARCH_IDB_STORE, "readwrite");
+    const store = tx.objectStore(VAULT_SEARCH_IDB_STORE);
+    const existingRecord = await idbRequest<VaultSearchDocRecord | undefined>(store.get(key));
+    const existing = existingRecord
+      ? (({ key: _k, ...rest }) => rest)(existingRecord)
+      : null;
+    if (!acceptIncrementalIndexWrite(existing, doc)) {
+      await idbTransactionDone(tx);
+      return "skipped";
+    }
+    const record: VaultSearchDocRecord = {
+      ...doc,
+      indexVersion: nextIncrementalIndexVersion(existing),
+      key,
+    };
+    store.put(record);
+    await idbTransactionDone(tx);
+    return "written";
+  }
+
+  async compareAndSetFromRebuild(
+    doc: VaultSearchDocument,
+    snapshot: { contentHash: string; updatedAt: number; content: string },
+  ): Promise<VaultSearchIndexWriteOutcome> {
+    const db = await this.openDatabase();
+    const key = vaultStorageKey(doc.userId, doc.path);
+    const tx = db.transaction(VAULT_SEARCH_IDB_STORE, "readwrite");
+    const store = tx.objectStore(VAULT_SEARCH_IDB_STORE);
+    const existingRecord = await idbRequest<VaultSearchDocRecord | undefined>(store.get(key));
+    const existing = existingRecord
+      ? (({ key: _k, ...rest }) => rest)(existingRecord)
+      : null;
+    if (!acceptRebuildIndexWrite(existing, doc, snapshot)) {
+      await idbTransactionDone(tx);
+      return "skipped";
+    }
+    const record: VaultSearchDocRecord = {
+      ...doc,
+      indexVersion: 0,
+      contentHash: snapshot.contentHash,
+      key,
+    };
+    store.put(record);
+    await idbTransactionDone(tx);
+    return "written";
   }
 
   async getDocument(userId: string, path: string): Promise<VaultSearchDocument | null> {

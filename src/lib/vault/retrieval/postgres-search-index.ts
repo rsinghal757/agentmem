@@ -1,9 +1,15 @@
 import { getDb } from "@/db";
 import { vaultNotes } from "@/db/schema";
-import { and, eq, isNull, or, sql } from "drizzle-orm";
+import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { extractBody } from "@/lib/vault/markdown";
 import { parseEmbeddingJson } from "./embeddings";
-import type { VaultSearchDocument, VaultSearchIndex } from "./types";
+import { hashVaultNoteContent } from "./content-hash";
+import { deriveVaultNoteFields } from "./vault-derived-fields";
+import type {
+  VaultSearchDocument,
+  VaultSearchIndex,
+  VaultSearchIndexWriteOutcome,
+} from "./types";
 
 type VaultNoteSearchRow = {
   path: string;
@@ -41,6 +47,8 @@ function mapVaultNoteRowToSearchDocument(
     wikilinks,
     updatedAt,
     wordCount: row.wordCount ?? 0,
+    contentHash: hashVaultNoteContent(row.content),
+    indexVersion: 0,
     embedding: parseEmbeddingJson(row.embeddingJson),
   };
 }
@@ -49,6 +57,49 @@ function mapVaultNoteRowToSearchDocument(
 export class PostgresVaultSearchIndex implements VaultSearchIndex {
   async upsert(_doc: VaultSearchDocument): Promise<void> {
     // Maintained synchronously in DatabaseVaultStorage.write.
+  }
+
+  async compareAndSetIncremental(
+    _doc: VaultSearchDocument,
+  ): Promise<VaultSearchIndexWriteOutcome> {
+    // Hosted incremental search columns are updated in DatabaseVaultStorage.write.
+    return "written";
+  }
+
+  async compareAndSetFromRebuild(
+    doc: VaultSearchDocument,
+    snapshot: { contentHash: string; updatedAt: number; content: string },
+  ): Promise<VaultSearchIndexWriteOutcome> {
+    const db = await getDb();
+    if (!db) return "skipped";
+
+    const derived = deriveVaultNoteFields(snapshot.content, {
+      embeddingsEnabled: Boolean(doc.embedding && doc.embedding.length > 0),
+    });
+    const snapshotUpdatedAt = new Date(snapshot.updatedAt);
+
+    const rows = await db
+      .update(vaultNotes)
+      .set({
+        title: derived.title,
+        tags: derived.tags,
+        noteType: derived.noteType,
+        wikilinks: derived.wikilinks,
+        wordCount: derived.wordCount,
+        searchBody: derived.searchBody,
+        embeddingJson: derived.embeddingJson,
+      })
+      .where(
+        and(
+          eq(vaultNotes.userId, doc.userId),
+          eq(vaultNotes.path, doc.path),
+          eq(vaultNotes.content, snapshot.content),
+          lte(vaultNotes.updatedAt, snapshotUpdatedAt),
+        ),
+      )
+      .returning({ id: vaultNotes.id });
+
+    return rows.length > 0 ? "written" : "skipped";
   }
 
   async getDocument(userId: string, path: string): Promise<VaultSearchDocument | null> {

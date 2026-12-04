@@ -20,6 +20,8 @@ describe("search scoring", () => {
       wikilinks: [],
       updatedAt: 1000,
       wordCount: 3,
+      contentHash: "a",
+      indexVersion: 1,
       embedding: [1, 0, 0],
     };
 
@@ -52,6 +54,8 @@ describe("search scoring", () => {
       wikilinks: [],
       updatedAt: 1000,
       wordCount: 3,
+      contentHash: "b",
+      indexVersion: 1,
     };
     const bread: VaultSearchDocument = {
       userId: "u",
@@ -64,6 +68,8 @@ describe("search scoring", () => {
       wikilinks: [],
       updatedAt: 2000,
       wordCount: 3,
+      contentHash: "c",
+      indexVersion: 1,
     };
 
     const results = searchIndexedVaultDocuments([graph, bread], "graph", {

@@ -1,6 +1,15 @@
 import { vaultStorageKey } from "@/lib/vault/storage-keys";
+import {
+  acceptIncrementalIndexWrite,
+  acceptRebuildIndexWrite,
+  nextIncrementalIndexVersion,
+} from "./search-index-cas";
 import { VAULT_SEARCH_INDEX_VERSION } from "./search-index-version";
-import type { VaultSearchDocument, VaultSearchIndex } from "./types";
+import type {
+  VaultSearchDocument,
+  VaultSearchIndex,
+  VaultSearchIndexWriteOutcome,
+} from "./types";
 
 function indexKey(userId: string, path: string): string {
   return vaultStorageKey(userId, path);
@@ -18,6 +27,39 @@ export class MemoryVaultSearchIndex implements VaultSearchIndex {
 
   async upsert(doc: VaultSearchDocument): Promise<void> {
     this.docs.set(indexKey(doc.userId, doc.path), doc);
+  }
+
+  async compareAndSetIncremental(
+    doc: VaultSearchDocument,
+  ): Promise<VaultSearchIndexWriteOutcome> {
+    const key = indexKey(doc.userId, doc.path);
+    const existing = this.docs.get(key) ?? null;
+    if (!acceptIncrementalIndexWrite(existing, doc)) {
+      return "skipped";
+    }
+    const stored: VaultSearchDocument = {
+      ...doc,
+      indexVersion: nextIncrementalIndexVersion(existing),
+    };
+    this.docs.set(key, stored);
+    return "written";
+  }
+
+  async compareAndSetFromRebuild(
+    doc: VaultSearchDocument,
+    snapshot: { contentHash: string; updatedAt: number; content: string },
+  ): Promise<VaultSearchIndexWriteOutcome> {
+    const key = indexKey(doc.userId, doc.path);
+    const existing = this.docs.get(key) ?? null;
+    if (!acceptRebuildIndexWrite(existing, doc, snapshot)) {
+      return "skipped";
+    }
+    this.docs.set(key, {
+      ...doc,
+      indexVersion: 0,
+      contentHash: snapshot.contentHash,
+    });
+    return "written";
   }
 
   async getDocument(userId: string, path: string): Promise<VaultSearchDocument | null> {

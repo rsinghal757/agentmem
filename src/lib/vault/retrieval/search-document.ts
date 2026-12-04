@@ -1,6 +1,7 @@
 import { extractBody, extractWikilinks, parseFrontmatter } from "@/lib/vault/markdown";
 import { countWords } from "@/lib/vault/markdown";
 import { localTextEmbedding } from "./embeddings";
+import { hashVaultNoteContent } from "./content-hash";
 import type { VaultSearchDocument } from "./types";
 
 export interface BuildSearchDocumentOptions {
@@ -42,6 +43,8 @@ export function buildSearchDocument(
     wikilinks,
     updatedAt: options.updatedAt ?? Date.now(),
     wordCount: countWords(content),
+    contentHash: hashVaultNoteContent(content),
+    indexVersion: 0,
   };
 
   if (options.embeddingsEnabled) {
