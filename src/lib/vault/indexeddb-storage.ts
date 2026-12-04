@@ -6,6 +6,7 @@ import type {
 import { normalizeVaultPath } from "./paths";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 import {
+  assertRestorePathAvailable,
   buildHeadForCreate,
   createNoteRevision,
   resolveRestoreContent,
@@ -379,12 +380,23 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     const notes = tx.objectStore(VAULT_IDB_STORE);
     const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
 
+    const occupant = await idbRequest<VaultNoteRecord | undefined>(
+      notes.get(vaultStorageKey(userId, normalizedPath)),
+    );
+    assertRestorePathAvailable(
+      revision.noteId,
+      normalizedPath,
+      occupant?.deleted ? undefined : occupant?.noteId,
+    );
+
     const restoreEntry = createNoteRevision({
       noteId: revision.noteId,
       path: normalizedPath,
       markdown: content,
       operation: "update",
-      parentRevisionIds: revisionParentIds(headById),
+      parentRevisionIds: revisionParentIds(
+        headById && !headById.deleted ? headById : null,
+      ),
       meta: { restoredFromRevisionId: revisionId },
     });
     await this.putRevision(userId, restoreEntry, { notes, revisions });

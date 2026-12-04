@@ -1,3 +1,17 @@
+/** Thrown when restoring would overwrite a different live note at the target path. */
+export class VaultRestorePathConflictError extends Error {
+  constructor(
+    public readonly path: string,
+    public readonly restoringNoteId: string,
+    public readonly occupyingNoteId: string,
+  ) {
+    super(
+      `Cannot restore note ${restoringNoteId} to path "${path}": path is owned by note ${occupyingNoteId}`,
+    );
+    this.name = "VaultRestorePathConflictError";
+  }
+}
+
 /** Thrown when vault persistence (e.g. PostgreSQL) is unavailable. */
 export class VaultPersistenceUnavailableError extends Error {
   constructor(

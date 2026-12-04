@@ -10,15 +10,19 @@ import { and, asc, eq } from "drizzle-orm";
 import { normalizeVaultPath } from "./paths";
 import { VaultPersistenceUnavailableError } from "./errors";
 import {
-  buildHeadForCreate,
+  assertRestorePathAvailable,
   createNoteRevision,
+  newNoteId,
   resolveRestoreContent,
+  revisionAfterPathUpsert,
   revisionParentIds,
   findHeadRevision,
   sortRevisionsChronologically,
 } from "./note-revision-engine";
 
 type DbResolver = typeof getDb;
+type DbClient = NonNullable<Awaited<ReturnType<DbResolver>>>;
+type DbTransaction = Parameters<Parameters<DbClient["transaction"]>[0]>[0];
 
 function parseParentRevisionIds(raw: string): string[] {
   try {
@@ -65,6 +69,25 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
       throw new VaultPersistenceUnavailableError();
     }
     return db;
+  }
+
+  private async insertRevisionInTx(
+    tx: DbTransaction,
+    userId: string,
+    revision: NoteRevision,
+  ): Promise<void> {
+    await tx.insert(vaultNoteRevisions).values({
+      revisionId: revision.revisionId,
+      userId,
+      noteId: revision.noteId,
+      parentRevisionIds: JSON.stringify(revision.parentRevisionIds),
+      operation: revision.operation,
+      content: revision.markdown,
+      path: revision.path,
+      schemaVersion: revision.schemaVersion,
+      meta: revision.meta ? JSON.stringify(revision.meta) : null,
+      createdAt: new Date(revision.timestamp),
+    });
   }
 
   async getNoteHead(userId: string, path: string): Promise<NoteHead | null> {
@@ -138,25 +161,6 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     return result[0] ? rowToRevision(result[0]) : null;
   }
 
-  private async insertRevision(
-    userId: string,
-    revision: NoteRevision,
-  ): Promise<void> {
-    const db = await this.requireDb();
-    await db.insert(vaultNoteRevisions).values({
-      revisionId: revision.revisionId,
-      userId,
-      noteId: revision.noteId,
-      parentRevisionIds: JSON.stringify(revision.parentRevisionIds),
-      operation: revision.operation,
-      content: revision.markdown,
-      path: revision.path,
-      schemaVersion: revision.schemaVersion,
-      meta: revision.meta ? JSON.stringify(revision.meta) : null,
-      createdAt: new Date(revision.timestamp),
-    });
-  }
-
   async read(userId: string, filePath: string): Promise<string | null> {
     const db = await this.requireDb();
     const normalizedPath = normalizeVaultPath(filePath);
@@ -178,88 +182,101 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     const normalizedPath = normalizeVaultPath(filePath);
     const now = Date.now();
 
-    const existing = await db
-      .select()
-      .from(vaultNotes)
-      .where(
-        and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
-      )
-      .limit(1);
+    await db.transaction(async (tx) => {
+      const existing = await tx
+        .select()
+        .from(vaultNotes)
+        .where(
+          and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
+        )
+        .limit(1);
 
-    if (existing[0]) {
-      const head = rowToHead(existing[0]);
-      const revision = createNoteRevision({
-        noteId: head.noteId,
+      if (existing[0]) {
+        const head = rowToHead(existing[0]);
+        const revision = createNoteRevision({
+          noteId: head.noteId,
+          path: normalizedPath,
+          markdown: content,
+          operation: "update",
+          parentRevisionIds: revisionParentIds(head),
+        });
+        await this.insertRevisionInTx(tx, userId, revision);
+        await tx
+          .update(vaultNotes)
+          .set({
+            content,
+            currentRevisionId: revision.revisionId,
+            updatedAt: new Date(),
+          })
+          .where(eq(vaultNotes.id, existing[0].id));
+        return;
+      }
+
+      const proposedNoteId = newNoteId();
+      const upserted = await tx
+        .insert(vaultNotes)
+        .values({
+          userId,
+          noteId: proposedNoteId,
+          currentRevisionId: null,
+          path: normalizedPath,
+          content,
+          createdAt: new Date(now),
+          updatedAt: new Date(now),
+        })
+        .onConflictDoUpdate({
+          target: [vaultNotes.userId, vaultNotes.path],
+          set: {
+            content,
+            updatedAt: new Date(now),
+          },
+        })
+        .returning();
+
+      const row = upserted[0]!;
+      const revision = revisionAfterPathUpsert({
+        proposedNoteId,
+        winningNoteId: row.noteId,
+        winningCurrentRevisionId: row.currentRevisionId,
         path: normalizedPath,
         markdown: content,
-        operation: "update",
-        parentRevisionIds: revisionParentIds(head),
       });
-      await this.insertRevision(userId, revision);
-      await db
+
+      await this.insertRevisionInTx(tx, userId, revision);
+      await tx
         .update(vaultNotes)
-        .set({
-          content,
-          currentRevisionId: revision.revisionId,
-          updatedAt: new Date(),
-        })
-        .where(eq(vaultNotes.id, existing[0].id));
-      return;
-    }
-
-    const seedRevision = createNoteRevision({
-      noteId: "pending",
-      path: normalizedPath,
-      markdown: content,
-      operation: "create",
-      parentRevisionIds: [],
-    });
-    const head = buildHeadForCreate(userId, normalizedPath, seedRevision.revisionId, now);
-    const revision = createNoteRevision({
-      noteId: head.noteId,
-      path: normalizedPath,
-      markdown: content,
-      operation: "create",
-      parentRevisionIds: [],
-      revisionId: seedRevision.revisionId,
-    });
-    await this.insertRevision(userId, revision);
-
-    await db.insert(vaultNotes).values({
-      userId,
-      noteId: head.noteId,
-      currentRevisionId: revision.revisionId,
-      path: normalizedPath,
-      content,
-      createdAt: new Date(now),
-      updatedAt: new Date(now),
+        .set({ currentRevisionId: revision.revisionId })
+        .where(
+          and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
+        );
     });
   }
 
   async delete(userId: string, filePath: string): Promise<void> {
     const db = await this.requireDb();
     const normalizedPath = normalizeVaultPath(filePath);
-    const existing = await db
-      .select()
-      .from(vaultNotes)
-      .where(
-        and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
-      )
-      .limit(1);
-    if (!existing[0]) return;
 
-    const head = rowToHead(existing[0]);
-    const revision = createNoteRevision({
-      noteId: head.noteId,
-      path: normalizedPath,
-      markdown: existing[0].content,
-      operation: "delete",
-      parentRevisionIds: revisionParentIds(head),
+    await db.transaction(async (tx) => {
+      const existing = await tx
+        .select()
+        .from(vaultNotes)
+        .where(
+          and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
+        )
+        .limit(1);
+      if (!existing[0]) return;
+
+      const head = rowToHead(existing[0]);
+      const revision = createNoteRevision({
+        noteId: head.noteId,
+        path: normalizedPath,
+        markdown: existing[0].content,
+        operation: "delete",
+        parentRevisionIds: revisionParentIds(head),
+      });
+      await this.insertRevisionInTx(tx, userId, revision);
+      await tx.delete(vaultNotes).where(eq(vaultNotes.id, existing[0].id));
     });
-    await this.insertRevision(userId, revision);
-    await db
-      .delete(vaultNotes)
-      .where(eq(vaultNotes.id, existing[0].id));
   }
 
   async moveNote(
@@ -274,96 +291,142 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     }
 
     const db = await this.requireDb();
-    const existing = await db
-      .select()
-      .from(vaultNotes)
-      .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, from)))
-      .limit(1);
-    if (!existing[0]) {
-      throw new Error(`Cannot move missing note: ${from}`);
-    }
+    let movedHead: NoteHead | null = null;
 
-    const head = rowToHead(existing[0]);
-    const revision = createNoteRevision({
-      noteId: head.noteId,
-      path: to,
-      markdown: existing[0].content,
-      operation: "move",
-      parentRevisionIds: revisionParentIds(head),
-      meta: { fromPath: from },
-    });
-    await this.insertRevision(userId, revision);
-    await db
-      .update(vaultNotes)
-      .set({
+    await db.transaction(async (tx) => {
+      const existing = await tx
+        .select()
+        .from(vaultNotes)
+        .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, from)))
+        .limit(1);
+      if (!existing[0]) {
+        throw new Error(`Cannot move missing note: ${from}`);
+      }
+
+      const head = rowToHead(existing[0]);
+      const revision = createNoteRevision({
+        noteId: head.noteId,
+        path: to,
+        markdown: existing[0].content,
+        operation: "move",
+        parentRevisionIds: revisionParentIds(head),
+        meta: { fromPath: from },
+      });
+      await this.insertRevisionInTx(tx, userId, revision);
+      await tx
+        .update(vaultNotes)
+        .set({
+          path: to,
+          currentRevisionId: revision.revisionId,
+          updatedAt: new Date(),
+        })
+        .where(eq(vaultNotes.id, existing[0].id));
+
+      movedHead = {
+        ...head,
         path: to,
         currentRevisionId: revision.revisionId,
-        updatedAt: new Date(),
-      })
-      .where(eq(vaultNotes.id, existing[0].id));
+        updatedAt: revision.timestamp,
+      };
+    });
 
-    return {
-      ...head,
-      path: to,
-      currentRevisionId: revision.revisionId,
-      updatedAt: revision.timestamp,
-    };
+    return movedHead!;
   }
 
   async restoreRevision(userId: string, revisionId: string): Promise<NoteHead> {
-    const revision = await this.getRevision(userId, revisionId);
-    if (!revision) {
-      throw new Error(`Revision not found: ${revisionId}`);
-    }
-    const content = resolveRestoreContent(revision);
-    const headById = await this.getNoteHeadById(userId, revision.noteId);
-    const targetPath = headById && !headById.deleted ? headById.path : revision.path;
-    const normalizedPath = normalizeVaultPath(targetPath);
-    const now = Date.now();
-
-    const restoreEntry = createNoteRevision({
-      noteId: revision.noteId,
-      path: normalizedPath,
-      markdown: content,
-      operation: "update",
-      parentRevisionIds: revisionParentIds(
-        headById && !headById.deleted ? headById : null,
-      ),
-      meta: { restoredFromRevisionId: revisionId },
-    });
-    await this.insertRevision(userId, restoreEntry);
-
     const db = await this.requireDb();
-    await db
-      .insert(vaultNotes)
-      .values({
-        userId,
+    let restoredHead: NoteHead | null = null;
+
+    await db.transaction(async (tx) => {
+      const revisionRows = await tx
+        .select()
+        .from(vaultNoteRevisions)
+        .where(
+          and(
+            eq(vaultNoteRevisions.userId, userId),
+            eq(vaultNoteRevisions.revisionId, revisionId),
+          ),
+        )
+        .limit(1);
+
+      if (!revisionRows[0]) {
+        throw new Error(`Revision not found: ${revisionId}`);
+      }
+
+      const revision = rowToRevision(revisionRows[0]);
+      const content = resolveRestoreContent(revision);
+
+      const liveByNoteId = await tx
+        .select()
+        .from(vaultNotes)
+        .where(
+          and(eq(vaultNotes.userId, userId), eq(vaultNotes.noteId, revision.noteId)),
+        )
+        .limit(1);
+
+      const headById = liveByNoteId[0] ? rowToHead(liveByNoteId[0]) : null;
+      const targetPath =
+        headById && !headById.deleted ? headById.path : revision.path;
+      const normalizedPath = normalizeVaultPath(targetPath);
+
+      const liveAtPath = await tx
+        .select()
+        .from(vaultNotes)
+        .where(
+          and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
+        )
+        .limit(1);
+
+      assertRestorePathAvailable(
+        revision.noteId,
+        normalizedPath,
+        liveAtPath[0]?.noteId,
+      );
+
+      const now = Date.now();
+      const restoreEntry = createNoteRevision({
         noteId: revision.noteId,
-        currentRevisionId: restoreEntry.revisionId,
         path: normalizedPath,
-        content,
-        createdAt: new Date(headById?.createdAt ?? now),
-        updatedAt: new Date(now),
-      })
-      .onConflictDoUpdate({
-        target: [vaultNotes.userId, vaultNotes.noteId],
-        set: {
+        markdown: content,
+        operation: "update",
+        parentRevisionIds: revisionParentIds(headById),
+        meta: { restoredFromRevisionId: revisionId },
+      });
+      await this.insertRevisionInTx(tx, userId, restoreEntry);
+
+      await tx
+        .insert(vaultNotes)
+        .values({
+          userId,
+          noteId: revision.noteId,
+          currentRevisionId: restoreEntry.revisionId,
           path: normalizedPath,
           content,
-          currentRevisionId: restoreEntry.revisionId,
+          createdAt: new Date(headById?.createdAt ?? now),
           updatedAt: new Date(now),
-        },
-      });
+        })
+        .onConflictDoUpdate({
+          target: [vaultNotes.userId, vaultNotes.noteId],
+          set: {
+            path: normalizedPath,
+            content,
+            currentRevisionId: restoreEntry.revisionId,
+            updatedAt: new Date(now),
+          },
+        });
 
-    return {
-      userId,
-      noteId: revision.noteId,
-      path: normalizedPath,
-      currentRevisionId: restoreEntry.revisionId,
-      createdAt: headById?.createdAt ?? now,
-      updatedAt: now,
-      deleted: false,
-    };
+      restoredHead = {
+        userId,
+        noteId: revision.noteId,
+        path: normalizedPath,
+        currentRevisionId: restoreEntry.revisionId,
+        createdAt: headById?.createdAt ?? now,
+        updatedAt: now,
+        deleted: false,
+      };
+    });
+
+    return restoredHead!;
   }
 
   async list(

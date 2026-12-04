@@ -1,8 +1,10 @@
 import { describe, expect, test, beforeEach } from "bun:test";
+import { randomUUID } from "crypto";
 import { indexedDB } from "fake-indexeddb";
 import { describeVaultStorageContract, VAULT_CONTRACT_USER } from "./storage-contract";
 import { describeRevisionVaultStorageContract } from "./revision-storage-contract";
 import { IndexedDbVaultStorage } from "./indexeddb-storage";
+import { VaultRestorePathConflictError } from "./errors";
 
 describeVaultStorageContract(
   "IndexedDB",
@@ -44,6 +46,23 @@ describe("IndexedDbVaultStorage metadata", () => {
 
     expect(await storage.list(VAULT_CONTRACT_USER, "", true)).toEqual([]);
     expect(await storage.list("user_other", "", true)).toEqual(["other.md"]);
+  });
+
+  test("restore rejects when another live note owns the historical path", async () => {
+    const userId = `idb-restore-conflict-${randomUUID()}`;
+    await storage.write(userId, "shared.md", "first");
+    const head = await storage.getNoteHead(userId, "shared.md");
+    const createRevision = (await storage.listRevisions(userId, head!.noteId)).find(
+      (r) => r.operation === "create",
+    )!;
+
+    await storage.delete(userId, "shared.md");
+    await storage.write(userId, "shared.md", "occupant");
+
+    await expect(
+      storage.restoreRevision(userId, createRevision.revisionId),
+    ).rejects.toBeInstanceOf(VaultRestorePathConflictError);
+    expect(await storage.read(userId, "shared.md")).toBe("occupant");
   });
 
   test("listWithUpdatedAt returns paths ordered by write time", async () => {

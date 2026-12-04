@@ -6,6 +6,7 @@ import type {
 import { normalizeVaultPath } from "./paths";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 import {
+  assertRestorePathAvailable,
   buildHeadForCreate,
   createNoteRevision,
   findHeadRevision,
@@ -110,12 +111,11 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
   }
 
   async getRevision(userId: string, revisionId: string): Promise<NoteRevision | null> {
-    for (const revisions of this.revisionsByNote.values()) {
+    const prefix = `${userId}\0`;
+    for (const [key, revisions] of this.revisionsByNote.entries()) {
+      if (!key.startsWith(prefix)) continue;
       const hit = revisions.find((r) => r.revisionId === revisionId);
-      if (hit) {
-        const note = this.notesById.get(noteIdentityKey(userId, hit.noteId));
-        if (note) return hit;
-      }
+      if (hit) return hit;
     }
     return null;
   }
@@ -243,11 +243,20 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     }
     const content = resolveRestoreContent(revision);
     const note = this.notesById.get(noteIdentityKey(userId, revision.noteId));
-    const targetPath = note && !note.deleted ? note.path : revision.path;
+    const headById = note ? headFromStored(note) : await this.getNoteHeadById(userId, revision.noteId);
+    const targetPath =
+      headById && !headById.deleted ? headById.path : revision.path;
 
     const normalizedPath = normalizeVaultPath(targetPath);
+    const occupant = this.getStoredAtPath(userId, normalizedPath);
+    assertRestorePathAvailable(
+      revision.noteId,
+      normalizedPath,
+      occupant?.deleted ? undefined : occupant?.noteId,
+    );
+
     const now = Date.now();
-    const parentHead = note ? headFromStored(note) : null;
+    const parentHead = headById && !headById.deleted ? headById : null;
 
     const restoreRevisionEntry = createNoteRevision({
       noteId: revision.noteId,
@@ -259,12 +268,9 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     });
     this.appendRevision(userId, restoreRevisionEntry);
 
-    if (note) {
-      if (note.deleted) {
-        note.deleted = false;
-        note.path = normalizedPath;
-      }
+    if (note && !note.deleted) {
       note.content = content;
+      note.path = normalizedPath;
       note.currentRevisionId = restoreRevisionEntry.revisionId;
       note.updatedAt = now;
       this.putStored(note);

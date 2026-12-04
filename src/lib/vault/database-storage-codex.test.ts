@@ -1,0 +1,364 @@
+import { describe, expect, test } from "bun:test";
+import { randomUUID } from "crypto";
+import { vaultNoteRevisions, vaultNotes } from "@/db/schema";
+import { DatabaseVaultStorage } from "./database-storage";
+
+type NoteRow = {
+  id: number;
+  userId: string;
+  noteId: string;
+  path: string;
+  content: string;
+  currentRevisionId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+type RevRow = {
+  revisionId: string;
+  userId: string;
+  noteId: string;
+  parentRevisionIds: string;
+  operation: string;
+  content: string;
+  path: string;
+  schemaVersion: number;
+  meta: string | null;
+  createdAt: Date;
+};
+
+function cloneNotes(notes: NoteRow[]): NoteRow[] {
+  return notes.map((n) => ({ ...n }));
+}
+
+function cloneRevisions(revisions: RevRow[]): RevRow[] {
+  return revisions.map((r) => ({ ...r }));
+}
+
+function createMockVaultDb(options?: { failVaultNotesUpsertOnRestore?: boolean }) {
+  let notes: NoteRow[] = [];
+  let revisions: RevRow[] = [];
+  let nextRowId = 1;
+
+  let txnNotes: NoteRow[] | null = null;
+  let txnRevisions: RevRow[] | null = null;
+
+  function matchNoteWhere(row: NoteRow, clause: unknown): boolean {
+    const chunks = Array.isArray(clause) ? clause : [clause];
+    return chunks.every((c) => {
+      if (!c || typeof c !== "object") return true;
+      const col = (c as { column?: { name: string } }).column?.name;
+      const val = (c as { value?: unknown }).value;
+      if (col === "user_id" && val !== row.userId) return false;
+      if (col === "path" && val !== row.path) return false;
+      if (col === "note_id" && val !== row.noteId) return false;
+      if (col === "id" && val !== row.id) return false;
+      return true;
+    });
+  }
+
+  function matchRevisionWhere(row: RevRow, clause: unknown): boolean {
+    const chunks = Array.isArray(clause) ? clause : [clause];
+    return chunks.every((c) => {
+      if (!c || typeof c !== "object") return true;
+      const col = (c as { column?: { name: string } }).column?.name;
+      const val = (c as { value?: unknown }).value;
+      if (col === "user_id" && val !== row.userId) return false;
+      if (col === "note_id" && val !== row.noteId) return false;
+      if (col === "revision_id" && val !== row.revisionId) return false;
+      return true;
+    });
+  }
+
+  function buildSelect(useStaging: boolean) {
+    const sourceNotes = () => (useStaging ? txnNotes! : notes);
+    const sourceRevisions = () => (useStaging ? txnRevisions! : revisions);
+
+    return {
+      from(table: typeof vaultNotes | typeof vaultNoteRevisions) {
+        return {
+          where(clause: unknown) {
+            return {
+              limit() {
+                return Promise.resolve(
+                  table === vaultNotes
+                    ? sourceNotes().filter((r) => matchNoteWhere(r, clause))
+                    : sourceRevisions().filter((r) => matchRevisionWhere(r, clause)),
+                );
+              },
+              orderBy() {
+                const rows = sourceRevisions().filter((r) =>
+                  matchRevisionWhere(r, clause),
+                );
+                return Promise.resolve(
+                  [...rows].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()),
+                );
+              },
+            };
+          },
+        };
+      },
+    };
+  }
+
+  function buildTx() {
+    return {
+      select: () => buildSelect(true),
+      insert(table: typeof vaultNotes | typeof vaultNoteRevisions) {
+        return {
+          values(payload: Record<string, unknown>) {
+            if (table === vaultNoteRevisions) {
+              const row: RevRow = {
+                revisionId: payload.revisionId as string,
+                userId: payload.userId as string,
+                noteId: payload.noteId as string,
+                parentRevisionIds: payload.parentRevisionIds as string,
+                operation: payload.operation as string,
+                content: payload.content as string,
+                path: payload.path as string,
+                schemaVersion: (payload.schemaVersion as number) ?? 1,
+                meta: (payload.meta as string | null) ?? null,
+                createdAt: (payload.createdAt as Date) ?? new Date(),
+              };
+              txnRevisions!.push(row);
+              return Promise.resolve();
+            }
+
+            return {
+              onConflictDoUpdate(config: {
+                set: Record<string, unknown>;
+              }) {
+                if (options?.failVaultNotesUpsertOnRestore) {
+                  throw new Error("simulated vault_notes failure");
+                }
+                const userId = payload.userId as string;
+                const path = payload.path as string;
+                const existing = txnNotes!.find(
+                  (n) => n.userId === userId && n.path === path,
+                );
+                const applyReturning = (row: NoteRow) => ({
+                  returning: async () => [row],
+                });
+
+                if (existing) {
+                  Object.assign(existing, config.set);
+                  return applyReturning(existing);
+                }
+
+                const row: NoteRow = {
+                  id: nextRowId++,
+                  userId,
+                  noteId: payload.noteId as string,
+                  path,
+                  content: payload.content as string,
+                  currentRevisionId: (payload.currentRevisionId as string | null) ?? null,
+                  createdAt: (payload.createdAt as Date) ?? new Date(),
+                  updatedAt: (payload.updatedAt as Date) ?? new Date(),
+                };
+                txnNotes!.push(row);
+                return applyReturning(row);
+              },
+              returning: async () => {
+                const userId = payload.userId as string;
+                const path = payload.path as string;
+                const conflict = txnNotes!.find(
+                  (n) => n.userId === userId && n.path === path,
+                );
+                if (conflict) {
+                  Object.assign(conflict, {
+                    content: payload.content,
+                    updatedAt: payload.updatedAt ?? new Date(),
+                  });
+                  return [conflict];
+                }
+                const row: NoteRow = {
+                  id: nextRowId++,
+                  userId,
+                  noteId: payload.noteId as string,
+                  path,
+                  content: payload.content as string,
+                  currentRevisionId: (payload.currentRevisionId as string | null) ?? null,
+                  createdAt: (payload.createdAt as Date) ?? new Date(),
+                  updatedAt: (payload.updatedAt as Date) ?? new Date(),
+                };
+                txnNotes!.push(row);
+                return [row];
+              },
+            };
+          },
+        };
+      },
+      update() {
+        return {
+          set(values: Record<string, unknown>) {
+            return {
+              where(clause: unknown) {
+                for (const row of txnNotes!) {
+                  if (matchNoteWhere(row, clause)) {
+                    if (values.content !== undefined) row.content = values.content as string;
+                    if (values.currentRevisionId !== undefined) {
+                      row.currentRevisionId = values.currentRevisionId as string;
+                    }
+                    if (values.updatedAt !== undefined) {
+                      row.updatedAt = values.updatedAt as Date;
+                    }
+                  }
+                }
+                return Promise.resolve();
+              },
+            };
+          },
+        };
+      },
+      delete(table: typeof vaultNotes) {
+        return {
+          where(clause: unknown) {
+            if (table === vaultNotes) {
+              txnNotes = txnNotes!.filter((row) => !matchNoteWhere(row, clause));
+            }
+            return Promise.resolve();
+          },
+        };
+      },
+    };
+  }
+
+  const db = {
+    select(fields?: unknown) {
+      if (fields && typeof fields === "object" && "content" in (fields as object)) {
+        return {
+          from() {
+            return {
+              where(clause: unknown) {
+                return {
+                  limit() {
+                    return Promise.resolve(
+                      notes
+                        .filter((r) => matchNoteWhere(r, clause))
+                        .map((r) => ({ content: r.content })),
+                    );
+                  },
+                };
+              },
+            };
+          },
+        };
+      }
+      return buildSelect(false);
+    },
+    async transaction<T>(fn: (tx: ReturnType<typeof buildTx>) => Promise<T>): Promise<T> {
+      txnNotes = cloneNotes(notes);
+      txnRevisions = cloneRevisions(revisions);
+      try {
+        const result = await fn(buildTx());
+        notes = txnNotes;
+        revisions = txnRevisions;
+        return result;
+      } finally {
+        txnNotes = null;
+        txnRevisions = null;
+      }
+    },
+  };
+
+  function seedNote(row: Omit<NoteRow, "id">) {
+    notes.push({ ...row, id: nextRowId++ });
+  }
+
+  function seedRevision(row: Omit<RevRow, "createdAt"> & { createdAt?: Date }) {
+    revisions.push({
+      ...row,
+      createdAt: row.createdAt ?? new Date(),
+    });
+  }
+
+  return { db, readNotes: () => notes, readRevisions: () => revisions, seedNote, seedRevision };
+}
+
+describe("DatabaseVaultStorage Codex regressions", () => {
+  test("write upsert loser records update revision on winning note id", async () => {
+    const userId = `db-upsert-${randomUUID()}`;
+    const winningNoteId = randomUUID();
+    const createRevisionId = randomUUID();
+    const mock = createMockVaultDb();
+    mock.seedNote({
+      userId,
+      noteId: winningNoteId,
+      path: "race.md",
+      content: "winner",
+      currentRevisionId: createRevisionId,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    mock.seedRevision({
+      revisionId: createRevisionId,
+      userId,
+      noteId: winningNoteId,
+      parentRevisionIds: "[]",
+      operation: "create",
+      content: "winner",
+      path: "race.md",
+      schemaVersion: 1,
+      meta: null,
+    });
+
+    const storage = new DatabaseVaultStorage(async () => mock.db as never);
+    await storage.write(userId, "race.md", "loser payload");
+
+    const revs = await storage.listRevisions(userId, winningNoteId);
+    expect(revs.filter((r) => r.operation === "create")).toHaveLength(1);
+    expect(revs.at(-1)?.operation).toBe("update");
+    expect(revs.at(-1)?.noteId).toBe(winningNoteId);
+    expect(revs.at(-1)?.markdown).toBe("loser payload");
+  });
+
+  test("restore rolls back revision when vault_notes upsert fails", async () => {
+    const userId = `db-restore-atomic-${randomUUID()}`;
+    const noteId = randomUUID();
+    const createRevisionId = randomUUID();
+    const mock = createMockVaultDb({ failVaultNotesUpsertOnRestore: true });
+    mock.seedRevision({
+      revisionId: createRevisionId,
+      userId,
+      noteId,
+      parentRevisionIds: "[]",
+      operation: "create",
+      content: "history body",
+      path: "gone.md",
+      schemaVersion: 1,
+      meta: null,
+    });
+
+    const storage = new DatabaseVaultStorage(async () => mock.db as never);
+    await expect(storage.restoreRevision(userId, createRevisionId)).rejects.toThrow(
+      "simulated vault_notes failure",
+    );
+
+    expect(mock.readRevisions()).toHaveLength(1);
+    expect(mock.readRevisions()[0]?.revisionId).toBe(createRevisionId);
+    expect(await storage.getNoteHead(userId, "gone.md")).toBeNull();
+  });
+});
+
+if (process.env.DATABASE_URL) {
+  describe("DatabaseVaultStorage live Postgres", () => {
+    test("concurrent writes at same path yield one create revision", async () => {
+      const userId = `pg-race-${randomUUID()}`;
+      const path = `race-${randomUUID()}.md`;
+      const storage = new DatabaseVaultStorage();
+
+      await Promise.all([
+        storage.write(userId, path, "writer-a"),
+        storage.write(userId, path, "writer-b"),
+      ]);
+
+      const head = await storage.getNoteHead(userId, path);
+      expect(head).not.toBeNull();
+      const revisions = await storage.listRevisions(userId, head!.noteId);
+      expect(revisions.filter((r) => r.operation === "create")).toHaveLength(1);
+      expect(revisions.length).toBeGreaterThanOrEqual(2);
+
+      await storage.delete(userId, path);
+    });
+  });
+}

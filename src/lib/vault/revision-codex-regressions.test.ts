@@ -1,0 +1,78 @@
+import { describe, expect, test, beforeEach } from "bun:test";
+import { randomUUID } from "crypto";
+import { InMemoryVaultStorage } from "./memory-storage";
+import { VaultRestorePathConflictError } from "./errors";
+import { revisionAfterPathUpsert } from "./note-revision-engine";
+
+describe("Codex PR66 revision regressions", () => {
+  let storage: InMemoryVaultStorage;
+  let userId: string;
+
+  beforeEach(() => {
+    storage = new InMemoryVaultStorage();
+    userId = `codex-regression-${randomUUID()}`;
+  });
+
+  test("restore rejects when another live note occupies the historical path", async () => {
+    await storage.write(userId, "slot.md", "original");
+    const head = await storage.getNoteHead(userId, "slot.md");
+    const history = await storage.listRevisions(userId, head!.noteId);
+    const createRevision = history.find((r) => r.operation === "create")!;
+
+    await storage.delete(userId, "slot.md");
+    await storage.write(userId, "slot.md", "replacement");
+
+    await expect(
+      storage.restoreRevision(userId, createRevision.revisionId),
+    ).rejects.toBeInstanceOf(VaultRestorePathConflictError);
+
+    expect(await storage.read(userId, "slot.md")).toBe("replacement");
+  });
+
+  test("getRevision and restoreRevision work after delete", async () => {
+    await storage.write(userId, "gone.md", "history");
+    const head = await storage.getNoteHead(userId, "gone.md");
+    const revisions = await storage.listRevisions(userId, head!.noteId);
+    const createRevision = revisions.find((r) => r.operation === "create")!;
+
+    await storage.delete(userId, "gone.md");
+    expect(await storage.getNoteHead(userId, "gone.md")).toBeNull();
+
+    const fetched = await storage.getRevision(userId, createRevision.revisionId);
+    expect(fetched?.markdown).toBe("history");
+
+    await storage.write(userId, "gone.md", "blocker");
+    await expect(
+      storage.restoreRevision(userId, createRevision.revisionId),
+    ).rejects.toBeInstanceOf(VaultRestorePathConflictError);
+
+    await storage.delete(userId, "gone.md");
+    const restored = await storage.restoreRevision(userId, createRevision.revisionId);
+    expect(restored.noteId).toBe(head!.noteId);
+    expect(await storage.read(userId, "gone.md")).toBe("history");
+  });
+
+  test("path upsert plans a single create revision for the winning note id", () => {
+    const winningId = randomUUID();
+    const loserId = randomUUID();
+    const create = revisionAfterPathUpsert({
+      proposedNoteId: winningId,
+      winningNoteId: winningId,
+      winningCurrentRevisionId: null,
+      path: "race.md",
+      markdown: "winner",
+    });
+    const update = revisionAfterPathUpsert({
+      proposedNoteId: loserId,
+      winningNoteId: winningId,
+      winningCurrentRevisionId: create.revisionId,
+      path: "race.md",
+      markdown: "loser",
+    });
+
+    expect(create.operation).toBe("create");
+    expect(update.operation).toBe("update");
+    expect(update.parentRevisionIds).toEqual([create.revisionId]);
+    expect(update.noteId).toBe(winningId);
+  });
+});

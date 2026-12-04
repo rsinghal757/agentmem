@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from "uuid";
+import { VaultRestorePathConflictError } from "./errors";
 import type {
   NoteHead,
   NoteRevision,
@@ -125,4 +126,47 @@ export function resolveRestoreContent(revision: NoteRevision): string {
     throw new Error("Cannot restore a delete tombstone revision directly");
   }
   return revision.markdown;
+}
+
+/** Reject restores that would clobber a different live note at the same path. */
+export function assertRestorePathAvailable(
+  restoringNoteId: string,
+  path: string,
+  occupantNoteId: string | null | undefined,
+): void {
+  if (occupantNoteId && occupantNoteId !== restoringNoteId) {
+    throw new VaultRestorePathConflictError(path, restoringNoteId, occupantNoteId);
+  }
+}
+
+export function revisionAfterPathUpsert(input: {
+  proposedNoteId: string;
+  winningNoteId: string;
+  winningCurrentRevisionId: string | null;
+  path: string;
+  markdown: string;
+}): NoteRevision {
+  if (input.proposedNoteId === input.winningNoteId) {
+    return createNoteRevision({
+      noteId: input.winningNoteId,
+      path: input.path,
+      markdown: input.markdown,
+      operation: "create",
+      parentRevisionIds: [],
+    });
+  }
+  return createNoteRevision({
+    noteId: input.winningNoteId,
+    path: input.path,
+    markdown: input.markdown,
+    operation: "update",
+    parentRevisionIds: revisionParentIds({
+      userId: "",
+      noteId: input.winningNoteId,
+      path: input.path,
+      currentRevisionId: input.winningCurrentRevisionId,
+      createdAt: 0,
+      updatedAt: 0,
+    }),
+  });
 }
