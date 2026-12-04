@@ -24,8 +24,14 @@ import {
 } from "./local-tool-approval";
 import { recordAgentEditAudit } from "./record-agent-edit";
 import { trackNotePathUsage } from "./context-disclosure";
-import { vaultWriteInputSchema } from "@/lib/vault/vault-tool-schemas";
+import {
+  vaultDeleteInputSchema,
+  vaultLinkInputSchema,
+  vaultWriteInputSchema,
+} from "@/lib/vault/vault-tool-schemas";
 import { normalizeVaultPath } from "@/lib/vault/paths";
+import type { VaultStorage } from "@/types/vault";
+import type { VaultToolName } from "@/lib/vault/vault-tool-names";
 import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
 
 type AddToolOutput = {
@@ -83,6 +89,75 @@ function toolCallIsProviderExecuted(
   toolCall: { providerExecuted?: boolean },
 ): boolean {
   return toolCall.providerExecuted === true;
+}
+
+export async function capturePreMutationContent(
+  userId: string,
+  toolName: VaultToolName,
+  input: unknown,
+  storage: VaultStorage,
+): Promise<string | null> {
+  switch (toolName) {
+    case "vault_write": {
+      const parsed = vaultWriteInputSchema.safeParse(input);
+      if (!parsed.success) {
+        return null;
+      }
+      return storage.read(userId, normalizeVaultPath(parsed.data.path));
+    }
+    case "vault_delete": {
+      const parsed = vaultDeleteInputSchema.safeParse(input);
+      if (!parsed.success) {
+        return null;
+      }
+      return storage.read(userId, normalizeVaultPath(parsed.data.path));
+    }
+    case "vault_link": {
+      const parsed = vaultLinkInputSchema.safeParse(input);
+      if (!parsed.success) {
+        return null;
+      }
+      return storage.read(userId, normalizeVaultPath(parsed.data.fromPath));
+    }
+    default:
+      return null;
+  }
+}
+
+export async function capturePostMutationContent(
+  userId: string,
+  toolName: VaultToolName,
+  input: unknown,
+  output: unknown,
+  storage: VaultStorage,
+): Promise<string | null> {
+  const success =
+    output &&
+    typeof output === "object" &&
+    "success" in output &&
+    (output as { success: boolean }).success === true;
+
+  switch (toolName) {
+    case "vault_write": {
+      const parsed = vaultWriteInputSchema.safeParse(input);
+      if (!parsed.success || !success) {
+        return null;
+      }
+      return parsed.data.content;
+    }
+    case "vault_delete": {
+      return success ? null : await capturePreMutationContent(userId, toolName, input, storage);
+    }
+    case "vault_link": {
+      const parsed = vaultLinkInputSchema.safeParse(input);
+      if (!parsed.success || !success) {
+        return null;
+      }
+      return storage.read(userId, normalizeVaultPath(parsed.data.fromPath));
+    }
+    default:
+      return null;
+  }
 }
 
 async function captureWriteSnapshot(
@@ -197,10 +272,9 @@ export function createClientVaultToolOnToolCall({
 
     try {
       const approved = toolCallHasApprovedApproval(messages, toolCall.toolCallId);
-      const writeSnapshot =
-        toolName === "vault_write"
-          ? await captureWriteSnapshot(userId, toolCall.input)
-          : null;
+      const preMutationContent = isVaultToolMutation(toolName)
+        ? await capturePreMutationContent(userId, toolName, toolCall.input, storage)
+        : null;
       const retrieval = readVaultRetrievalSettings();
 
       const output = await runVaultToolWithPermissions({
@@ -226,6 +300,13 @@ export function createClientVaultToolOnToolCall({
         const approvalStatus = approved ? "approved" : "not_required";
         const reason =
           (toolCall.input as { reason?: string }).reason ?? "Agent edit";
+        const postMutationContent = await capturePostMutationContent(
+          userId,
+          toolName,
+          toolCall.input,
+          output,
+          storage,
+        );
         await recordAgentEditAudit({
           userId,
           threadId,
@@ -233,8 +314,8 @@ export function createClientVaultToolOnToolCall({
           toolName,
           input: toolCall.input,
           output,
-          previousContent: writeSnapshot?.previous ?? null,
-          nextContent: writeSnapshot?.next ?? null,
+          previousContent: preMutationContent,
+          nextContent: postMutationContent,
           reason,
           approvalStatus,
         });
@@ -292,10 +373,14 @@ export async function executeApprovedLocalVaultTool(options: {
   onNotePathsUsed?: (paths: string[]) => void;
 }): Promise<void> {
   const storage = getClientVaultStorage();
-  const writeSnapshot =
-    options.toolName === "vault_write"
-      ? await captureWriteSnapshot(options.userId, options.input)
-      : null;
+  const preMutationContent = isVaultToolMutation(options.toolName)
+    ? await capturePreMutationContent(
+        options.userId,
+        options.toolName,
+        options.input,
+        storage,
+      )
+    : null;
 
   try {
     const output = await runVaultToolWithPermissions({
@@ -316,6 +401,13 @@ export async function executeApprovedLocalVaultTool(options: {
       );
       void revalidateVaultCachesForPaths(options.vaultCacheKey, affectedPaths);
       options.onNotePathsUsed?.(affectedPaths);
+      const postMutationContent = await capturePostMutationContent(
+        options.userId,
+        options.toolName,
+        options.input,
+        output,
+        storage,
+      );
       await recordAgentEditAudit({
         userId: options.userId,
         threadId: options.threadId,
@@ -323,8 +415,8 @@ export async function executeApprovedLocalVaultTool(options: {
         toolName: options.toolName,
         input: options.input,
         output,
-        previousContent: writeSnapshot?.previous ?? null,
-        nextContent: writeSnapshot?.next ?? null,
+        previousContent: preMutationContent,
+        nextContent: postMutationContent,
         reason: (options.input as { reason?: string }).reason ?? "Agent edit",
         approvalStatus: "approved",
       });

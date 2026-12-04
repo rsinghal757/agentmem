@@ -36,6 +36,36 @@ export function isPathWithinReadScope(
   return readScope.folders.some((folder) => pathMatchesFolder(normalized, folder));
 }
 
+/** Case-sensitive folder prefix (matches vault path rules). */
+export function canonicalFolderPrefix(folder: string): string {
+  const trimmed = folder.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  return trimmed.length === 0 ? "" : `${trimmed}/`;
+}
+
+export function foldersHierarchicallyOverlap(a: string, b: string): boolean {
+  const na = canonicalFolderPrefix(a);
+  const nb = canonicalFolderPrefix(b);
+  if (na.length === 0 || nb.length === 0) {
+    return true;
+  }
+  return na === nb || na.startsWith(nb) || nb.startsWith(na);
+}
+
+export function moreSpecificFolderPath(a: string, b: string): string {
+  const na = canonicalFolderPrefix(a);
+  const nb = canonicalFolderPrefix(b);
+  if (na === nb) {
+    return a.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  }
+  if (na.startsWith(nb)) {
+    return a.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  }
+  if (nb.startsWith(na)) {
+    return b.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  }
+  return a.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+}
+
 function pathMatchesFolder(normalizedPath: string, folder: string): boolean {
   const trimmed = folder.trim().replace(/^\/+/, "").replace(/\/+$/, "");
   if (trimmed.length === 0) {

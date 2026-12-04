@@ -13,6 +13,11 @@ import {
   DEFAULT_AGENT_PERMISSION_POLICY,
   DEFAULT_AGENT_SETTINGS,
 } from "./defaults";
+import {
+  canonicalFolderPrefix,
+  foldersHierarchicallyOverlap,
+  moreSpecificFolderPath,
+} from "./path-scope";
 
 /** Parse stored JSON; fall back to safe defaults on corruption. */
 export function parseAgentPermissionPolicy(
@@ -100,44 +105,6 @@ function mergeReadScope(
   return authoritative;
 }
 
-function normalizeFolder(folder: string): string {
-  const trimmed = folder
-    .trim()
-    .replace(/^\/+/, "")
-    .replace(/\/+$/, "")
-    .toLowerCase();
-  return trimmed.length === 0 ? "" : `${trimmed}/`;
-}
-
-/** Folder keys for hierarchy checks (lowercase, trailing slash). */
-export function normalizeFolderKey(folder: string): string {
-  return normalizeFolder(folder);
-}
-
-export function foldersOverlap(a: string, b: string): boolean {
-  const na = normalizeFolderKey(a);
-  const nb = normalizeFolderKey(b);
-  if (na.length === 0 || nb.length === 0) {
-    return true;
-  }
-  return na === nb || na.startsWith(nb) || nb.startsWith(na);
-}
-
-export function moreSpecificFolder(a: string, b: string): string {
-  const na = normalizeFolderKey(a);
-  const nb = normalizeFolderKey(b);
-  if (na === nb) {
-    return a.trim();
-  }
-  if (na.startsWith(nb)) {
-    return a.trim();
-  }
-  if (nb.startsWith(na)) {
-    return b.trim();
-  }
-  return a.trim();
-}
-
 export function intersectFolderScopes(
   authoritativeFolders: string[],
   proposedFolders: string[],
@@ -145,14 +112,14 @@ export function intersectFolderScopes(
   const merged: string[] = [];
   for (const authFolder of authoritativeFolders) {
     for (const propFolder of proposedFolders) {
-      if (foldersOverlap(authFolder, propFolder)) {
-        merged.push(moreSpecificFolder(authFolder, propFolder));
+      if (foldersHierarchicallyOverlap(authFolder, propFolder)) {
+        merged.push(moreSpecificFolderPath(authFolder, propFolder));
       }
     }
   }
   const byKey = new Map<string, string>();
   for (const folder of merged) {
-    byKey.set(normalizeFolderKey(folder), folder.trim());
+    byKey.set(canonicalFolderPrefix(folder), folder.trim().replace(/^\/+/, "").replace(/\/+$/, ""));
   }
   return [...byKey.values()];
 }

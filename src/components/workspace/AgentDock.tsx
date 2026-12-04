@@ -53,6 +53,8 @@ import {
 } from "@/lib/agent/client-vault-tool-handler";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { readClientAgentSettings } from "@/lib/agent/permissions/client-storage";
+import { collectNotePathsUsedSinceLastUserMessage } from "@/lib/agent/collect-notes-used-from-messages";
+import { reconstructPendingWriteApprovalsFromMessages } from "@/lib/agent/reconstruct-pending-write-approvals";
 import { useAgentSettings } from "@/hooks/useAgentSettings";
 import {
   resolveLiveAgentSettings,
@@ -382,6 +384,30 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             getHistoryMessageSignature(message),
           ]),
         );
+        if (userId && vaultMode === "local") {
+          const settings = resolveSettingsForAgentRequest(
+            userId,
+            vaultMode,
+            agentSettingsRef.current,
+          );
+          const restored = await reconstructPendingWriteApprovalsFromMessages({
+            messages: loadedMessages,
+            threadId,
+            userId,
+            policy: settings.policy,
+            storage: getClientVaultStorage(),
+          });
+          setPendingWriteApprovals(
+            Object.fromEntries(
+              restored.map((pending) => [
+                pendingWriteApprovalStorageKey(pending.threadId, pending.toolCallId),
+                pending,
+              ]),
+            ),
+          );
+        } else {
+          setPendingWriteApprovals({});
+        }
       } catch (e) {
         console.error("Failed to load chat history:", e);
         setMessages([]);
@@ -390,8 +416,16 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         setIsLoadingHistory(false);
       }
     },
-    [setMessages],
+    [setMessages, userId, vaultMode],
   );
+
+  useEffect(() => {
+    const fromMessages = collectNotePathsUsedSinceLastUserMessage(messages);
+    setNotesUsedPaths((current) => {
+      const merged = new Set([...fromMessages, ...current]);
+      return [...merged];
+    });
+  }, [messages]);
 
   useEffect(() => {
     const params = new URLSearchParams({ vaultMode });
