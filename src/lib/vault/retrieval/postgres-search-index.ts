@@ -11,6 +11,11 @@ export class PostgresVaultSearchIndex implements VaultSearchIndex {
     // Maintained synchronously in DatabaseVaultStorage.write.
   }
 
+  async getDocument(userId: string, path: string): Promise<VaultSearchDocument | null> {
+    const docs = await this.listForUser(userId);
+    return docs.find((doc) => doc.path === path) ?? null;
+  }
+
   async remove(_userId: string, _path: string): Promise<void> {
     // Row deletion removes derived fields with the note.
   }

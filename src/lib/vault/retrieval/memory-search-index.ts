@@ -20,6 +20,10 @@ export class MemoryVaultSearchIndex implements VaultSearchIndex {
     this.docs.set(indexKey(doc.userId, doc.path), doc);
   }
 
+  async getDocument(userId: string, path: string): Promise<VaultSearchDocument | null> {
+    return this.docs.get(indexKey(userId, path)) ?? null;
+  }
+
   async remove(userId: string, path: string): Promise<void> {
     this.docs.delete(indexKey(userId, path));
   }

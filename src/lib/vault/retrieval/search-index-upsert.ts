@@ -1,0 +1,44 @@
+import type { VaultStorage } from "@/types/vault";
+import type { VaultSearchDocument, VaultSearchIndex } from "./types";
+
+export type SearchIndexUpsertOutcome = "written" | "skipped" | "removed";
+
+export interface RebuildSearchIndexSnapshot {
+  content: string;
+  updatedAt: number;
+}
+
+/** Incremental index write: only replaces an existing row when incoming is newer or equal. */
+export async function upsertSearchIndexDocument(
+  index: VaultSearchIndex,
+  doc: VaultSearchDocument,
+): Promise<SearchIndexUpsertOutcome> {
+  const existing = await index.getDocument(doc.userId, doc.path);
+  if (existing && existing.updatedAt > doc.updatedAt) {
+    return "skipped";
+  }
+  await index.upsert(doc);
+  return "written";
+}
+
+/**
+ * Rebuild-safe upsert: never clobber a newer incremental row or resurrect deleted notes.
+ */
+export async function upsertSearchIndexFromRebuild(
+  index: VaultSearchIndex,
+  storage: VaultStorage,
+  doc: VaultSearchDocument,
+  snapshot: RebuildSearchIndexSnapshot,
+): Promise<SearchIndexUpsertOutcome> {
+  if (!(await storage.exists(doc.userId, doc.path))) {
+    await index.remove(doc.userId, doc.path);
+    return "removed";
+  }
+
+  const currentContent = await storage.read(doc.userId, doc.path);
+  if (currentContent === null || currentContent !== snapshot.content) {
+    return "skipped";
+  }
+
+  return upsertSearchIndexDocument(index, doc);
+}

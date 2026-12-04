@@ -134,6 +134,22 @@ export class DatabaseVaultStorage implements VaultStorage {
   }
 
   /** Repopulate hosted search derived columns for every markdown note. */
+  async listWithUpdatedAt(userId: string): Promise<{ path: string; updatedAt: number }[]> {
+    const db = await this.requireDb();
+    const rows = await db
+      .select({
+        path: vaultNotes.path,
+        updatedAt: vaultNotes.updatedAt,
+      })
+      .from(vaultNotes)
+      .where(eq(vaultNotes.userId, userId));
+
+    return rows.map((row) => ({
+      path: normalizeVaultPath(row.path),
+      updatedAt: row.updatedAt ? row.updatedAt.getTime() : Date.now(),
+    }));
+  }
+
   async refreshSearchDerivedFields(
     userId: string,
     options: { embeddingsEnabled?: boolean } = {},

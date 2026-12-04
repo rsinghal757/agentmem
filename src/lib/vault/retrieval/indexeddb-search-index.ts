@@ -54,6 +54,18 @@ export class IndexedDbVaultSearchIndex implements VaultSearchIndex {
     await idbTransactionDone(tx);
   }
 
+  async getDocument(userId: string, path: string): Promise<VaultSearchDocument | null> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_SEARCH_IDB_STORE, "readonly");
+    const record = await idbRequest<VaultSearchDocRecord | undefined>(
+      tx.objectStore(VAULT_SEARCH_IDB_STORE).get(vaultStorageKey(userId, path)),
+    );
+    await idbTransactionDone(tx);
+    if (!record) return null;
+    const { key: _key, ...doc } = record;
+    return doc;
+  }
+
   async remove(userId: string, path: string): Promise<void> {
     const db = await this.openDatabase();
     const tx = db.transaction(VAULT_SEARCH_IDB_STORE, "readwrite");

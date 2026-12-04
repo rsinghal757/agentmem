@@ -1,5 +1,6 @@
 import type { VaultStorage } from "@/types/vault";
 import { buildSearchDocument } from "./search-document";
+import { upsertSearchIndexDocument } from "./search-index-upsert";
 import type { VaultSearchIndex, VaultSearchIndexProvider } from "./types";
 import { vaultStorageProvidesSearchIndex } from "./types";
 
@@ -36,7 +37,7 @@ export async function upsertSearchDocument(
     await index.remove(userId, path);
     return;
   }
-  await index.upsert(doc);
+  await upsertSearchIndexDocument(index, doc);
 }
 
 export function getSearchIndexFromStorage(storage: VaultStorage): VaultSearchIndex | undefined {

@@ -1,5 +1,7 @@
 import type { VaultStorage } from "@/types/vault";
 import { buildSearchDocument } from "./search-document";
+import { loadVaultUpdatedAtMap, resolveVaultNoteUpdatedAt } from "./note-timestamps";
+import { upsertSearchIndexFromRebuild } from "./search-index-upsert";
 import type { VaultSearchIndex } from "./types";
 
 export interface RebuildVaultSearchIndexOptions {
@@ -13,20 +15,48 @@ export async function rebuildVaultSearchIndex(
   index: VaultSearchIndex,
   options: RebuildVaultSearchIndexOptions = {},
 ): Promise<number> {
-  await index.removeAllForUser(userId);
   const paths = await storage.list(userId, "", true);
   const mdPaths = paths.filter((path) => path.endsWith(".md"));
+  const storagePathSet = new Set(mdPaths);
+  const updatedAtByPath = await loadVaultUpdatedAtMap(storage, userId);
+
+  const indexedPaths = await index.listForUser(userId);
+  for (const doc of indexedPaths) {
+    if (!storagePathSet.has(doc.path)) {
+      await index.remove(userId, doc.path);
+    }
+  }
+
   let indexed = 0;
 
   for (const path of mdPaths) {
     const content = await storage.read(userId, path);
-    if (!content) continue;
-    const doc = buildSearchDocument(userId, path, content, {
+    if (!content) {
+      await index.remove(userId, path);
+      continue;
+    }
+
+    const updatedAt = await resolveVaultNoteUpdatedAt(
+      storage,
+      userId,
+      path,
+      content,
+      updatedAtByPath,
+    );
+
+    const searchDoc = buildSearchDocument(userId, path, content, {
       embeddingsEnabled: options.embeddingsEnabled,
+      updatedAt,
     });
-    if (!doc) continue;
-    await index.upsert(doc);
-    indexed += 1;
+    if (!searchDoc) continue;
+
+    const outcome = await upsertSearchIndexFromRebuild(index, storage, searchDoc, {
+      content,
+      updatedAt,
+    });
+    if (outcome === "written") {
+      indexed += 1;
+    }
   }
 
   await index.markSearchIndexBackfillComplete(userId);

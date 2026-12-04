@@ -8,11 +8,13 @@ import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 /** In-memory vault storage for unit tests and local adapters. */
 export class InMemoryVaultStorage implements VaultStorage {
   private readonly notes = new Map<string, string>();
+  private readonly noteUpdatedAt = new Map<string, number>();
   private readonly searchIndex = new MemoryVaultSearchIndex();
 
   /** Remove all notes (for test isolation). */
   clear(): void {
     this.notes.clear();
+    this.noteUpdatedAt.clear();
     this.searchIndex.clear();
   }
 
@@ -26,15 +28,21 @@ export class InMemoryVaultStorage implements VaultStorage {
 
   async write(userId: string, filePath: string, content: string): Promise<void> {
     const normalizedPath = normalizeVaultPath(filePath);
-    this.notes.set(vaultStorageKey(userId, normalizedPath), content);
+    const key = vaultStorageKey(userId, normalizedPath);
+    const updatedAt = Date.now();
+    this.notes.set(key, content);
+    this.noteUpdatedAt.set(key, updatedAt);
     await upsertSearchDocument(this.searchIndex, userId, normalizedPath, content, {
       embeddingsEnabled: false,
+      updatedAt,
     });
   }
 
   async delete(userId: string, filePath: string): Promise<void> {
     const normalizedPath = normalizeVaultPath(filePath);
-    this.notes.delete(vaultStorageKey(userId, normalizedPath));
+    const key = vaultStorageKey(userId, normalizedPath);
+    this.notes.delete(key);
+    this.noteUpdatedAt.delete(key);
     await this.searchIndex.remove(userId, normalizedPath);
   }
 
@@ -55,5 +63,18 @@ export class InMemoryVaultStorage implements VaultStorage {
 
   async exists(userId: string, filePath: string): Promise<boolean> {
     return this.notes.has(vaultStorageKey(userId, filePath));
+  }
+
+  async listWithUpdatedAt(userId: string): Promise<{ path: string; updatedAt: number }[]> {
+    const prefix = `${userId}\0`;
+    const rows: { path: string; updatedAt: number }[] = [];
+    for (const key of this.notes.keys()) {
+      if (!key.startsWith(prefix)) continue;
+      rows.push({
+        path: key.slice(prefix.length),
+        updatedAt: this.noteUpdatedAt.get(key) ?? 0,
+      });
+    }
+    return rows;
   }
 }

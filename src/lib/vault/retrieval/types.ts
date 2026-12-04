@@ -30,6 +30,7 @@ export interface VaultSearchOptions {
 
 export interface VaultSearchIndex {
   upsert(doc: VaultSearchDocument): Promise<void>;
+  getDocument(userId: string, path: string): Promise<VaultSearchDocument | null>;
   remove(userId: string, path: string): Promise<void>;
   removeAllForUser(userId: string): Promise<void>;
   listForUser(userId: string): Promise<VaultSearchDocument[]>;
