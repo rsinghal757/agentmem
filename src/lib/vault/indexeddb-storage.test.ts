@@ -1,9 +1,22 @@
 import { describe, expect, test, beforeEach } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
 import { describeVaultStorageContract, VAULT_CONTRACT_USER } from "./storage-contract";
+import { describeRevisionVaultStorageContract } from "./revision-storage-contract";
 import { IndexedDbVaultStorage } from "./indexeddb-storage";
 
 describeVaultStorageContract(
+  "IndexedDB",
+  () => new IndexedDbVaultStorage(indexedDB),
+  {
+    beforeEachSetup: async (storage) => {
+      if (storage instanceof IndexedDbVaultStorage) {
+        await storage.clear();
+      }
+    },
+  },
+);
+
+describeRevisionVaultStorageContract(
   "IndexedDB",
   () => new IndexedDbVaultStorage(indexedDB),
   {

@@ -1,5 +1,6 @@
 import { describe, expect, test, beforeEach } from "bun:test";
-import type { VaultStorage } from "@/types/vault";
+import type { RevisionCapableVaultStorage, VaultStorage } from "@/types/vault";
+import { isRevisionCapableStorage } from "./note-revision-engine";
 import { parseFrontmatter, extractWikilinks } from "./markdown";
 import { vaultSearch } from "./search";
 import { buildVaultGraph } from "./graph";
@@ -92,7 +93,11 @@ export function describeVaultStorageContract(
 
     test("move / rename preserves content", async () => {
       await storage.write(CONTRACT_USER, "draft.md", "draft content");
-      await moveNote(storage, CONTRACT_USER, "draft.md", "published/final.md");
+      if (isRevisionCapableStorage(storage)) {
+        await storage.moveNote(CONTRACT_USER, "draft.md", "published/final.md");
+      } else {
+        await moveNote(storage, CONTRACT_USER, "draft.md", "published/final.md");
+      }
 
       expect(await storage.read(CONTRACT_USER, "draft.md")).toBe(null);
       expect(await storage.read(CONTRACT_USER, "published/final.md")).toBe(
@@ -130,11 +135,19 @@ export function describeVaultStorageContract(
 
       const graph = await buildVaultGraph(CONTRACT_USER, storage);
       expect(graph.nodes.length).toBe(2);
+
+      let typescriptId = "concepts/typescript.md";
+      let javascriptId = "concepts/javascript.md";
+      if (isRevisionCapableStorage(storage)) {
+        const tsHead = await storage.getNoteHead(CONTRACT_USER, "concepts/typescript.md");
+        const jsHead = await storage.getNoteHead(CONTRACT_USER, "concepts/javascript.md");
+        typescriptId = tsHead?.noteId ?? typescriptId;
+        javascriptId = jsHead?.noteId ?? javascriptId;
+      }
+
       expect(
         graph.edges.some(
-          (e) =>
-            e.source === "concepts/typescript.md" &&
-            e.target === "concepts/javascript.md",
+          (e) => e.source === typescriptId && e.target === javascriptId,
         ),
       ).toBe(true);
     });

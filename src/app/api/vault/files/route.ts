@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getVaultStorage } from "@/lib/vault/storage";
+import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import {
   parseFrontmatter,
   extractWikilinks,
@@ -56,8 +57,16 @@ export async function POST(request: Request) {
     const wikilinks = extractWikilinks(content);
     const wordCount = countWords(content);
 
+    const storage = getVaultStorage();
+    const noteHead =
+      isRevisionCapableStorage(storage)
+        ? await storage.getNoteHead(userId, normalizedPath)
+        : null;
+
     return NextResponse.json({
       path: normalizedPath,
+      noteId: noteHead?.noteId ?? null,
+      currentRevisionId: noteHead?.currentRevisionId ?? null,
       content,
       frontmatter,
       wikilinks,
