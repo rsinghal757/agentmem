@@ -45,6 +45,9 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+/** Clerk requires runtime keys; avoid static prerender failures in CI without secrets. */
+export const dynamic = "force-dynamic";
+
 export default function RootLayout({
   children,
 }: Readonly<{

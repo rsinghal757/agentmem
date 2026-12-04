@@ -1,11 +1,14 @@
-import type { GraphNode, GraphEdge, VaultGraph } from "@/types/vault";
-import { vaultStorage } from "./storage";
+import type { GraphNode, GraphEdge, VaultGraph, VaultStorage } from "@/types/vault";
+import { getVaultStorage } from "./storage";
 import { parseFrontmatter, extractWikilinks } from "./markdown";
 import { resolveVaultLinkTarget } from "./links";
 
 /** Build a graph from all vault files for a user */
-export async function buildVaultGraph(userId: string): Promise<VaultGraph> {
-  const allFiles = await vaultStorage.list(userId, "", true);
+export async function buildVaultGraph(
+  userId: string,
+  storage: VaultStorage = getVaultStorage(),
+): Promise<VaultGraph> {
+  const allFiles = await storage.list(userId, "", true);
   const mdFiles = allFiles.filter((f) => f.endsWith(".md"));
 
   const nodes: GraphNode[] = [];
@@ -14,7 +17,7 @@ export async function buildVaultGraph(userId: string): Promise<VaultGraph> {
 
   // First pass: collect all nodes and edges
   for (const filePath of mdFiles) {
-    const content = await vaultStorage.read(userId, filePath);
+    const content = await storage.read(userId, filePath);
     if (!content) continue;
 
     const frontmatter = parseFrontmatter(content);
@@ -51,8 +54,9 @@ export async function buildVaultGraph(userId: string): Promise<VaultGraph> {
 export async function getBacklinks(
   userId: string,
   targetPath: string,
+  storage: VaultStorage = getVaultStorage(),
 ): Promise<{ path: string; title: string | null }[]> {
-  const allFiles = await vaultStorage.list(userId, "", true);
+  const allFiles = await storage.list(userId, "", true);
   const mdFiles = allFiles.filter((f) => f.endsWith(".md"));
   const backlinks: { path: string; title: string | null }[] = [];
 
@@ -61,7 +65,7 @@ export async function getBacklinks(
   for (const filePath of mdFiles) {
     if (filePath === targetPath) continue;
 
-    const content = await vaultStorage.read(userId, filePath);
+    const content = await storage.read(userId, filePath);
     if (!content) continue;
 
     const wikilinks = extractWikilinks(content);

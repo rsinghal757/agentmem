@@ -1,6 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod/v4";
-import { vaultStorage } from "./storage";
+import type { VaultStorage } from "@/types/vault";
+import { getVaultStorage } from "./storage";
 import {
   parseFrontmatter,
   extractWikilinks,
@@ -14,7 +15,10 @@ import { normalizeVaultPath } from "./paths";
  * Create all vault tools scoped to a specific user.
  * These tools are used by the ToolLoopAgent to manage the vault.
  */
-export function createVaultTools(userId: string) {
+export function createVaultTools(
+  userId: string,
+  storage: VaultStorage = getVaultStorage(),
+) {
   return {
     vault_read: tool({
       description:
@@ -30,7 +34,7 @@ export function createVaultTools(userId: string) {
         path: string;
       }) => {
         const normalizedPath = normalizeVaultPath(path);
-        const content = await vaultStorage.read(userId, normalizedPath);
+        const content = await storage.read(userId, normalizedPath);
         if (!content) {
           return { found: false as const, path: normalizedPath };
         }
@@ -71,7 +75,7 @@ export function createVaultTools(userId: string) {
       }) => {
         const normalizedPath = normalizeVaultPath(path);
         try {
-          await vaultStorage.write(userId, normalizedPath, content);
+          await storage.write(userId, normalizedPath, content);
           const metadata = parseFrontmatter(content);
           const wikilinks = extractWikilinks(content);
           const words = countWords(content);
@@ -130,7 +134,7 @@ export function createVaultTools(userId: string) {
         mode: "fulltext" | "semantic";
         limit: number;
       }) => {
-        const results = await vaultSearch(userId, query, mode, limit);
+        const results = await vaultSearch(userId, query, mode, limit, storage);
         return { results, count: results.length };
       },
     }),
@@ -155,7 +159,7 @@ export function createVaultTools(userId: string) {
         directory: string;
         recursive: boolean;
       }) => {
-        const files = await vaultStorage.list(userId, directory, recursive);
+        const files = await storage.list(userId, directory, recursive);
         return { files, count: files.length };
       },
     }),
@@ -181,7 +185,7 @@ export function createVaultTools(userId: string) {
       }) => {
         const normalizedFromPath = normalizeVaultPath(fromPath);
         const normalizedToPath = normalizeVaultPath(toPath);
-        const content = await vaultStorage.read(userId, normalizedFromPath);
+        const content = await storage.read(userId, normalizedFromPath);
         if (!content) {
           return { success: false, error: `Note not found: ${normalizedFromPath}` };
         }
@@ -193,7 +197,7 @@ export function createVaultTools(userId: string) {
           targetName,
           context,
         );
-        await vaultStorage.write(userId, normalizedFromPath, updatedContent);
+        await storage.write(userId, normalizedFromPath, updatedContent);
 
         return { success: true, fromPath: normalizedFromPath, toPath: normalizedToPath, context };
       },
@@ -213,11 +217,11 @@ export function createVaultTools(userId: string) {
         reason: string;
       }) => {
         const normalizedPath = normalizeVaultPath(path);
-        const exists = await vaultStorage.exists(userId, normalizedPath);
+        const exists = await storage.exists(userId, normalizedPath);
         if (!exists) {
           return { success: false, error: `Note not found: ${normalizedPath}` };
         }
-        await vaultStorage.delete(userId, normalizedPath);
+        await storage.delete(userId, normalizedPath);
         return { success: true, path: normalizedPath, reason };
       },
     }),
