@@ -4,6 +4,7 @@ import path from "node:path";
 import { resolveMigrationsFolder } from "./migrations-folder";
 import { ensureNostrIdentityTables } from "./nostr-identity-tables";
 import { ensureUserVaultEncryptionSettingsTable } from "./user-vault-encryption-settings-table";
+import { ensureVaultNoteIdentityAndRevisionsTables } from "./vault-note-identity-tables";
 
 describe("drizzle migrations registry", () => {
   const migrationsFolder = resolveMigrationsFolder();
@@ -29,6 +30,30 @@ describe("drizzle migrations registry", () => {
     expect(nostrEntry?.idx).toBe(4);
   });
 
+  test("journal registers note identity migration as 0006 (after 0005 slot for PR 15 search index)", () => {
+    const journal = readJournal();
+    const noteEntry = journal.entries.find(
+      (entry) => entry.tag === "0006_note_identity_and_revisions",
+    );
+    expect(noteEntry).toBeDefined();
+    expect(noteEntry?.idx).toBe(5);
+    expect(
+      journal.entries.some((entry) => entry.tag === "0005_vault_search_index"),
+    ).toBe(false);
+  });
+
+  test("0006 SQL backfills note_id and creates revision table without drops", () => {
+    const sqlPath = path.join(
+      migrationsFolder,
+      "0006_note_identity_and_revisions.sql",
+    );
+    const sql = readFileSync(sqlPath, "utf8");
+    expect(sql).toContain("vault_note_revisions");
+    expect(sql).toContain("note_id");
+    expect(sql).toContain("vault_note_revisions_note_parent_unique");
+    expect(sql.toLowerCase()).not.toContain("drop table");
+  });
+
   test("0003 SQL is idempotent CREATE TABLE IF NOT EXISTS", () => {
     const sql = readFileSync(
       path.join(migrationsFolder, "0003_user_inference_settings.sql"),
@@ -41,9 +66,11 @@ describe("drizzle migrations registry", () => {
 
   test("journal registers vault encryption settings as migration 0007", () => {
     const journal = readJournal();
-    expect(
-      journal.entries.some((entry) => entry.tag === "0007_user_vault_encryption_settings"),
-    ).toBe(true);
+    const encryptionEntry = journal.entries.find(
+      (entry) => entry.tag === "0007_user_vault_encryption_settings",
+    );
+    expect(encryptionEntry).toBeDefined();
+    expect(encryptionEntry?.idx).toBe(6);
   });
 
   test("0004 SQL creates nostr tables idempotently", () => {
@@ -72,6 +99,16 @@ describe("drizzle migrations registry", () => {
       },
     });
     expect(executeCalls).toBe(1);
+  });
+
+  test("ensureVaultNoteIdentityAndRevisionsTables mirrors migration 0006 idempotently", async () => {
+    let executeCount = 0;
+    await ensureVaultNoteIdentityAndRevisionsTables({
+      execute: async () => {
+        executeCount += 1;
+      },
+    });
+    expect(executeCount).toBe(11);
   });
 
   test("ensureNostrIdentityTables runs post-migrate DDL for links and challenges", async () => {

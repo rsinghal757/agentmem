@@ -5,6 +5,7 @@ import { useVaultGraph } from "@/hooks/useVaultGraph";
 import { useRouter } from "next/navigation";
 import * as d3 from "d3";
 import type { GraphNode, GraphEdge } from "@/types/vault";
+import { buildVaultHref } from "@/lib/vault/links";
 import { Share2 } from "lucide-react";
 
 const TYPE_COLORS: Record<string, string> = {
@@ -20,6 +21,7 @@ const TYPE_COLORS: Record<string, string> = {
 
 interface SimNode extends d3.SimulationNodeDatum {
   id: string;
+  path: string;
   title: string | null;
   type: string | null;
   tags: string[];
@@ -40,7 +42,7 @@ function nodeRadius(d: SimNode) {
 }
 
 function nodeLabel(d: SimNode) {
-  return d.title || d.id.split("/").pop()?.replace(".md", "") || "";
+  return d.title || d.path.split("/").pop()?.replace(".md", "") || "";
 }
 
 /** Inter at 10.5px averages a little over half the font size per glyph. */
@@ -182,7 +184,7 @@ export function GraphView() {
         .style("stroke-width", 2)
         .style("cursor", "pointer")
         .on("click", (_event, d) => {
-          router.push(`/vault/${d.id}`);
+          router.push(buildVaultHref(d.path));
         })
         .call(
           d3
@@ -220,7 +222,7 @@ export function GraphView() {
         .append("title")
         .text(
           (d) =>
-            `${d.title || d.id}\nType: ${d.type || "unknown"}\nTags: ${d.tags.join(", ") || "none"}\nBacklinks: ${d.backlinks}`,
+            `${d.title || d.path}\nType: ${d.type || "unknown"}\nTags: ${d.tags.join(", ") || "none"}\nBacklinks: ${d.backlinks}`,
         );
 
       const draw = () => {

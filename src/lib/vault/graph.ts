@@ -3,10 +3,12 @@ import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import { readVaultNoteForAggregate } from "@/lib/vault/safe-vault-read";
 import { parseFrontmatter, extractWikilinks } from "./markdown";
 import { resolveVaultLinkTarget } from "./links";
+import { isRevisionCapableStorage } from "./note-revision-engine";
 
 function metadataGraphNode(filePath: string): GraphNode {
   return {
     id: filePath,
+    path: filePath,
     title: filePath.split("/").pop()?.replace(".md", "") || filePath,
     type: null,
     tags: [],
@@ -22,11 +24,18 @@ export async function buildVaultGraph(
   const allFiles = await storage.list(userId, "", true);
   const mdFiles = allFiles.filter((f) => f.endsWith(".md"));
 
+  const pathToNoteId = new Map<string, string>();
+  if (isRevisionCapableStorage(storage)) {
+    const heads = await storage.listNoteHeads(userId);
+    for (const head of heads) {
+      pathToNoteId.set(head.path, head.noteId);
+    }
+  }
+
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
   const backlinkCounts: Record<string, number> = {};
 
-  // First pass: collect all nodes and edges
   for (const filePath of mdFiles) {
     const read = await readVaultNoteForAggregate(storage, userId, filePath);
     if (read.kind === "missing") continue;
@@ -42,27 +51,27 @@ export async function buildVaultGraph(
 
     const frontmatter = parseFrontmatter(content);
     const wikilinks = extractWikilinks(content);
+    const noteId = pathToNoteId.get(filePath) ?? filePath;
 
     nodes.push({
-      id: filePath,
+      id: noteId,
+      path: filePath,
       title: frontmatter?.title || filePath.split("/").pop()?.replace(".md", "") || filePath,
       type: frontmatter?.type || null,
       tags: frontmatter?.tags || [],
-      backlinks: 0, // will be computed in second pass
+      backlinks: 0,
     });
 
-    // Create edges from wikilinks
     for (const link of wikilinks) {
-      // Try to resolve the wikilink to a file path
       const targetPath = resolveVaultLinkTarget(link, mdFiles);
       if (targetPath) {
-        edges.push({ source: filePath, target: targetPath });
-        backlinkCounts[targetPath] = (backlinkCounts[targetPath] || 0) + 1;
+        const targetId = pathToNoteId.get(targetPath) ?? targetPath;
+        edges.push({ source: noteId, target: targetId });
+        backlinkCounts[targetId] = (backlinkCounts[targetId] || 0) + 1;
       }
     }
   }
 
-  // Second pass: set backlink counts
   for (const node of nodes) {
     node.backlinks = backlinkCounts[node.id] || 0;
   }

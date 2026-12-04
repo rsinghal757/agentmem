@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { getPolicyVaultStorage, getVaultStorage } from "@/lib/vault/storage";
+import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
+import { hostedVaultReadMetadata } from "@/lib/vault/server/encryption-policy";
 import { requireUserId } from "@/lib/auth";
 import { normalizeVaultPath } from "@/lib/vault/paths";
-import { hostedVaultReadMetadata } from "@/lib/vault/server/encryption-policy";
 
 /** GET /api/vault/files?path=&recursive=false — List vault files */
 export async function GET(request: Request) {
@@ -50,8 +51,16 @@ export async function POST(request: Request) {
 
     const meta = hostedVaultReadMetadata(content);
 
+    const storage = getVaultStorage();
+    const noteHead =
+      isRevisionCapableStorage(storage)
+        ? await storage.getNoteHead(userId, normalizedPath)
+        : null;
+
     return NextResponse.json({
       path: normalizedPath,
+      noteId: noteHead?.noteId ?? null,
+      currentRevisionId: noteHead?.currentRevisionId ?? null,
       content,
       encrypted: meta.encrypted,
       frontmatter: meta.frontmatter,
