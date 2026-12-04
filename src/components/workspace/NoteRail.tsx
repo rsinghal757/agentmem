@@ -1,19 +1,30 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Check, Loader2, Plus, Search, Share2, X } from "lucide-react";
 import { useVaultFiles } from "@/hooks/useVaultFiles";
 import { useCreateNote } from "@/hooks/useCreateNote";
 import { VaultTree } from "@/components/vault/VaultTree";
+import { activeVaultPathFromOfflineSearch } from "@/lib/vault/links";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export function NoteRail({ onNavigate }: { onNavigate?: () => void }) {
+export function NoteRail({
+  onNavigate,
+  offlineMode = false,
+}: {
+  onNavigate?: () => void;
+  offlineMode?: boolean;
+}) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const offlineActivePath = offlineMode
+    ? activeVaultPathFromOfflineSearch(searchParams)
+    : undefined;
   const { files, isLoading } = useVaultFiles("", true);
-  const { create, isCreating, error: createError, clearError } = useCreateNote();
+  const { create, isCreating, error: createError, clearError } = useCreateNote({ offlineMode });
 
   const [query, setQuery] = useState("");
   const [isComposing, setIsComposing] = useState(false);
@@ -100,9 +111,16 @@ export function NoteRail({ onNavigate }: { onNavigate?: () => void }) {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-2" onClick={onNavigate}>
-        <VaultTree files={files} isLoading={isLoading} query={query} />
+        <VaultTree
+          files={files}
+          isLoading={isLoading}
+          query={query}
+          offlineQueryLinks={offlineMode}
+          activePath={offlineActivePath}
+        />
       </div>
 
+      {offlineMode ? null : (
       <div className="shrink-0 border-t border-border px-2.5 py-2">
         <Link
           href="/vault/graph"
@@ -121,6 +139,7 @@ export function NoteRail({ onNavigate }: { onNavigate?: () => void }) {
           </span>
         </Link>
       </div>
+      )}
     </div>
   );
 }

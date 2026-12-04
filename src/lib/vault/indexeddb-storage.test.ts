@@ -23,6 +23,16 @@ describe("IndexedDbVaultStorage metadata", () => {
     await storage.clear();
   });
 
+  test("clearUserNotes removes only one user's records", async () => {
+    await storage.write(VAULT_CONTRACT_USER, "keep-me.md", "a");
+    await storage.write("user_other", "other.md", "b");
+
+    await storage.clearUserNotes(VAULT_CONTRACT_USER);
+
+    expect(await storage.list(VAULT_CONTRACT_USER, "", true)).toEqual([]);
+    expect(await storage.list("user_other", "", true)).toEqual(["other.md"]);
+  });
+
   test("listWithUpdatedAt returns paths ordered by write time", async () => {
     await storage.write(VAULT_CONTRACT_USER, "a.md", "a");
     await storage.write(VAULT_CONTRACT_USER, "b.md", "b");

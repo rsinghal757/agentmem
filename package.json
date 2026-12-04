@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build:sw": "bun run scripts/build-service-worker.ts",
+    "build": "next build && bun run build:sw",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
@@ -23,6 +24,7 @@
     "d3": "^7.9.0",
     "d3-force": "^3.0.0",
     "drizzle-orm": "^0.45.1",
+    "fflate": "^0.8.3",
     "gray-matter": "^4.0.3",
     "lucide-react": "^0.575.0",
     "next": "^16.1.3",
