@@ -1,0 +1,136 @@
+import { describe, expect, it } from "bun:test";
+import { InMemoryVaultStorage } from "@/lib/vault/memory-storage";
+import {
+  AgentPermissionDeniedError,
+  runVaultToolWithPermissions,
+} from "./permission-aware-vault-tools";
+import { DEFAULT_AGENT_CONTEXT_DISCLOSURE } from "./permissions/defaults";
+import type { AgentPermissionPolicy } from "@/types/agent-permissions";
+import type { VaultToolName } from "@/lib/vault/vault-tool-names";
+
+const userId = "scope-invariant-user";
+
+const scopedPolicy: AgentPermissionPolicy = {
+  readScope: { kind: "folders", folders: ["projects/public"] },
+  allowCreate: true,
+  allowUpdate: true,
+  allowDelete: true,
+  allowLink: true,
+  requireApprovalForDelete: false,
+  requireApprovalForWriteOnExisting: false,
+  substantialNoteWordThreshold: 80,
+  requireApprovalForLink: false,
+};
+
+const disclosure = {
+  ...DEFAULT_AGENT_CONTEXT_DISCLOSURE,
+  excludedPathPrefixes: ["projects/public/secret"],
+};
+
+function collectPathsFromToolOutput(
+  toolName: VaultToolName,
+  output: unknown,
+): string[] {
+  if (!output || typeof output !== "object") {
+    return [];
+  }
+  const record = output as Record<string, unknown>;
+  const paths: string[] = [];
+  if (typeof record.path === "string") {
+    paths.push(record.path);
+  }
+  if (typeof record.fromPath === "string") {
+    paths.push(record.fromPath);
+  }
+  if (typeof record.toPath === "string") {
+    paths.push(record.toPath);
+  }
+  if (Array.isArray(record.files)) {
+    for (const file of record.files) {
+      if (typeof file === "string") {
+        paths.push(file);
+      }
+    }
+  }
+  if (Array.isArray(record.results)) {
+    for (const result of record.results) {
+      if (result && typeof result === "object" && typeof (result as { path?: string }).path === "string") {
+        paths.push((result as { path: string }).path);
+      }
+    }
+  }
+  if (toolName === "vault_read" && record.found === false) {
+    return [];
+  }
+  void toolName;
+  return paths;
+}
+
+function isPathInScope(path: string): boolean {
+  return path.startsWith("projects/public/") && !path.includes("secret");
+}
+
+describe("runVaultToolWithPermissions scoped outputs", () => {
+  const storage = new InMemoryVaultStorage();
+
+  it("filters recursive list under an ancestor directory", async () => {
+    await storage.write(userId, "projects/public/ok.md", "# ok\n");
+    await storage.write(userId, "projects/public/secret/hidden.md", "# hidden\n");
+    await storage.write(userId, "projects/private/leak.md", "# leak\n");
+
+    const output = await runVaultToolWithPermissions({
+      toolName: "vault_list",
+      userId,
+      storage,
+      input: { directory: "projects", recursive: true },
+      policy: scopedPolicy,
+      disclosure,
+    });
+
+    const paths = collectPathsFromToolOutput("vault_list", output);
+    expect(paths.some((p) => p.includes("private"))).toBe(false);
+    expect(paths.some((p) => p.includes("secret"))).toBe(false);
+    expect(paths).toContain("projects/public/ok.md");
+  });
+
+  it("invariant: permission-gated tools emit only in-scope paths", async () => {
+    await storage.write(userId, "projects/public/note.md", "# scoped note about alpha\n");
+    await storage.write(userId, "projects/private/secret.md", "# private alpha\n");
+    await storage.write(userId, "projects/public/secret/hidden.md", "# hidden\n");
+
+    await expect(
+      runVaultToolWithPermissions({
+        toolName: "vault_read",
+        userId,
+        storage,
+        input: { path: "projects/private/secret.md" },
+        policy: scopedPolicy,
+        disclosure,
+      }),
+    ).rejects.toBeInstanceOf(AgentPermissionDeniedError);
+
+    const searchOut = await runVaultToolWithPermissions({
+      toolName: "vault_search",
+      userId,
+      storage,
+      input: { query: "alpha", mode: "fulltext", limit: 10 },
+      policy: scopedPolicy,
+      disclosure,
+    });
+    for (const path of collectPathsFromToolOutput("vault_search", searchOut)) {
+      expect(isPathInScope(path)).toBe(true);
+    }
+
+    const listOut = await runVaultToolWithPermissions({
+      toolName: "vault_list",
+      userId,
+      storage,
+      input: { directory: "projects/public", recursive: true },
+      policy: scopedPolicy,
+      disclosure,
+    });
+    for (const path of collectPathsFromToolOutput("vault_list", listOut)) {
+      expect(isPathInScope(path)).toBe(true);
+    }
+  });
+});

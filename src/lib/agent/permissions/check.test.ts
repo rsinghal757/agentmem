@@ -51,6 +51,35 @@ describe("evaluateVaultToolPermission", () => {
     expect(decision.action).toBe("allow");
   });
 
+  it("approved write on existing note enforces allowUpdate not allowCreate", () => {
+    const existing = `${"word ".repeat(90)}note`;
+    const decision = evaluateVaultToolPermission(
+      "vault_write",
+      { path: "existing.md", content: "# replaced\n", reason: "update" },
+      {
+        ...policy,
+        allowCreate: true,
+        allowUpdate: false,
+      },
+      { existingContent: existing, approved: true },
+    );
+    expect(decision.action).toBe("deny");
+  });
+
+  it("approved write on missing note still requires allowCreate", () => {
+    const decision = evaluateVaultToolPermission(
+      "vault_write",
+      { path: "new.md", content: "# new\n", reason: "create" },
+      {
+        ...policy,
+        allowCreate: false,
+        allowUpdate: true,
+      },
+      { existingContent: null, approved: true },
+    );
+    expect(decision.action).toBe("deny");
+  });
+
   it("blocks read outside folder scope", () => {
     const decision = evaluateVaultToolPermission(
       "vault_read",

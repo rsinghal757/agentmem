@@ -132,3 +132,40 @@ export function collectApprovedVaultToolsAwaitingOutput(
   }
   return pending;
 }
+
+export type DeniedVaultToolInvocation = ApprovedVaultToolInvocation;
+
+export function collectDeniedVaultToolsAwaitingOutput(
+  messages: UIMessage[],
+): DeniedVaultToolInvocation[] {
+  const pending: DeniedVaultToolInvocation[] = [];
+  for (const message of messages) {
+    if (message.role !== "assistant") {
+      continue;
+    }
+    for (const part of message.parts) {
+      if (!isToolUIPart(part)) {
+        continue;
+      }
+      const toolName = part.type.replace(/^tool-/, "");
+      if (!isVaultToolName(toolName)) {
+        continue;
+      }
+      if (part.state !== "approval-responded") {
+        continue;
+      }
+      if (part.approval?.approved !== false) {
+        continue;
+      }
+      if (part.output !== undefined || part.errorText !== undefined) {
+        continue;
+      }
+      pending.push({
+        toolCallId: part.toolCallId,
+        toolName,
+        input: part.input,
+      });
+    }
+  }
+  return pending;
+}

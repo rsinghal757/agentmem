@@ -29,7 +29,9 @@ export function evaluateVaultToolPermission(
   },
 ): PermissionDecision {
   if (options?.approved) {
-    return allowUnlessScopeBlocks(toolName, rawInput, policy);
+    return allowUnlessScopeBlocks(toolName, rawInput, policy, {
+      existingContent: options.existingContent,
+    });
   }
 
   switch (toolName) {
@@ -56,14 +58,31 @@ function allowUnlessScopeBlocks(
   toolName: VaultToolName,
   rawInput: unknown,
   policy: AgentPermissionPolicy,
+  context?: { existingContent?: string | null },
 ): PermissionDecision {
-  const scopeCheck = evaluateVaultToolPermission(toolName, rawInput, policy, {
-    approved: false,
-  });
-  if (scopeCheck.action === "deny") {
-    return scopeCheck;
+  switch (toolName) {
+    case "vault_write": {
+      const decision = checkWrite(
+        rawInput,
+        policy,
+        context?.existingContent ?? null,
+      );
+      if (decision.action === "require_approval") {
+        return { action: "allow" };
+      }
+      return decision;
+    }
+    case "vault_delete":
+    case "vault_link": {
+      const decision = evaluateVaultToolPermission(toolName, rawInput, policy);
+      if (decision.action === "require_approval") {
+        return { action: "allow" };
+      }
+      return decision;
+    }
+    default:
+      return evaluateVaultToolPermission(toolName, rawInput, policy);
   }
-  return { action: "allow" };
 }
 
 function checkRead(

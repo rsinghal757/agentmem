@@ -54,7 +54,11 @@ export interface ClientVaultToolHandlerOptions {
   permissionPolicy: AgentPermissionPolicy;
   contextDisclosure: AgentContextDisclosure;
   onNotePathsUsed?: (paths: string[]) => void;
-  onPendingWriteApproval?: (pending: PendingWriteApproval | null) => void;
+  onPendingWriteApproval?: (
+    update:
+      | { kind: "set"; pending: PendingWriteApproval }
+      | { kind: "clear"; toolCallId: string },
+  ) => void;
 }
 
 export type PendingWriteApproval = {
@@ -156,14 +160,17 @@ export function createClientVaultToolOnToolCall({
         const snapshot = await captureWriteSnapshot(userId, toolCall.input);
         if (snapshot.path && snapshot.next) {
           onPendingWriteApproval?.({
-            toolCallId: toolCall.toolCallId,
-            path: snapshot.path,
-            reason:
-              (toolCall.input as { reason?: string }).reason ??
-              "Agent update",
-            previousContent: snapshot.previous,
-            nextContent: snapshot.next,
-            diffSummary: buildQuickDiff(snapshot.previous, snapshot.next),
+            kind: "set",
+            pending: {
+              toolCallId: toolCall.toolCallId,
+              path: snapshot.path,
+              reason:
+                (toolCall.input as { reason?: string }).reason ??
+                "Agent update",
+              previousContent: snapshot.previous,
+              nextContent: snapshot.next,
+              diffSummary: buildQuickDiff(snapshot.previous, snapshot.next),
+            },
           });
         }
       }
@@ -225,7 +232,10 @@ export function createClientVaultToolOnToolCall({
         onNotePathsUsed?.(paths);
       }
 
-      onPendingWriteApproval?.(null);
+      onPendingWriteApproval?.({
+        kind: "clear",
+        toolCallId: toolCall.toolCallId,
+      });
       addToolOutput({
         tool: toolName,
         toolCallId: toolCall.toolCallId,

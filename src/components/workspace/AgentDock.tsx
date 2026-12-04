@@ -54,7 +54,10 @@ import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { readClientAgentSettings } from "@/lib/agent/permissions/client-storage";
 import { DEFAULT_AGENT_SETTINGS } from "@/lib/agent/permissions/defaults";
 import { resolveCoreContextForAgent } from "@/lib/agent/context-disclosure";
-import { collectApprovedVaultToolsAwaitingOutput } from "@/lib/agent/local-tool-approval";
+import {
+  collectApprovedVaultToolsAwaitingOutput,
+  collectDeniedVaultToolsAwaitingOutput,
+} from "@/lib/agent/local-tool-approval";
 import { AgentLocalWriteApproval } from "@/components/workspace/AgentLocalWriteApproval";
 import { AgentNotesUsedStrip } from "@/components/workspace/AgentNotesUsedStrip";
 
@@ -84,8 +87,9 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   );
   const [agentSettings, setAgentSettings] = useState(DEFAULT_AGENT_SETTINGS);
   const [notesUsedPaths, setNotesUsedPaths] = useState<string[]>([]);
-  const [pendingWriteApproval, setPendingWriteApproval] =
-    useState<PendingWriteApproval | null>(null);
+  const [pendingWriteApprovals, setPendingWriteApprovals] = useState<
+    Record<string, PendingWriteApproval>
+  >({});
   const executedApprovalToolCalls = useRef<Set<string>>(new Set());
   const setInferenceGateRef = useRef(setInferenceGate);
   setInferenceGateRef.current = setInferenceGate;
@@ -178,7 +182,18 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             return [...next];
           });
         },
-        onPendingWriteApproval: setPendingWriteApproval,
+        onPendingWriteApproval: (update) => {
+          setPendingWriteApprovals((current) => {
+            if (update.kind === "clear") {
+              const { [update.toolCallId]: _removed, ...rest } = current;
+              return rest;
+            }
+            return {
+              ...current,
+              [update.pending.toolCallId]: update.pending,
+            };
+          });
+        },
         addToolOutput: (...args) => {
           void addToolOutputRef.current?.(...args);
         },
@@ -273,6 +288,25 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     agentSettings,
     addToolOutput,
   ]);
+
+  useEffect(() => {
+    if (!userId || vaultMode !== "local") {
+      return;
+    }
+    const denied = collectDeniedVaultToolsAwaitingOutput(messages);
+    for (const invocation of denied) {
+      if (executedApprovalToolCalls.current.has(`deny:${invocation.toolCallId}`)) {
+        continue;
+      }
+      executedApprovalToolCalls.current.add(`deny:${invocation.toolCallId}`);
+      void addToolOutput({
+        state: "output-error",
+        tool: invocation.toolName,
+        toolCallId: invocation.toolCallId,
+        errorText: "Denied by user",
+      });
+    }
+  }, [messages, userId, vaultMode, addToolOutput]);
 
   const streamRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -654,24 +688,30 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             </div>
           ) : (
             <div className="flex flex-col pb-2">
-              {pendingWriteApproval ? (
+              {Object.values(pendingWriteApprovals).map((pending) => (
                 <AgentLocalWriteApproval
-                  pending={pendingWriteApproval}
+                  key={pending.toolCallId}
+                  pending={pending}
                   onDeny={() => {
                     void addToolOutput({
                       state: "output-error",
                       tool: "vault_write",
-                      toolCallId: pendingWriteApproval.toolCallId,
+                      toolCallId: pending.toolCallId,
                       errorText: "Overwrite denied by user",
                     });
-                    setPendingWriteApproval(null);
+                    setPendingWriteApprovals((current) => {
+                      const { [pending.toolCallId]: _removed, ...rest } = current;
+                      return rest;
+                    });
                   }}
                   onApprove={() => {
                     if (!userId) {
                       return;
                     }
-                    const pending = pendingWriteApproval;
-                    setPendingWriteApproval(null);
+                    setPendingWriteApprovals((current) => {
+                      const { [pending.toolCallId]: _removed, ...rest } = current;
+                      return rest;
+                    });
                     void executeApprovedLocalVaultTool({
                       userId,
                       vaultCacheKey,
@@ -700,7 +740,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                     });
                   }}
                 />
-              ) : null}
+              ))}
               {messages.map((message) => (
                 <Message
                   key={message.id}

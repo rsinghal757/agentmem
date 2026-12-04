@@ -10,7 +10,11 @@ import {
 } from "@/lib/vault/vault-tool-executors";
 import { filterSearchResultsForDisclosure } from "./context-disclosure";
 import { evaluateVaultToolPermission } from "./permissions/check";
-import { isPathExcludedByPrefixes, isPathWithinReadScope } from "./permissions/path-scope";
+import {
+  filterPathsForAgentOutputs,
+  isPathAllowedInAgentOutputs,
+} from "./permissions/path-output-filter";
+import { isPathExcludedByPrefixes } from "./permissions/path-scope";
 import { scrubUntrustedNoteExcerpt } from "./permissions/prompt-injection";
 import type { VaultToolName } from "@/lib/vault/vault-tool-names";
 import { vaultDeleteInputSchema, vaultWriteInputSchema } from "@/lib/vault/vault-tool-schemas";
@@ -71,12 +75,14 @@ export async function runVaultToolWithPermissions(options: {
       );
       return sanitizeSearchOutput(raw, options.policy, options.disclosure);
     }
-    case "vault_list":
-      return executeVaultList(
+    case "vault_list": {
+      const raw = await executeVaultList(
         options.userId,
         options.storage,
         options.input as { directory: string; recursive: boolean },
       );
+      return sanitizeListOutput(raw, options.policy, options.disclosure);
+    }
     case "vault_link":
       return executeVaultLink(
         options.userId,
@@ -135,7 +141,7 @@ function sanitizeSearchOutput(
   disclosure: AgentContextDisclosure,
 ) {
   const results = filterSearchResultsForDisclosure(output.results, disclosure).filter(
-    (result) => isPathWithinReadScope(result.path, policy.readScope),
+    (result) => isPathAllowedInAgentOutputs(result.path, policy, disclosure),
   );
   return {
     ...output,
@@ -148,5 +154,18 @@ function sanitizeSearchOutput(
       };
     }),
     count: results.length,
+  };
+}
+
+function sanitizeListOutput(
+  output: Awaited<ReturnType<typeof executeVaultList>>,
+  policy: AgentPermissionPolicy,
+  disclosure: AgentContextDisclosure,
+) {
+  const files = filterPathsForAgentOutputs(output.files, policy, disclosure);
+  return {
+    ...output,
+    files,
+    count: files.length,
   };
 }

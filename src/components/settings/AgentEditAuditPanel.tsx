@@ -8,7 +8,7 @@ import { useVaultMode } from "@/components/workspace/VaultModeProvider";
 import { Button } from "@/components/ui/button";
 
 export function AgentEditAuditPanel() {
-  const { userId, vaultMode } = useVaultMode();
+  const { userId, mode: vaultMode } = useVaultMode();
   const [entries, setEntries] = useState<AgentEditAuditEntry[]>([]);
 
   const refresh = useCallback(async () => {
@@ -21,7 +21,7 @@ export function AgentEditAuditPanel() {
   }, [userId, vaultMode]);
 
   useEffect(() => {
-    void refresh();
+    void Promise.resolve().then(() => refresh());
   }, [refresh]);
 
   if (vaultMode !== "local") {
