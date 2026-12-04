@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { cache } from "swr/_internal";
 import { mutate } from "swr";
 import { VaultKeySession, resetVaultKeySessionForTests } from "./vault-session";
 import {
   purgeDecryptedVaultCaches,
   vaultCacheValueContainsPlaintext,
+  vaultSwrCacheHasEntry,
 } from "@/lib/vault/client/purge-vault-caches";
 import { resetVaultLockEpochForTests } from "./vault-session-lock";
 
@@ -35,7 +35,7 @@ describe("vault session lock cache purge", () => {
     await session.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
     session.lock();
 
-    expect(cache.has(cacheKey)).toBe(false);
+    expect(vaultSwrCacheHasEntry(cacheKey)).toBe(false);
   });
 
   test("purgeDecryptedVaultCaches clears vault graph and search keys", async () => {
@@ -45,7 +45,9 @@ describe("vault session lock cache purge", () => {
 
     await purgeDecryptedVaultCaches();
 
-    expect(cache.has(["vault-graph", "hosted:u:lk0"])).toBe(false);
-    expect(cache.has(["vault-search", "hosted:u:lk0", "q", "hybrid", 20])).toBe(false);
+    expect(vaultSwrCacheHasEntry(["vault-graph", "hosted:u:lk0"])).toBe(false);
+    expect(vaultSwrCacheHasEntry(["vault-search", "hosted:u:lk0", "q", "hybrid", 20])).toBe(
+      false,
+    );
   });
 });

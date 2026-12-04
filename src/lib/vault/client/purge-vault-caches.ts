@@ -1,4 +1,5 @@
-import { cache } from "swr/_internal";
+import type { Key } from "swr";
+import { cache, serialize } from "swr/_internal";
 
 const VAULT_SWR_SCOPES = new Set([
   "vault-files",
@@ -8,9 +9,24 @@ const VAULT_SWR_SCOPES = new Set([
   "vault-search",
 ]);
 
+function vaultScopeFromSwrKey(key: unknown): string | null {
+  if (Array.isArray(key) && key.length >= 1) {
+    const scope = String(key[0]);
+    return VAULT_SWR_SCOPES.has(scope) ? scope : null;
+  }
+  if (typeof key !== "string" || !key.startsWith("@")) {
+    return null;
+  }
+  for (const scope of VAULT_SWR_SCOPES) {
+    if (key.startsWith(`@"${scope}"`)) {
+      return scope;
+    }
+  }
+  return null;
+}
+
 function isVaultSwrCacheKey(key: unknown): boolean {
-  if (!Array.isArray(key) || key.length < 2) return false;
-  return VAULT_SWR_SCOPES.has(String(key[0]));
+  return vaultScopeFromSwrKey(key) != null;
 }
 
 /** Drop cached plaintext vault payloads from SWR after lock (no revalidation). */
@@ -20,6 +36,12 @@ export async function purgeDecryptedVaultCaches(): Promise<void> {
       cache.delete(key);
     }
   }
+}
+
+/** Test / diagnostics helper — SWR stores serialized string keys in the global cache. */
+export function vaultSwrCacheHasEntry(key: Key): boolean {
+  const [cacheKey] = serialize(key);
+  return cache.get(cacheKey) !== undefined;
 }
 
 export function vaultCacheValueContainsPlaintext(value: unknown, needle: string): boolean {
