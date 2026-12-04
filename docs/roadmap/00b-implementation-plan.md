@@ -1,6 +1,6 @@
 # 0xMem implementation plan (codebase-grounded)
 
-Companion to the canonical product spec in [`00-master-plan.md`](./00-master-plan.md). This document maps **retain / refactor / introduce** to the PR sequence from §9 of that spec, adapted to the audited AgentMem tree (audit: 2026-03-20, `origin/main` after spec commit).
+Companion to the canonical product spec in [`00-master-plan.md`](./00-master-plan.md). This document maps **retain / refactor / introduce** to the PR sequence from §9 of that spec, adapted to the audited AgentMem tree (audit: 2026-12-04, `origin/main` after spec commit).
 
 ## Guiding constraints
 

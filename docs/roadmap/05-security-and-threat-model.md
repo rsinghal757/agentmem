@@ -71,7 +71,7 @@ Even with encrypted `content`, relays see: author pubkey, event kind, timestamps
 
 ## Confidential inference (Chutes)
 
-Catalog `confidential_compute: true` indicates TEE-backed deployment on provider side — **not** equivalent to end-to-end encryption from client. Document actual TLS path and whether request bodies are visible to gateway. Verified 2026-03-20: `/v1/models` returns `supported_features` including `tools` and `confidential_compute` per model.
+Catalog `confidential_compute: true` indicates TEE-backed deployment on provider side — **not** equivalent to end-to-end encryption from client. Document actual TLS path and whether request bodies are visible to gateway. Verified 2026-12-04: `/v1/models` returns `supported_features` including `tools` and `confidential_compute` per model.
 
 ## Incident / key loss
 

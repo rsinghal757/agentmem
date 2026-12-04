@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-03-20 (Phase 0 documentation PR; rebased on `main`)
+**Last updated**: 2026-12-04 (Phase 0 documentation PR; rebased on `main`)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -21,7 +21,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | 6 Product & migration | Not started | |
 | 7–8 Post-MVP | Not started | |
 
-## Baseline command results (2026-03-20)
+## Baseline command results (2026-12-04)
 
 Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 
