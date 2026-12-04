@@ -47,7 +47,12 @@ export class MemoryVaultSearchIndex implements VaultSearchIndex {
 
   async compareAndSetFromRebuild(
     doc: VaultSearchDocument,
-    snapshot: { contentHash: string; updatedAt: number; content: string },
+    snapshot: {
+      contentHash: string;
+      updatedAt: number;
+      content: string;
+      indexVersion: number;
+    },
   ): Promise<VaultSearchIndexWriteOutcome> {
     const key = indexKey(doc.userId, doc.path);
     const existing = this.docs.get(key) ?? null;
@@ -56,7 +61,7 @@ export class MemoryVaultSearchIndex implements VaultSearchIndex {
     }
     this.docs.set(key, {
       ...doc,
-      indexVersion: 0,
+      indexVersion: existing?.indexVersion ?? 0,
       contentHash: snapshot.contentHash,
     });
     return "written";

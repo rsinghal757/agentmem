@@ -18,6 +18,11 @@ export async function GET(request: Request) {
   }
   const mode = modeParam as "fulltext" | "semantic" | "hybrid";
   const limit = parseInt(searchParams.get("limit") || "5", 10);
+  const embeddingsParam = searchParams.get("embeddings");
+  const embeddingsEnabled =
+    embeddingsParam === "1" ||
+    embeddingsParam === "true" ||
+    searchParams.get("embeddingsEnabled") === "true";
 
   if (!query) {
     return NextResponse.json(
@@ -33,6 +38,7 @@ export async function GET(request: Request) {
       mode,
       limit,
       getVaultStorage(),
+      { embeddingsEnabled },
     );
     return NextResponse.json({ results, count: results.length });
   } catch (error) {

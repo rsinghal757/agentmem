@@ -117,6 +117,7 @@ describe("rebuildVaultSearchIndex", () => {
         content: contentA,
         contentHash: hashVaultNoteContent(contentA),
         updatedAt,
+        indexVersion: 1,
       },
     );
     expect(outcome).toBe("skipped");
@@ -125,6 +126,37 @@ describe("rebuildVaultSearchIndex", () => {
     expect(finalDoc?.corpus).toContain("betatoken");
     expect(finalDoc?.corpus).not.toContain("alphatoken");
     expect(finalDoc!.indexVersion).toBeGreaterThan(0);
+  });
+
+  test("rebuild refreshes embeddings when note content is unchanged", async () => {
+    const index = new MemoryVaultSearchIndex();
+    const path = "embed.md";
+    const content = noteWithUpdated("EmbeddingRefreshToken");
+    const updatedAt = STABLE_UPDATED_MS;
+
+    const withoutEmbedding = buildSearchDocument(USER, path, content, {
+      updatedAt,
+      embeddingsEnabled: false,
+    });
+    expect(withoutEmbedding).not.toBeNull();
+    await index.compareAndSetIncremental(withoutEmbedding!);
+    expect((await index.getDocument(USER, path))?.embedding).toBeUndefined();
+
+    const withEmbedding = buildSearchDocument(USER, path, content, {
+      updatedAt,
+      embeddingsEnabled: true,
+    });
+    const outcome = await index.compareAndSetFromRebuild(withEmbedding!, {
+      content,
+      contentHash: hashVaultNoteContent(content),
+      updatedAt,
+      indexVersion: 1,
+    });
+    expect(outcome).toBe("written");
+    const stored = await index.getDocument(USER, path);
+    expect(stored?.embedding).toBeDefined();
+    expect(stored?.corpus).toContain("embeddingrefreshtoken");
+    expect(stored?.indexVersion).toBe(1);
   });
 
   test("upsertSearchIndexFromRebuild skips when storage changes immediately before CAS", async () => {

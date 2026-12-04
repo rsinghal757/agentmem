@@ -39,7 +39,12 @@ export interface VaultSearchIndex {
   compareAndSetIncremental(doc: VaultSearchDocument): Promise<VaultSearchIndexWriteOutcome>;
   compareAndSetFromRebuild(
     doc: VaultSearchDocument,
-    snapshot: { contentHash: string; updatedAt: number; content: string },
+    snapshot: {
+      contentHash: string;
+      updatedAt: number;
+      content: string;
+      indexVersion: number;
+    },
   ): Promise<VaultSearchIndexWriteOutcome>;
   getDocument(userId: string, path: string): Promise<VaultSearchDocument | null>;
   remove(userId: string, path: string): Promise<void>;

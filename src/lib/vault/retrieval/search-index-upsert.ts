@@ -37,12 +37,14 @@ export async function upsertSearchIndexFromRebuild(
   }
 
   const contentHash = doc.contentHash;
+  const indexed = await index.getDocument(doc.userId, doc.path);
   const outcome = await index.compareAndSetFromRebuild(
     { ...doc, indexVersion: 0, contentHash },
     {
       content: snapshot.content,
       contentHash,
       updatedAt: snapshot.updatedAt,
+      indexVersion: indexed?.indexVersion ?? 0,
     },
   );
   return outcome === "written" ? "written" : "skipped";

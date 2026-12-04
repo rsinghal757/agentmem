@@ -88,12 +88,17 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             localVaultContext =
               (await getClientVaultStorage().read(userId, "_core.md")) || "";
           }
+          const { readVaultRetrievalSettings } = await import(
+            "@/lib/vault/retrieval/settings"
+          );
+          const retrieval = readVaultRetrievalSettings();
           return {
             body: buildChatTransportRequestBody({
               outgoingMessages,
               threadId: activeThreadId,
               vaultMode: modeForRequest,
               localVaultContext,
+              localEmbeddingsEnabled: retrieval.localEmbeddingsEnabled,
               baseBody: body,
             }),
           };

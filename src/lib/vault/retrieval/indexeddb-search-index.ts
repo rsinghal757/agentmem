@@ -90,7 +90,12 @@ export class IndexedDbVaultSearchIndex implements VaultSearchIndex {
 
   async compareAndSetFromRebuild(
     doc: VaultSearchDocument,
-    snapshot: { contentHash: string; updatedAt: number; content: string },
+    snapshot: {
+      contentHash: string;
+      updatedAt: number;
+      content: string;
+      indexVersion: number;
+    },
   ): Promise<VaultSearchIndexWriteOutcome> {
     const db = await this.openDatabase();
     const key = vaultStorageKey(doc.userId, doc.path);
@@ -106,7 +111,7 @@ export class IndexedDbVaultSearchIndex implements VaultSearchIndex {
     }
     const record: VaultSearchDocRecord = {
       ...doc,
-      indexVersion: 0,
+      indexVersion: existing?.indexVersion ?? 0,
       contentHash: snapshot.contentHash,
       key,
     };

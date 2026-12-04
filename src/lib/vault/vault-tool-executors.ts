@@ -19,6 +19,7 @@ import {
   isVaultToolName,
   type VaultToolName,
 } from "./vault-tool-names";
+import type { VaultToolExecutorContext } from "./vault-tool-context";
 
 export type VaultToolOutput = Awaited<ReturnType<typeof executeVaultTool>>;
 
@@ -27,6 +28,7 @@ export async function executeVaultTool(
   userId: string,
   storage: VaultStorage,
   rawInput: unknown,
+  context: VaultToolExecutorContext = {},
 ): Promise<unknown> {
   if (!userId.trim()) {
     throw new Error("Vault tools require an authenticated user id");
@@ -43,7 +45,7 @@ export async function executeVaultTool(
     }
     case "vault_search": {
       const input = vaultSearchInputSchema.parse(rawInput);
-      return executeVaultSearch(userId, storage, input);
+      return executeVaultSearch(userId, storage, input, context);
     }
     case "vault_list": {
       const input = vaultListInputSchema.parse(rawInput);
@@ -133,13 +135,16 @@ export async function executeVaultSearch(
   userId: string,
   storage: VaultStorage,
   input: { query: string; mode: "fulltext" | "semantic"; limit: number },
+  context: VaultToolExecutorContext = {},
 ) {
+  const embeddingsEnabled = Boolean(context.embeddingsEnabled);
   const results = await vaultSearch(
     userId,
     input.query,
     input.mode,
     input.limit,
     storage,
+    { embeddingsEnabled },
   );
   return { results, count: results.length };
 }

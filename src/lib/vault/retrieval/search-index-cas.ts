@@ -3,6 +3,8 @@ import type { VaultSearchDocument } from "./types";
 export interface RebuildIndexSnapshot {
   contentHash: string;
   updatedAt: number;
+  /** Index generation observed when the rebuild content snapshot was taken. */
+  indexVersion: number;
 }
 
 export function acceptIncrementalIndexWrite(
@@ -27,8 +29,13 @@ export function acceptRebuildIndexWrite(
 ): boolean {
   if (!existing) return true;
   if (existing.contentHash !== snapshot.contentHash) return false;
-  if (existing.updatedAt > incoming.updatedAt) return false;
-  if (existing.updatedAt === incoming.updatedAt && existing.indexVersion > 0) return false;
+  if (existing.updatedAt > snapshot.updatedAt) return false;
+  if (
+    existing.updatedAt === snapshot.updatedAt &&
+    existing.indexVersion > snapshot.indexVersion
+  ) {
+    return false;
+  }
   return true;
 }
 

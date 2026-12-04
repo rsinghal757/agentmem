@@ -24,6 +24,8 @@ export interface CreateVaultToolsOptions {
   storage?: VaultStorage;
   /** When `client`, tools are defined without server execute (browser runs them). */
   execution?: VaultToolExecutionMode;
+  /** User preference for local/semantic vault search (hosted agent tools). */
+  embeddingsEnabled?: boolean;
 }
 
 function clientVaultToolDefinitions() {
@@ -60,7 +62,11 @@ function clientVaultToolDefinitions() {
   };
 }
 
-function serverVaultTools(userId: string, storage: VaultStorage) {
+function serverVaultTools(
+  userId: string,
+  storage: VaultStorage,
+  embeddingsEnabled: boolean,
+) {
   return {
     vault_read: tool({
       description:
@@ -100,7 +106,10 @@ function serverVaultTools(userId: string, storage: VaultStorage) {
         query: string;
         mode: "fulltext" | "semantic";
         limit: number;
-      }) => executeVaultSearch(userId, storage, input),
+      }) =>
+        executeVaultSearch(userId, storage, input, {
+          embeddingsEnabled,
+        }),
     }),
 
     vault_list: tool({
@@ -143,5 +152,5 @@ export function createVaultTools(
     return clientVaultToolDefinitions();
   }
   const storage = options.storage ?? getVaultStorage();
-  return serverVaultTools(userId, storage);
+  return serverVaultTools(userId, storage, Boolean(options.embeddingsEnabled));
 }

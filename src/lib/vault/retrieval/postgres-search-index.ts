@@ -68,7 +68,12 @@ export class PostgresVaultSearchIndex implements VaultSearchIndex {
 
   async compareAndSetFromRebuild(
     doc: VaultSearchDocument,
-    snapshot: { contentHash: string; updatedAt: number; content: string },
+    snapshot: {
+      contentHash: string;
+      updatedAt: number;
+      content: string;
+      indexVersion: number;
+    },
   ): Promise<VaultSearchIndexWriteOutcome> {
     const db = await getDb();
     if (!db) return "skipped";
