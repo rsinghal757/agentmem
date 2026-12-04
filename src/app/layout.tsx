@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
-import { ClerkProvider } from "@clerk/nextjs";
 import { Inter, Source_Code_Pro, Source_Serif_4 } from "next/font/google";
 import { ThemeScript } from "@/components/workspace/ThemeScript";
+import { ClerkRootProvider } from "@/components/workspace/ClerkRootProvider";
 import "./globals.css";
 
 const inter = Inter({
@@ -58,9 +58,9 @@ export default function RootLayout({
       <body
         className={`${inter.variable} ${sourceSerif.variable} ${sourceCode.variable} h-full overflow-hidden bg-background text-foreground`}
       >
-        <ClerkProvider>
+        <ClerkRootProvider>
           <div className="h-full w-full overflow-hidden">{children}</div>
-        </ClerkProvider>
+        </ClerkRootProvider>
       </body>
     </html>
   );

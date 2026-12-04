@@ -1,8 +1,12 @@
-import { vaultStorage } from "../vault/storage";
+import type { VaultStorage } from "@/types/vault";
+import { getVaultStorage } from "../vault/storage";
 
 /** Build agent instructions using the user's own markdown vault as context. */
-export async function buildVaultSystemPrompt(userId: string): Promise<string> {
-  const coreContext = (await vaultStorage.read(userId, "_core.md")) || "";
+export async function buildVaultSystemPrompt(
+  userId: string,
+  storage: VaultStorage = getVaultStorage(),
+): Promise<string> {
+  const coreContext = (await storage.read(userId, "_core.md")) || "";
   const today = new Date().toISOString().split("T")[0];
   const timestamp = new Date().toISOString();
 

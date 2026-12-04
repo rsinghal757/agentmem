@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { vaultStorage } from "@/lib/vault/storage";
+import { getVaultStorage } from "@/lib/vault/storage";
 import {
   parseFrontmatter,
   extractWikilinks,
@@ -20,7 +20,7 @@ export async function GET(request: Request) {
   const recursive = searchParams.get("recursive") === "true";
 
   try {
-    const files = await vaultStorage.list(userId, directory, recursive);
+    const files = await getVaultStorage().list(userId, directory, recursive);
     return NextResponse.json({ files, count: files.length });
   } catch (error) {
     console.error("[Vault Files] Error listing:", error);
@@ -47,7 +47,7 @@ export async function POST(request: Request) {
   const normalizedPath = normalizeVaultPath(path);
 
   try {
-    const content = await vaultStorage.read(userId, normalizedPath);
+    const content = await getVaultStorage().read(userId, normalizedPath);
     if (!content) {
       return NextResponse.json({ error: "File not found" }, { status: 404 });
     }
@@ -91,7 +91,7 @@ export async function PUT(request: Request) {
   const normalizedPath = normalizeVaultPath(path);
 
   try {
-    await vaultStorage.write(userId, normalizedPath, content);
+    await getVaultStorage().write(userId, normalizedPath, content);
     return NextResponse.json({ success: true, path: normalizedPath });
   } catch (error) {
     console.error("[Vault Files] Error writing:", error);
@@ -118,7 +118,7 @@ export async function DELETE(request: Request) {
   const normalizedPath = normalizeVaultPath(path);
 
   try {
-    await vaultStorage.delete(userId, normalizedPath);
+    await getVaultStorage().delete(userId, normalizedPath);
     return NextResponse.json({ success: true, path: normalizedPath });
   } catch (error) {
     console.error("[Vault Files] Error deleting:", error);

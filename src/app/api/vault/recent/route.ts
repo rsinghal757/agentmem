@@ -29,7 +29,10 @@ export async function GET(request: Request) {
   try {
     const db = await getDb();
     if (!db) {
-      return NextResponse.json({ notes: [] });
+      return NextResponse.json(
+        { error: "Vault persistence is not configured" },
+        { status: 503 },
+      );
     }
 
     const rows = await db
