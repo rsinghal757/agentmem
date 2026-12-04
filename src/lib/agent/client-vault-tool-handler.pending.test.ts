@@ -116,4 +116,41 @@ describe("pending write approvals keyed by toolCallId", () => {
 
     setClientVaultStorage(null);
   });
+
+  it("scopes pending writes to thread id in storage keys", async () => {
+    const storage = new InMemoryVaultStorage();
+    setClientVaultStorage(storage as unknown as IndexedDbVaultStorage);
+    const userId = "thread-pending-user";
+    const substantial = "one two three four five six seven";
+    await storage.write(userId, "note.md", substantial);
+
+    const pending: Record<string, { threadId: string; toolCallId: string }> = {};
+
+    const handler = createClientVaultToolOnToolCall({
+      ...baseHandlerOptions,
+      threadId: "thread-origin",
+      userId,
+      getRequestVaultMode: () => "local",
+      onPendingWriteApproval: (update) => {
+        if (update.kind === "set") {
+          const key = `${update.pending.threadId}::${update.pending.toolCallId}`;
+          pending[key] = update.pending;
+        }
+      },
+      addToolOutput: () => {},
+    });
+
+    await handler({
+      toolCall: {
+        toolCallId: "write-thread",
+        toolName: "vault_write",
+        input: { path: "note.md", content: "# v\n", reason: "r" },
+      },
+    } as Parameters<typeof handler>[0]);
+
+    expect(pending["thread-origin::write-thread"]).toBeDefined();
+    expect(pending["thread-other::write-thread"]).toBeUndefined();
+
+    setClientVaultStorage(null);
+  });
 });

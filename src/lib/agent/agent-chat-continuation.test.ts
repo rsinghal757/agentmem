@@ -3,6 +3,26 @@ import type { UIMessage } from "ai";
 import { shouldAutoSubmitAgentContinuation } from "./agent-chat-continuation";
 
 describe("shouldAutoSubmitAgentContinuation", () => {
+  it("does not continue local chat until approved tools have outputs", () => {
+    const messages: UIMessage[] = [
+      {
+        id: "assistant-local-pending",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-vault_delete",
+            toolCallId: "call-del-local",
+            state: "approval-responded",
+            input: { path: "x.md", reason: "cleanup" },
+            approval: { id: "appr-local", approved: true },
+          },
+        ],
+      },
+    ];
+    expect(shouldAutoSubmitAgentContinuation("local", messages)).toBe(false);
+    expect(shouldAutoSubmitAgentContinuation("hosted", messages)).toBe(true);
+  });
+
   it("continues hosted chat after approval responses", () => {
     const messages: UIMessage[] = [
       {

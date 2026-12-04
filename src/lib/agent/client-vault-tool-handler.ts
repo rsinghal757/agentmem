@@ -57,11 +57,19 @@ export interface ClientVaultToolHandlerOptions {
   onPendingWriteApproval?: (
     update:
       | { kind: "set"; pending: PendingWriteApproval }
-      | { kind: "clear"; toolCallId: string },
+      | { kind: "clear"; threadId: string; toolCallId: string },
   ) => void;
 }
 
+export function pendingWriteApprovalStorageKey(
+  threadId: string,
+  toolCallId: string,
+): string {
+  return `${threadId}::${toolCallId}`;
+}
+
 export type PendingWriteApproval = {
+  threadId: string;
   toolCallId: string;
   path: string;
   reason: string;
@@ -162,6 +170,7 @@ export function createClientVaultToolOnToolCall({
           onPendingWriteApproval?.({
             kind: "set",
             pending: {
+              threadId,
               toolCallId: toolCall.toolCallId,
               path: snapshot.path,
               reason:
@@ -233,15 +242,16 @@ export function createClientVaultToolOnToolCall({
         }
       } else if (toolName === "vault_search") {
         const results = (output as { results?: { path: string }[] }).results ?? [];
-        const paths: string[] = [];
+        const paths = new Set<string>();
         for (const result of results) {
-          trackNotePathUsage(new Set(paths), result.path);
+          trackNotePathUsage(paths, result.path);
         }
-        onNotePathsUsed?.(paths);
+        onNotePathsUsed?.([...paths]);
       }
 
       onPendingWriteApproval?.({
         kind: "clear",
+        threadId,
         toolCallId: toolCall.toolCallId,
       });
       addToolOutput({
@@ -284,43 +294,58 @@ export async function executeApprovedLocalVaultTool(options: {
       ? await captureWriteSnapshot(options.userId, options.input)
       : null;
 
-  const output = await runVaultToolWithPermissions({
-    toolName: options.toolName,
-    userId: options.userId,
-    storage,
-    input: options.input,
-    policy: options.permissionPolicy,
-    disclosure: options.contextDisclosure,
-    approved: true,
-  });
-
-  if (isVaultToolMutation(options.toolName)) {
-    const affectedPaths = vaultToolAffectedPaths(
-      options.toolName,
-      options.input,
-      output,
-    );
-    void revalidateVaultCachesForPaths(options.vaultCacheKey, affectedPaths);
-    options.onNotePathsUsed?.(affectedPaths);
-    await recordAgentEditAudit({
-      userId: options.userId,
-      threadId: options.threadId,
-      toolCallId: options.toolCallId,
+  try {
+    const output = await runVaultToolWithPermissions({
       toolName: options.toolName,
+      userId: options.userId,
+      storage,
       input: options.input,
+      policy: options.permissionPolicy,
+      disclosure: options.contextDisclosure,
+      approved: true,
+    });
+
+    if (isVaultToolMutation(options.toolName)) {
+      const affectedPaths = vaultToolAffectedPaths(
+        options.toolName,
+        options.input,
+        output,
+      );
+      void revalidateVaultCachesForPaths(options.vaultCacheKey, affectedPaths);
+      options.onNotePathsUsed?.(affectedPaths);
+      await recordAgentEditAudit({
+        userId: options.userId,
+        threadId: options.threadId,
+        toolCallId: options.toolCallId,
+        toolName: options.toolName,
+        input: options.input,
+        output,
+        previousContent: writeSnapshot?.previous ?? null,
+        nextContent: writeSnapshot?.next ?? null,
+        reason: (options.input as { reason?: string }).reason ?? "Agent edit",
+        approvalStatus: "approved",
+      });
+    }
+
+    options.addToolOutput({
+      tool: options.toolName,
+      toolCallId: options.toolCallId,
       output,
-      previousContent: writeSnapshot?.previous ?? null,
-      nextContent: writeSnapshot?.next ?? null,
-      reason: (options.input as { reason?: string }).reason ?? "Agent edit",
-      approvalStatus: "approved",
+    });
+  } catch (error) {
+    const message =
+      error instanceof AgentPermissionDeniedError
+        ? error.message
+        : error instanceof Error
+          ? error.message
+          : "Approved local vault tool failed";
+    options.addToolOutput({
+      state: "output-error",
+      tool: options.toolName,
+      toolCallId: options.toolCallId,
+      errorText: message,
     });
   }
-
-  options.addToolOutput({
-    tool: options.toolName,
-    toolCallId: options.toolCallId,
-    output,
-  });
 }
 
 function buildQuickDiff(before: string | null, after: string): string {

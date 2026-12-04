@@ -130,4 +130,38 @@ describe("createClientVaultToolOnToolCall", () => {
 
     expect(outputs).toHaveLength(0);
   });
+
+  it("records search result paths for notes-used strip", async () => {
+    const storage = new InMemoryVaultStorage();
+    setClientVaultStorage(storage as unknown as IndexedDbVaultStorage);
+    const userId = "search-notes-user";
+    await storage.write(userId, "alpha.md", "# Alpha topic\n");
+    await storage.write(userId, "beta.md", "# Beta also alpha\n");
+
+    const usedPaths: string[][] = [];
+    const handler = createClientVaultToolOnToolCall({
+      ...baseHandlerOptions,
+      userId,
+      getRequestVaultMode: () => "local",
+      onNotePathsUsed: (paths) => {
+        usedPaths.push(paths);
+      },
+      addToolOutput: () => {},
+    });
+
+    await handler({
+      toolCall: {
+        toolCallId: "search-1",
+        toolName: "vault_search",
+        input: { query: "alpha", mode: "fulltext", limit: 5 },
+      },
+    } as Parameters<typeof handler>[0]);
+
+    expect(usedPaths.length).toBeGreaterThan(0);
+    const flat = usedPaths.flat();
+    expect(flat.length).toBeGreaterThan(0);
+    expect(flat.some((path) => path.endsWith(".md"))).toBe(true);
+
+    setClientVaultStorage(null);
+  });
 });

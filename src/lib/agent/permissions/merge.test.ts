@@ -12,6 +12,22 @@ describe("mergeAuthoritativeAgentPolicy", () => {
     expect(merged.requireApprovalForDelete).toBe(true);
   });
 
+  it("intersects hierarchical folder scopes using the more specific path", () => {
+    const merged = mergeAuthoritativeAgentPolicy(
+      {
+        ...DEFAULT_AGENT_PERMISSION_POLICY,
+        readScope: { kind: "folders", folders: ["projects"] },
+      },
+      {
+        readScope: { kind: "folders", folders: ["projects/public"] },
+      },
+    );
+    expect(merged.readScope).toEqual({
+      kind: "folders",
+      folders: ["projects/public"],
+    });
+  });
+
   it("rejects client attempts to widen read scope beyond folders", () => {
     const merged = mergeAuthoritativeAgentPolicy(
       {

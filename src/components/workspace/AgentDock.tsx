@@ -49,6 +49,7 @@ import {
   createClientVaultToolOnToolCall,
   executeApprovedLocalVaultTool,
   type PendingWriteApproval,
+  pendingWriteApprovalStorageKey,
 } from "@/lib/agent/client-vault-tool-handler";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { readClientAgentSettings } from "@/lib/agent/permissions/client-storage";
@@ -197,12 +198,20 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         onPendingWriteApproval: (update) => {
           setPendingWriteApprovals((current) => {
             if (update.kind === "clear") {
-              const { [update.toolCallId]: _removed, ...rest } = current;
+              const key = pendingWriteApprovalStorageKey(
+                update.threadId,
+                update.toolCallId,
+              );
+              const { [key]: _removed, ...rest } = current;
               return rest;
             }
+            const key = pendingWriteApprovalStorageKey(
+              update.pending.threadId,
+              update.pending.toolCallId,
+            );
             return {
               ...current,
-              [update.pending.toolCallId]: update.pending,
+              [key]: update.pending,
             };
           });
         },
@@ -689,9 +698,14 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             </div>
           ) : (
             <div className="flex flex-col pb-2">
-              {Object.values(pendingWriteApprovals).map((pending) => (
+              {Object.values(pendingWriteApprovals)
+                .filter((pending) => pending.threadId === activeThreadId)
+                .map((pending) => (
                 <AgentLocalWriteApproval
-                  key={pending.toolCallId}
+                  key={pendingWriteApprovalStorageKey(
+                    pending.threadId,
+                    pending.toolCallId,
+                  )}
                   pending={pending}
                   onDeny={() => {
                     void addToolOutput({
@@ -701,7 +715,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                       errorText: "Overwrite denied by user",
                     });
                     setPendingWriteApprovals((current) => {
-                      const { [pending.toolCallId]: _removed, ...rest } = current;
+                      const key = pendingWriteApprovalStorageKey(
+                        pending.threadId,
+                        pending.toolCallId,
+                      );
+                      const { [key]: _removed, ...rest } = current;
                       return rest;
                     });
                   }}
@@ -710,7 +728,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                       return;
                     }
                     setPendingWriteApprovals((current) => {
-                      const { [pending.toolCallId]: _removed, ...rest } = current;
+                      const key = pendingWriteApprovalStorageKey(
+                        pending.threadId,
+                        pending.toolCallId,
+                      );
+                      const { [key]: _removed, ...rest } = current;
                       return rest;
                     });
                     const liveSettings = resolveLiveAgentSettings(
@@ -721,7 +743,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                     void executeApprovedLocalVaultTool({
                       userId,
                       vaultCacheKey,
-                      threadId: activeThreadId,
+                      threadId: pending.threadId,
                       toolCallId: pending.toolCallId,
                       toolName: "vault_write",
                       input: {

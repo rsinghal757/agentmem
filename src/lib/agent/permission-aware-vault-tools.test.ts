@@ -137,6 +137,32 @@ describe("runVaultToolWithPermissions scoped outputs", () => {
     }
   });
 
+  it("search applies limit after scope and disclosure filtering", async () => {
+    const searchUser = `${userId}-search-limit`;
+    const outOfScope = Array.from({ length: 12 }, (_, index) => {
+      return `projects/private/hit-${index}.md`;
+    });
+    for (const path of outOfScope) {
+      await storage.write(searchUser, path, `# private hit ${path}\nalpha\n`);
+    }
+    await storage.write(
+      searchUser,
+      "projects/public/visible.md",
+      "# visible\nalpha\n",
+    );
+
+    const output = await runVaultToolWithPermissions({
+      toolName: "vault_search",
+      userId: searchUser,
+      storage,
+      input: { query: "alpha", mode: "fulltext", limit: 1 },
+      policy: scopedPolicy,
+      disclosure,
+    });
+    const paths = collectPathsFromToolOutput("vault_search", output);
+    expect(paths).toEqual(["projects/public/visible.md"]);
+  });
+
   it("agent vault tool surface excludes PR 06 revision/move mutations (user API only)", () => {
     const revisionLikeNames = [
       "vault_restore_revision",

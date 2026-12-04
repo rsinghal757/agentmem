@@ -85,12 +85,10 @@ function mergeReadScope(
     return { kind: "vault" };
   }
   if (authoritative.kind === "folders" && proposed.kind === "folders") {
-    const folders = authoritative.folders.filter((folder) =>
-      proposed.folders.some(
-        (candidate) =>
-          normalizeFolder(candidate) === normalizeFolder(folder),
-      ),
-    );
+    const folders = intersectFolderScopes(authoritative.folders, proposed.folders);
+    if (folders.length === 0) {
+      return { kind: "none" };
+    }
     return { kind: "folders", folders };
   }
   if (authoritative.kind === "folders" && proposed.kind === "vault") {
@@ -103,8 +101,60 @@ function mergeReadScope(
 }
 
 function normalizeFolder(folder: string): string {
-  const trimmed = folder.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  const trimmed = folder
+    .trim()
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "")
+    .toLowerCase();
   return trimmed.length === 0 ? "" : `${trimmed}/`;
+}
+
+/** Folder keys for hierarchy checks (lowercase, trailing slash). */
+export function normalizeFolderKey(folder: string): string {
+  return normalizeFolder(folder);
+}
+
+export function foldersOverlap(a: string, b: string): boolean {
+  const na = normalizeFolderKey(a);
+  const nb = normalizeFolderKey(b);
+  if (na.length === 0 || nb.length === 0) {
+    return true;
+  }
+  return na === nb || na.startsWith(nb) || nb.startsWith(na);
+}
+
+export function moreSpecificFolder(a: string, b: string): string {
+  const na = normalizeFolderKey(a);
+  const nb = normalizeFolderKey(b);
+  if (na === nb) {
+    return a.trim();
+  }
+  if (na.startsWith(nb)) {
+    return a.trim();
+  }
+  if (nb.startsWith(na)) {
+    return b.trim();
+  }
+  return a.trim();
+}
+
+export function intersectFolderScopes(
+  authoritativeFolders: string[],
+  proposedFolders: string[],
+): string[] {
+  const merged: string[] = [];
+  for (const authFolder of authoritativeFolders) {
+    for (const propFolder of proposedFolders) {
+      if (foldersOverlap(authFolder, propFolder)) {
+        merged.push(moreSpecificFolder(authFolder, propFolder));
+      }
+    }
+  }
+  const byKey = new Map<string, string>();
+  for (const folder of merged) {
+    byKey.set(normalizeFolderKey(folder), folder.trim());
+  }
+  return [...byKey.values()];
 }
 
 export function mergeAuthoritativeContextDisclosure(

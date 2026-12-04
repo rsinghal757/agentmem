@@ -68,12 +68,26 @@ export async function runVaultToolWithPermissions(options: {
     case "vault_write":
       return executeVaultWrite(options.userId, options.storage, vaultWriteInputSchema.parse(options.input));
     case "vault_search": {
-      const raw = await executeVaultSearch(
-        options.userId,
-        options.storage,
-        options.input as { query: string; mode: "fulltext" | "semantic"; limit: number },
+      const searchInput = options.input as {
+        query: string;
+        mode: "fulltext" | "semantic";
+        limit: number;
+      };
+      const requestedLimit = Math.max(1, searchInput.limit);
+      const overfetchLimit = Math.min(
+        Math.max(requestedLimit * 12, requestedLimit + 40),
+        250,
       );
-      return sanitizeSearchOutput(raw, options.policy, options.disclosure);
+      const raw = await executeVaultSearch(options.userId, options.storage, {
+        ...searchInput,
+        limit: overfetchLimit,
+      });
+      return sanitizeSearchOutput(
+        raw,
+        options.policy,
+        options.disclosure,
+        requestedLimit,
+      );
     }
     case "vault_list": {
       const raw = await executeVaultList(
@@ -139,21 +153,24 @@ function sanitizeSearchOutput(
   output: Awaited<ReturnType<typeof executeVaultSearch>>,
   policy: AgentPermissionPolicy,
   disclosure: AgentContextDisclosure,
+  resultLimit?: number,
 ) {
-  const results = filterSearchResultsForDisclosure(output.results, disclosure).filter(
-    (result) => isPathAllowedInAgentOutputs(result.path, policy, disclosure),
-  );
-  return {
-    ...output,
-    results: results.map((result) => {
+  const results = filterSearchResultsForDisclosure(output.results, disclosure)
+    .filter((result) => isPathAllowedInAgentOutputs(result.path, policy, disclosure))
+    .map((result) => {
       const scrubbed = scrubUntrustedNoteExcerpt(result.snippet ?? "");
       return {
         ...result,
         snippet: scrubbed.text,
         untrustedRedactions: scrubbed.redactions,
       };
-    }),
-    count: results.length,
+    });
+  const limited =
+    resultLimit !== undefined ? results.slice(0, resultLimit) : results;
+  return {
+    ...output,
+    results: limited,
+    count: limited.length,
   };
 }
 
