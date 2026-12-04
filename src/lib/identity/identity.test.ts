@@ -2,7 +2,8 @@ import { describe, expect, test, afterEach } from "bun:test";
 import type { IdentityProvider } from "@/types/identity";
 import { ClerkIdentityProvider } from "./clerk-provider";
 import { getIdentityProvider, setIdentityProvider } from "./identity";
-import { resetLegacyUserMigrationCache } from "./legacy-user-migration";
+
+type AuthSession = Awaited<ReturnType<typeof import("@clerk/nextjs/server").auth>>;
 
 describe("identity provider DI", () => {
   afterEach(() => {
@@ -24,21 +25,27 @@ describe("identity provider DI", () => {
 });
 
 describe("ClerkIdentityProvider", () => {
-  afterEach(() => {
-    resetLegacyUserMigrationCache();
-  });
-
-  test("returns null without session", async () => {
-    const provider = new ClerkIdentityProvider(
-      async () => ({ userId: null }) as Awaited<ReturnType<typeof import("@clerk/nextjs/server").auth>>,
-    );
+  test("returns null without session and does not run legacy migration", async () => {
+    let migrationCalled = false;
+    const provider = new ClerkIdentityProvider({
+      resolveAuth: async () => ({ userId: null }) as AuthSession,
+      migrateLegacyUserData: async () => {
+        migrationCalled = true;
+      },
+    });
     expect(await provider.resolveUserId()).toBeNull();
+    expect(migrationCalled).toBe(false);
   });
 
-  test("returns user id when session present", async () => {
-    const provider = new ClerkIdentityProvider(
-      async () => ({ userId: "user_abc" }) as Awaited<ReturnType<typeof import("@clerk/nextjs/server").auth>>,
-    );
+  test("returns user id and invokes legacy migration hook with session id", async () => {
+    let migratedUserId: string | undefined;
+    const provider = new ClerkIdentityProvider({
+      resolveAuth: async () => ({ userId: "user_abc" }) as AuthSession,
+      migrateLegacyUserData: async (userId) => {
+        migratedUserId = userId;
+      },
+    });
     expect(await provider.resolveUserId()).toBe("user_abc");
+    expect(migratedUserId).toBe("user_abc");
   });
 });

@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-04 (Phase 0 documentation PR; rebased on `main`)
+**Last updated**: 2026-12-04 (PR 03 abstractions; rebased on `main` including #58 docs)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -12,8 +12,8 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 
 | Phase | Status | Notes |
 |-------|--------|-------|
-| 0 Research & architecture | **In review** | This PR |
-| 1 Modular foundations | Planned | PR 02–03 |
+| 0 Research & architecture | **Done** | Merged #58 |
+| 1 Modular foundations | **In progress** | PR 02 merged (#59); PR 03 in review (#61) |
 | 2 Local-first workspace | Not started | |
 | 3 Nostr sync | Not started | |
 | 4 Chutes inference | Researching | API catalog verified |
@@ -29,10 +29,10 @@ Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 |---------|------|----------------|
 | `bun run typecheck` | 0 | Clean |
 | `bun run lint` | 0 | Clean |
-| `bun test` | 0 | 21 tests passed (`history-mapping`, `markdown-html`) |
-| `bun run build` | 1 | Prerender fails: missing/invalid `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` on `/(workspace)/vault/graph` |
+| `bun test` | 0 | 51+ tests (vault/chat contracts, identity, inference registry) |
+| `bun run build` | 0 | Pass after PR #59 Clerk layout split (`force-dynamic` / client providers) |
 
-Blocker: production build in CI/agents needs Clerk test keys or code change to avoid Clerk init at SSG (follow-up in PR 02).
+Build without Clerk keys was fixed in PR #59; CI supplies test keys via workflow.
 
 No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests.
 
@@ -73,14 +73,15 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 ## Next actions
 
 1. Review Phase 0 PR; approve or amend ADRs marked **Proposed**.
-2. Start **PR 02**: storage DI, contract tests, fix silent DB failures + search regex escape.
-3. Add CI workflow with Clerk test credentials and `bun test` script.
+2. Land **PR 03**: chat, identity, inference abstractions (#61).
+3. Start **PR 04**: local vault persistence (IndexedDB).
 
 ## Open PRs
 
 | Branch | Title | Status |
 |--------|-------|--------|
-| `cursor/docs-0xmem-phase0-4b0b` | docs: 0xMem Phase 0 research, architecture and ADRs | **#58** open |
+| `cursor/chat-identity-inference-abstractions-9df0` | 0xMem PR 03: chat, identity & inference abstractions | **#61** draft |
+| (see #60) | Local vault in IndexedDB (PR 04 draft) | **#60** draft (parallel) |
 
 ## Research notes (verified / unverified)
 
