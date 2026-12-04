@@ -6,7 +6,7 @@ import type {
 import { normalizeVaultPath } from "./paths";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 import {
-  assertRestorePathAvailable,
+  assertRestorePathsAvailable,
   buildHeadForCreate,
   createNoteRevision,
   resolveRestoreContent,
@@ -386,6 +386,13 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     const notes = tx.objectStore(VAULT_IDB_STORE);
     const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
 
+    const historicalPath = normalizeVaultPath(revision.path);
+    const occupantAtHistorical = await this.getRecordFromStore(
+      notes,
+      userId,
+      historicalPath,
+    );
+
     const liveByNoteId = await idbRequest<VaultNoteRecord | undefined>(
       notes.index("by_user_note_id").get([userId, revision.noteId]),
     );
@@ -403,12 +410,22 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     const targetPath = parentHead && !parentHead.deleted ? parentHead.path : revision.path;
     const normalizedPath = normalizeVaultPath(targetPath);
 
-    const occupant = await this.getRecordFromStore(notes, userId, normalizedPath);
-    assertRestorePathAvailable(
-      revision.noteId,
-      normalizedPath,
-      occupant?.deleted ? undefined : occupant?.noteId,
-    );
+    const occupantAtTarget =
+      normalizedPath === historicalPath
+        ? occupantAtHistorical
+        : await this.getRecordFromStore(notes, userId, normalizedPath);
+
+    const occupantNoteId = (path: string) => {
+      const record =
+        path === historicalPath
+          ? occupantAtHistorical
+          : path === normalizedPath
+            ? occupantAtTarget
+            : undefined;
+      return record?.deleted ? undefined : record?.noteId;
+    };
+
+    assertRestorePathsAvailable(revision.noteId, [historicalPath, normalizedPath], occupantNoteId);
 
     const restoreEntry = createNoteRevision({
       noteId: revision.noteId,

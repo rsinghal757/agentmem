@@ -369,16 +369,27 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
 
       const revision = rowToRevision(revisionRows[0]);
       const content = resolveRestoreContent(revision);
+      const historicalPath = normalizeVaultPath(revision.path);
 
-      const liveByNoteId = await tx
+      const lockedByNoteId = await tx
         .select()
         .from(vaultNotes)
         .where(
           and(eq(vaultNotes.userId, userId), eq(vaultNotes.noteId, revision.noteId)),
         )
-        .limit(1);
+        .limit(1)
+        .for("update");
 
-      const liveHead = liveByNoteId[0] ? rowToHead(liveByNoteId[0]) : null;
+      const lockedAtHistoricalPath = await tx
+        .select()
+        .from(vaultNotes)
+        .where(
+          and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, historicalPath)),
+        )
+        .limit(1)
+        .for("update");
+
+      const liveHead = lockedByNoteId[0] ? rowToHead(lockedByNoteId[0]) : null;
 
       const historyRows = await tx
         .select()
@@ -397,20 +408,27 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         parentHead && !parentHead.deleted ? parentHead.path : revision.path;
       const normalizedPath = normalizeVaultPath(targetPath);
 
-      const liveAtPath = await tx
-        .select()
-        .from(vaultNotes)
-        .where(
-          and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
-        )
-        .limit(1)
-        .for("update");
+      const liveAtPath =
+        normalizedPath === historicalPath
+          ? lockedAtHistoricalPath
+          : await tx
+              .select()
+              .from(vaultNotes)
+              .where(
+                and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
+              )
+              .limit(1)
+              .for("update");
 
-      assertRestorePathAvailable(
-        revision.noteId,
-        normalizedPath,
-        liveAtPath[0]?.noteId,
-      );
+      const occupantAt = (path: string) => {
+        if (path === historicalPath) return lockedAtHistoricalPath[0]?.noteId;
+        if (path === normalizedPath) return liveAtPath[0]?.noteId;
+        return undefined;
+      };
+
+      for (const path of new Set([historicalPath, normalizedPath])) {
+        assertRestorePathAvailable(revision.noteId, path, occupantAt(path));
+      }
 
       const now = Date.now();
       const restoreEntry = createNoteRevision({

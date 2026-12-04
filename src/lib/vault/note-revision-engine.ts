@@ -211,6 +211,16 @@ export function assertRestorePathAvailable(
   }
 }
 
+export function assertRestorePathsAvailable(
+  restoringNoteId: string,
+  paths: Iterable<string>,
+  occupantNoteIdForPath: (path: string) => string | null | undefined,
+): void {
+  for (const path of paths) {
+    assertRestorePathAvailable(restoringNoteId, path, occupantNoteIdForPath(path));
+  }
+}
+
 export function revisionAfterPathUpsert(input: {
   proposedNoteId: string;
   winningNoteId: string;

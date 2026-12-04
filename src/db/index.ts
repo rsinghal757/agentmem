@@ -6,6 +6,7 @@ import * as schema from "./schema";
 import { resolveMigrationsFolder } from "./migrations-folder";
 import { ensureUserInferenceSettingsTable } from "./user-inference-settings-table";
 import { ensureNostrIdentityTables } from "./nostr-identity-tables";
+import { ensureVaultNoteIdentityAndRevisionsTables } from "./vault-note-identity-tables";
 
 const connectionString = process.env.DATABASE_URL;
 const shouldAutoMigrate = process.env.AUTO_DB_MIGRATE !== "false";
@@ -137,6 +138,7 @@ async function ensureSchemaTables(
 
   await ensureUserInferenceSettingsTable(database);
   await ensureNostrIdentityTables(database);
+  await ensureVaultNoteIdentityAndRevisionsTables(database);
 }
 
 async function ensureMigrations(
@@ -152,6 +154,7 @@ async function ensureMigrations(
         console.log("[DB] Auto-migrations complete");
         await ensureUserInferenceSettingsTable(database);
         await ensureNostrIdentityTables(database);
+        await ensureVaultNoteIdentityAndRevisionsTables(database);
       })
       .catch(async (error) => {
         const message =

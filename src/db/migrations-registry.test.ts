@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { resolveMigrationsFolder } from "./migrations-folder";
 import { ensureNostrIdentityTables } from "./nostr-identity-tables";
+import { ensureVaultNoteIdentityAndRevisionsTables } from "./vault-note-identity-tables";
 
 describe("drizzle migrations registry", () => {
   const migrationsFolder = resolveMigrationsFolder();
@@ -67,6 +68,16 @@ describe("drizzle migrations registry", () => {
     expect(sql).toContain('CREATE TABLE IF NOT EXISTS "nostr_link_challenges"');
     expect(sql).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS/);
     expect(sql.toLowerCase()).not.toContain("drop table");
+  });
+
+  test("ensureVaultNoteIdentityAndRevisionsTables mirrors migration 0006 idempotently", async () => {
+    let executeCount = 0;
+    await ensureVaultNoteIdentityAndRevisionsTables({
+      execute: async () => {
+        executeCount += 1;
+      },
+    });
+    expect(executeCount).toBe(10);
   });
 
   test("ensureNostrIdentityTables runs post-migrate DDL for links and challenges", async () => {

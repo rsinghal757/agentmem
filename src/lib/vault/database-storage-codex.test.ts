@@ -365,6 +365,52 @@ describe("DatabaseVaultStorage Codex regressions", () => {
     expect(await storage.read(userId, "stale.md")).toBe("new");
   });
 
+  test("restore chains parent to locked live head when note still exists", async () => {
+    const userId = `db-restore-parent-${randomUUID()}`;
+    const noteId = randomUUID();
+    const createRevisionId = randomUUID();
+    const updateRevisionId = randomUUID();
+    const mock = createMockVaultDb();
+    mock.seedNote({
+      userId,
+      noteId,
+      path: "live.md",
+      content: "latest",
+      currentRevisionId: updateRevisionId,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    mock.seedRevision({
+      revisionId: createRevisionId,
+      userId,
+      noteId,
+      parentRevisionIds: "[]",
+      operation: "create",
+      content: "v1",
+      path: "live.md",
+      schemaVersion: 1,
+      meta: null,
+    });
+    mock.seedRevision({
+      revisionId: updateRevisionId,
+      userId,
+      noteId,
+      parentRevisionIds: JSON.stringify([createRevisionId]),
+      operation: "update",
+      content: "latest",
+      path: "live.md",
+      schemaVersion: 1,
+      meta: null,
+    });
+
+    const storage = new DatabaseVaultStorage(async () => mock.db as never);
+    const restored = await storage.restoreRevision(userId, createRevisionId);
+    expect(restored.path).toBe("live.md");
+    const revs = await storage.listRevisions(userId, noteId);
+    const restoreRev = revs.find((r) => r.meta?.restoredFromRevisionId === createRevisionId);
+    expect(restoreRev?.parentRevisionIds).toEqual([updateRevisionId]);
+  });
+
   test("restore rolls back revision when vault_notes upsert fails", async () => {
     const userId = `db-restore-atomic-${randomUUID()}`;
     const noteId = randomUUID();

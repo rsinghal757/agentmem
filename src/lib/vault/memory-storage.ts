@@ -6,7 +6,7 @@ import type {
 import { normalizeVaultPath } from "./paths";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 import {
-  assertRestorePathAvailable,
+  assertRestorePathsAvailable,
   buildHeadForCreate,
   createNoteRevision,
   headFromRevisionGraph,
@@ -239,12 +239,16 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     const targetPath =
       parentHead && !parentHead.deleted ? parentHead.path : revision.path;
 
+    const historicalPath = normalizeVaultPath(revision.path);
     const normalizedPath = normalizeVaultPath(targetPath);
-    const occupant = this.getStoredAtPath(userId, normalizedPath);
-    assertRestorePathAvailable(
+    const occupantNoteId = (path: string) => {
+      const record = this.getStoredAtPath(userId, path);
+      return record?.deleted ? undefined : record?.noteId;
+    };
+    assertRestorePathsAvailable(
       revision.noteId,
-      normalizedPath,
-      occupant?.deleted ? undefined : occupant?.noteId,
+      [historicalPath, normalizedPath],
+      occupantNoteId,
     );
 
     const now = Date.now();

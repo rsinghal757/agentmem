@@ -1,5 +1,7 @@
 import { describe, expect, test, beforeEach } from "bun:test";
 import { randomUUID } from "crypto";
+import { indexedDB } from "fake-indexeddb";
+import { IndexedDbVaultStorage } from "./indexeddb-storage";
 import { InMemoryVaultStorage } from "./memory-storage";
 import { VaultRestorePathConflictError } from "./errors";
 import { revisionAfterPathUpsert } from "./note-revision-engine";
@@ -11,6 +13,27 @@ describe("Codex PR66 revision regressions", () => {
   beforeEach(() => {
     storage = new InMemoryVaultStorage();
     userId = `codex-regression-${randomUUID()}`;
+  });
+
+  test("IndexedDB restore rejects overwriting a different live note at historical path", async () => {
+    const idb = new IndexedDbVaultStorage(indexedDB);
+    await idb.clear();
+    const uid = `idb-restore-overwrite-${randomUUID()}`;
+    await idb.write(uid, "slot.md", "original");
+    const head = await idb.getNoteHead(uid, "slot.md");
+    const createRevision = (await idb.listRevisions(uid, head!.noteId)).find(
+      (r) => r.operation === "create",
+    )!;
+
+    await idb.delete(uid, "slot.md");
+    await idb.write(uid, "slot.md", "replacement");
+
+    await expect(idb.restoreRevision(uid, createRevision.revisionId)).rejects.toBeInstanceOf(
+      VaultRestorePathConflictError,
+    );
+    expect(await idb.read(uid, "slot.md")).toBe("replacement");
+    const replacementHead = await idb.getNoteHead(uid, "slot.md");
+    expect(replacementHead?.noteId).not.toBe(head!.noteId);
   });
 
   test("restore rejects when another live note occupies the historical path", async () => {
