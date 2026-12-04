@@ -10,9 +10,11 @@ import {
   OFFLINE_SHELL_URL,
   OFFLINE_WORKSPACE_URL,
   offlineNavigationShellUrl,
+  offlineWorkspaceShellCacheQuery,
 } from "../lib/pwa/cache-policy";
 
 declare const SW_BUILD_ID: string;
+declare const SW_EXTRA_PRECACHE: readonly string[];
 
 const CACHE_NAME = buildSwCacheName(SW_BUILD_ID);
 
@@ -64,7 +66,8 @@ sw.addEventListener("fetch", (event) => {
 
 async function precacheShellAssets(): Promise<void> {
   const cache = await caches.open(CACHE_NAME);
-  await cache.addAll([...PRECACHE_URLS]);
+  const urls = [...PRECACHE_URLS, ...SW_EXTRA_PRECACHE];
+  await cache.addAll(urls);
 }
 
 async function clearAllAgentmemCaches(): Promise<void> {
@@ -85,7 +88,7 @@ async function storeInCacheBestEffort(request: Request, response: Response): Pro
 }
 
 async function cacheFirstStatic(request: Request) {
-  const cached = await caches.match(request);
+  const cached = await matchStaticFromCaches(request);
   if (cached) {
     return cached;
   }
@@ -96,13 +99,32 @@ async function cacheFirstStatic(request: Request) {
   return response;
 }
 
+async function matchStaticFromCaches(request: Request): Promise<Response | undefined> {
+  const url = new URL(request.url);
+  if (url.pathname === OFFLINE_WORKSPACE_URL) {
+    return (
+      (await caches.match(OFFLINE_WORKSPACE_URL, offlineWorkspaceShellCacheQuery())) ??
+      (await caches.match(request))
+    );
+  }
+  return caches.match(request);
+}
+
+async function matchOfflineWorkspaceShell(): Promise<Response | undefined> {
+  const shellPath = offlineNavigationShellUrl();
+  return (
+    (await caches.match(shellPath, offlineWorkspaceShellCacheQuery())) ??
+    (await caches.match(OFFLINE_WORKSPACE_URL, offlineWorkspaceShellCacheQuery())) ??
+    (await caches.match(shellPath)) ??
+    (await caches.match(OFFLINE_WORKSPACE_URL))
+  );
+}
+
 async function navigationOfflineShell(request: Request) {
   try {
     return await fetch(request);
   } catch {
-    const shellPath = offlineNavigationShellUrl();
-    const workspaceShell =
-      (await caches.match(shellPath)) ?? (await caches.match(OFFLINE_WORKSPACE_URL));
+    const workspaceShell = await matchOfflineWorkspaceShell();
     if (workspaceShell) {
       return workspaceShell;
     }

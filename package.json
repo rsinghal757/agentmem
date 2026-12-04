@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build:sw": "bun run scripts/build-service-worker.ts",
-    "build": "bun run build:sw && next build",
+    "build": "next build && bun run build:sw",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",

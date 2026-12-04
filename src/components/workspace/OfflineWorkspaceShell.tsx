@@ -1,21 +1,32 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { CloudOff } from "lucide-react";
+import { ArrowLeft, CloudOff, Menu } from "lucide-react";
 import { NoteRail } from "@/components/workspace/NoteRail";
 import { OfflineVaultModeProvider } from "@/components/workspace/OfflineVaultModeProvider";
 import { NoteDocument } from "@/components/vault/NoteDocument";
+import {
+  resolveOfflineMobileLayout,
+  shouldShowOfflineMobileRail,
+} from "@/lib/pwa/offline-shell-layout";
 import { buildNoteEditorInstanceKey } from "@/lib/vault/client/note-editor-key";
 import { activeVaultPathFromOfflineSearch } from "@/lib/vault/links";
 import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
 import { useVaultMode } from "@/lib/vault/client/vault-mode-context";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
+import { cn } from "@/lib/utils";
 
 function OfflineWorkspaceBody() {
   const searchParams = useSearchParams();
   const { userId, vaultCacheKey } = useVaultMode();
   const notePath = activeVaultPathFromOfflineSearch(searchParams);
+  const [railDrawerOpen, setRailDrawerOpen] = useState(false);
+  const mobileLayout = resolveOfflineMobileLayout(
+    notePath,
+    !notePath ? true : railDrawerOpen,
+  );
+  const closeMobileRail = () => setRailDrawerOpen(false);
 
   if (!isLocalVaultFeatureEnabled()) {
     return (
@@ -34,26 +45,107 @@ function OfflineWorkspaceBody() {
     );
   }
 
+  const showMobileRail = shouldShowOfflineMobileRail(mobileLayout);
+
   return (
-    <div className="flex h-full min-h-0 w-full overflow-hidden bg-background">
-      <aside className="hidden h-full w-[var(--rail-width)] shrink-0 flex-col border-r border-border bg-[var(--surface-rail)] lg:flex">
-        <NoteRail offlineMode />
-      </aside>
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
-        {notePath ? (
-          <NoteDocument
-            key={buildNoteEditorInstanceKey(vaultCacheKey, notePath)}
-            path={notePath}
-          />
-        ) : (
-          <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-            <p className="text-[15px] font-medium text-[var(--text-strong)]">Offline local vault</p>
-            <p className="mt-2 max-w-sm text-[13px] leading-relaxed text-[var(--text-faint)]">
-              Choose a note from the list. Notes are read and saved in IndexedDB on this device only.
-            </p>
-          </div>
+    <div className="relative flex h-full min-h-0 w-full overflow-hidden bg-background">
+      <aside
+        className={cn(
+          "hidden h-full w-[var(--rail-width)] shrink-0 flex-col border-r border-border bg-[var(--surface-rail)] lg:flex",
         )}
-      </main>
+      >
+        <NoteRail offlineMode onNavigate={closeMobileRail} />
+      </aside>
+
+      {showMobileRail && (
+        <>
+          {mobileLayout === "rail-drawer" && (
+            <button
+              type="button"
+              aria-label="Close notes list"
+              className="absolute inset-0 z-10 bg-black/30 lg:hidden"
+              onClick={closeMobileRail}
+            />
+          )}
+          <aside
+            className={cn(
+              "flex h-full shrink-0 flex-col border-r border-border bg-[var(--surface-rail)] lg:hidden",
+              mobileLayout === "rail" && "w-full flex-1",
+              mobileLayout === "rail-drawer" &&
+                "absolute left-0 top-0 z-20 w-full max-w-sm shadow-lg",
+            )}
+          >
+            {mobileLayout === "rail-drawer" && (
+              <MobileBar>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-[var(--text-muted)] hover:bg-muted/60"
+                  onClick={closeMobileRail}
+                >
+                  <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
+                  Back to note
+                </button>
+              </MobileBar>
+            )}
+            <NoteRail offlineMode onNavigate={closeMobileRail} />
+          </aside>
+        </>
+      )}
+
+      {mobileLayout !== "rail" && (
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+          {mobileLayout === "editor" && (
+            <MobileBar className="border-b border-border bg-card lg:hidden">
+              <button
+                type="button"
+                aria-label="Open notes list"
+                className="inline-flex items-center justify-center rounded-md p-2 text-[var(--text-muted)] hover:bg-muted/60"
+                onClick={() => setRailDrawerOpen(true)}
+              >
+                <Menu className="h-4 w-4" strokeWidth={1.5} />
+              </button>
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--text-strong)]">
+                {notePath}
+              </span>
+            </MobileBar>
+          )}
+          {notePath ? (
+            <NoteDocument
+              key={buildNoteEditorInstanceKey(vaultCacheKey, notePath)}
+              path={notePath}
+            />
+          ) : (
+            <div className="hidden flex-1 flex-col items-center justify-center px-6 text-center lg:flex">
+              <p className="text-[15px] font-medium text-[var(--text-strong)]">
+                Offline local vault
+              </p>
+              <p className="mt-2 max-w-sm text-[13px] leading-relaxed text-[var(--text-faint)]">
+                Choose a note from the list. Notes are read and saved in IndexedDB on this device
+                only.
+              </p>
+            </div>
+          )}
+        </main>
+      )}
+    </div>
+  );
+}
+
+function MobileBar({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex h-11 shrink-0 items-center gap-2 border-b border-border px-2",
+        className,
+      )}
+    >
+      {children}
     </div>
   );
 }

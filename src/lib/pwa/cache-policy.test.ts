@@ -10,6 +10,7 @@ import {
   mustBypassCacheForRequest,
   OFFLINE_WORKSPACE_URL,
   offlineNavigationShellUrl,
+  offlineWorkspaceShellCacheQuery,
   PRECACHE_URLS,
   responseMustNotBeStored,
   shouldStoreStaticAssetResponse,
@@ -114,6 +115,20 @@ describe("service worker cache policy", () => {
 
   test("workspace navigations use offline shell strategy not static cache of RSC HTML", () => {
     const request = req("/vault/notes/idea.md", { method: "GET", mode: "navigate" });
+    expect(classifySwFetch(request, ORIGIN)).toEqual({ type: "navigation-offline-shell" });
+  });
+
+  test("offline workspace with note query is still a precached shell asset", () => {
+    const request = req("/offline?note=notes%2Fidea.md", { method: "GET" });
+    expect(classifySwFetch(request, ORIGIN)).toEqual({ type: "cache-first-static" });
+    expect(offlineWorkspaceShellCacheQuery()).toEqual({ ignoreSearch: true });
+  });
+
+  test("offline note navigations use offline shell strategy", () => {
+    const request = req("/offline?note=notes%2Fidea.md", {
+      method: "GET",
+      mode: "navigate",
+    });
     expect(classifySwFetch(request, ORIGIN)).toEqual({ type: "navigation-offline-shell" });
   });
 });

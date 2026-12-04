@@ -34,7 +34,7 @@ export function activeVaultPathFromOfflineSearch(
   if (!raw) {
     return undefined;
   }
-  return decodeURIComponent(raw);
+  return raw;
 }
 
 /**

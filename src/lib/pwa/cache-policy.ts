@@ -66,8 +66,17 @@ export function mustBypassCacheForRequest(request: Request, url: URL): boolean {
   return false;
 }
 
+export function isOfflineWorkspacePathname(pathname: string): boolean {
+  return pathname === OFFLINE_WORKSPACE_URL;
+}
+
 export function isPrecachedShellAssetPath(pathname: string): boolean {
-  return pathname === OFFLINE_WORKSPACE_URL || pathname === OFFLINE_SHELL_URL;
+  return isOfflineWorkspacePathname(pathname) || pathname === OFFLINE_SHELL_URL;
+}
+
+/** Match options for the precached `/offline` document (note links use `?note=`). */
+export function offlineWorkspaceShellCacheQuery(): CacheQueryOptions {
+  return { ignoreSearch: true };
 }
 
 export function isStaticAssetRequest(url: URL): boolean {
@@ -128,12 +137,12 @@ export function classifySwFetch(
     return { type: "network-only" };
   }
 
-  if (isStaticAssetRequest(url)) {
-    return { type: "cache-first-static" };
-  }
-
   if (isNavigationRequest(request)) {
     return { type: "navigation-offline-shell" };
+  }
+
+  if (isStaticAssetRequest(url)) {
+    return { type: "cache-first-static" };
   }
 
   return { type: "network-only" };
