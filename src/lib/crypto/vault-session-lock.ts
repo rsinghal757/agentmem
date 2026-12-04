@@ -54,6 +54,27 @@ export function refreshVaultLockEpochConsumers(): void {
   }
 }
 
+/** Advance epoch after a peer-tab vault session change so SWR keys remount. */
+export function bumpVaultLockEpochFromPeerTab(): number {
+  let next = lockEpoch + 1;
+  if (typeof globalThis.localStorage !== "undefined") {
+    const raw = globalThis.localStorage.getItem(VAULT_LOCK_EPOCH_STORAGE_KEY);
+    const stored = raw ? Number.parseInt(raw, 10) : 0;
+    if (Number.isFinite(stored)) {
+      next = Math.max(next, stored + 1);
+    }
+    lockEpoch = next;
+    globalThis.localStorage.setItem(VAULT_LOCK_EPOCH_STORAGE_KEY, String(lockEpoch));
+  } else {
+    lockEpoch = next;
+  }
+  void purgeDecryptedVaultCaches();
+  for (const listener of listeners) {
+    listener(lockEpoch);
+  }
+  return lockEpoch;
+}
+
 export function resetVaultLockEpochForTests(): void {
   lockEpoch = 0;
   listeners.clear();

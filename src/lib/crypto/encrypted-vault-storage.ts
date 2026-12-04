@@ -12,6 +12,7 @@ import {
 } from "./note-envelope";
 import { VaultLockedError, type UnlockedVaultSession } from "./vault-session";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
+import { normalizeVaultPath } from "@/lib/vault/paths";
 
 export type VaultCryptoAccess = {
   encryptionEnabled: () => boolean;
@@ -63,6 +64,40 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       envelope: revision.markdown,
     });
     return { ...revision, markdown };
+  }
+
+  private requireSession(): UnlockedVaultSession {
+    const session = this.access.getUnlockedSession();
+    if (!session) {
+      throw new VaultLockedError("Unlock vault encryption to rewrite path-bound envelopes");
+    }
+    return session;
+  }
+
+  /** Decrypt with old path AAD and re-encrypt with new path AAD (note head or revision row). */
+  private async rewrapCiphertextPathBinding(params: {
+    userId: string;
+    blob: string;
+    fromPath: string;
+    toPath: string;
+  }): Promise<string> {
+    if (!isEncryptedNoteEnvelope(params.blob)) {
+      return params.blob;
+    }
+    const session = this.requireSession();
+    const plaintext = await decryptNoteContentWithKeyRing({
+      keyRing: session.decryptKeyRing,
+      userId: params.userId,
+      path: params.fromPath,
+      envelope: params.blob,
+    });
+    return await encryptNoteContent({
+      vaultKey: session.vaultKey,
+      keyId: session.keyId,
+      userId: params.userId,
+      path: params.toPath,
+      plaintext,
+    });
   }
 
   async read(userId: string, filePath: string): Promise<string | null> {
@@ -131,7 +166,46 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
   }
 
   async moveNote(userId: string, fromPath: string, toPath: string): Promise<NoteHead> {
-    return this.revisionInner().moveNote(userId, fromPath, toPath);
+    const from = normalizeVaultPath(fromPath);
+    const to = normalizeVaultPath(toPath);
+    const inner = this.revisionInner();
+    const head = await inner.moveNote(userId, from, to);
+
+    if (!this.access.encryptionEnabled()) {
+      return head;
+    }
+
+    const rawAtDest = await inner.read(userId, to);
+    if (rawAtDest && isEncryptedNoteEnvelope(rawAtDest)) {
+      const rewrapped = await this.rewrapCiphertextPathBinding({
+        userId,
+        blob: rawAtDest,
+        fromPath: from,
+        toPath: to,
+      });
+      if (inner.patchNoteContentAtPath) {
+        await inner.patchNoteContentAtPath(userId, to, rewrapped);
+      } else {
+        await inner.write(userId, to, rewrapped);
+      }
+    }
+
+    if (head.currentRevisionId) {
+      const moveRevision = await inner.getRevision(userId, head.currentRevisionId);
+      if (moveRevision?.markdown && isEncryptedNoteEnvelope(moveRevision.markdown)) {
+        const rewrappedRevision = await this.rewrapCiphertextPathBinding({
+          userId,
+          blob: moveRevision.markdown,
+          fromPath: from,
+          toPath: to,
+        });
+        if (inner.patchRevisionMarkdown) {
+          await inner.patchRevisionMarkdown(userId, head.currentRevisionId, rewrappedRevision);
+        }
+      }
+    }
+
+    return head;
   }
 
   async listRevisions(userId: string, noteId: string): Promise<NoteRevision[]> {

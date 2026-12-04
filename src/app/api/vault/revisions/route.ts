@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUserId } from "@/lib/auth";
-import { getVaultStorage } from "@/lib/vault/storage";
+import { getPolicyVaultStorage, getVaultStorage } from "@/lib/vault/storage";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 
 /** GET /api/vault/revisions?noteId= — List revisions for a note */
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "revisionId is required" }, { status: 400 });
   }
 
-  const storage = getVaultStorage();
+  const storage = getPolicyVaultStorage(userId);
   if (!isRevisionCapableStorage(storage)) {
     return NextResponse.json(
       { error: "Revision history is not available for this storage backend" },
@@ -56,6 +56,15 @@ export async function POST(request: Request) {
     const head = await storage.restoreRevision(userId, body.revisionId);
     return NextResponse.json({ success: true, head });
   } catch (error) {
+    if (error instanceof Error) {
+      if (
+        error.name === "HostedPlaintextVaultWriteError" ||
+        error.name === "VaultEncryptedPlaintextOverwriteError" ||
+        error.name === "VaultEncryptedEnvelopeKeyMismatchError"
+      ) {
+        return NextResponse.json({ error: error.message }, { status: 400 });
+      }
+    }
     const message = error instanceof Error ? error.message : "Restore failed";
     return NextResponse.json({ error: message }, { status: 400 });
   }

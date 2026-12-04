@@ -14,6 +14,7 @@ import {
 } from "./vault-key-storage";
 import { notifyVaultSessionLocked } from "./vault-session-lock";
 import { broadcastVaultSessionSync } from "./vault-session-sync";
+import { bumpVaultLockEpochFromPeerTab } from "./vault-session-lock";
 import type { VaultKeyRingEntry } from "./note-envelope";
 import {
   clearPendingWrappedVaultKey,
@@ -194,6 +195,8 @@ export class VaultKeySession {
   ): Promise<void> {
     this.zeroUnlocked();
     this.unlocked = await this.buildUnlockedFromPassphrase(passphrase, options);
+    broadcastVaultSessionSync({ type: "unlocked" });
+    bumpVaultLockEpochFromPeerTab();
   }
 
   async changePassphrase(params: {

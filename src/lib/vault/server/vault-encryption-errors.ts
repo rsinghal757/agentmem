@@ -16,6 +16,14 @@ export class VaultServerEncryptedNoteError extends Error {
   }
 }
 
+/** Restore or write would store an envelope encrypted under a different key id. */
+export class VaultEncryptedEnvelopeKeyMismatchError extends Error {
+  constructor(message = "Revision envelope key id does not match the live note") {
+    super(message);
+    this.name = "VaultEncryptedEnvelopeKeyMismatchError";
+  }
+}
+
 /** Plaintext write would corrupt an existing encrypted envelope. */
 export class VaultEncryptedPlaintextOverwriteError extends Error {
   constructor(

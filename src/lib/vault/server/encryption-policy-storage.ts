@@ -1,8 +1,15 @@
-import type { VaultStorage } from "@/types/vault";
-import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
+import type {
+  NoteHead,
+  NoteRevision,
+  RevisionCapableVaultStorage,
+  VaultStorage,
+} from "@/types/vault";
+import { isEncryptedNoteEnvelope, peekEnvelopeKeyId } from "@/lib/crypto/note-envelope";
 import { getVaultEncryptionSettingsStorage } from "@/lib/vault/encryption-settings-storage";
+import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import {
   HostedPlaintextVaultWriteError,
+  VaultEncryptedEnvelopeKeyMismatchError,
   VaultEncryptedPlaintextOverwriteError,
   VaultServerEncryptedNoteError,
 } from "./vault-encryption-errors";
@@ -16,6 +23,13 @@ export class EncryptionPolicyVaultStorage implements VaultStorage {
     private readonly inner: VaultStorage,
     private readonly userId: string,
   ) {}
+
+  private revisionInner(): RevisionCapableVaultStorage {
+    if (!isRevisionCapableStorage(this.inner)) {
+      throw new Error("underlying_storage_no_revisions");
+    }
+    return this.inner;
+  }
 
   private async ciphertextRequired(): Promise<boolean> {
     const settings = await getVaultEncryptionSettingsStorage().getSettings(this.userId);
@@ -35,6 +49,17 @@ export class EncryptionPolicyVaultStorage implements VaultStorage {
     }
     if ((await this.ciphertextRequired()) && !isEncryptedNoteEnvelope(content)) {
       throw new HostedPlaintextVaultWriteError();
+    }
+  }
+
+  private async assertEnvelopeKeyMatchesLiveNote(path: string, content: string): Promise<void> {
+    if (!isEncryptedNoteEnvelope(content)) return;
+    const existing = await this.inner.read(this.userId, path);
+    if (!existing || !isEncryptedNoteEnvelope(existing)) return;
+    const liveKeyId = peekEnvelopeKeyId(existing);
+    const incomingKeyId = peekEnvelopeKeyId(content);
+    if (liveKeyId && incomingKeyId && liveKeyId !== incomingKeyId) {
+      throw new VaultEncryptedEnvelopeKeyMismatchError();
     }
   }
 
@@ -73,4 +98,68 @@ export class EncryptionPolicyVaultStorage implements VaultStorage {
     this.assertUser(userId);
     return this.inner.exists(userId, filePath);
   }
+
+  async getNoteHead(userId: string, path: string): Promise<NoteHead | null> {
+    this.assertUser(userId);
+    return this.revisionInner().getNoteHead(userId, path);
+  }
+
+  async getNoteHeadById(userId: string, noteId: string): Promise<NoteHead | null> {
+    this.assertUser(userId);
+    return this.revisionInner().getNoteHeadById(userId, noteId);
+  }
+
+  async listNoteHeads(userId: string): Promise<NoteHead[]> {
+    this.assertUser(userId);
+    return this.revisionInner().listNoteHeads(userId);
+  }
+
+  async moveNote(userId: string, fromPath: string, toPath: string): Promise<NoteHead> {
+    this.assertUser(userId);
+    return this.revisionInner().moveNote(userId, fromPath, toPath);
+  }
+
+  async listRevisions(userId: string, noteId: string): Promise<NoteRevision[]> {
+    this.assertUser(userId);
+    const revisions = await this.revisionInner().listRevisions(userId, noteId);
+    for (const revision of revisions) {
+      if (revision.markdown && isEncryptedNoteEnvelope(revision.markdown)) {
+        throw new VaultServerEncryptedNoteError();
+      }
+    }
+    return revisions;
+  }
+
+  async getRevision(userId: string, revisionId: string): Promise<NoteRevision | null> {
+    this.assertUser(userId);
+    const revision = await this.revisionInner().getRevision(userId, revisionId);
+    if (revision?.markdown && isEncryptedNoteEnvelope(revision.markdown)) {
+      throw new VaultServerEncryptedNoteError();
+    }
+    return revision;
+  }
+
+  async restoreRevision(userId: string, revisionId: string): Promise<NoteHead> {
+    this.assertUser(userId);
+    const inner = this.revisionInner();
+    const revision = await inner.getRevision(userId, revisionId);
+    if (!revision) {
+      throw new Error(`Revision not found: ${revisionId}`);
+    }
+
+    const liveHead = await inner.getNoteHeadById(userId, revision.noteId);
+    const targetPath = liveHead && !liveHead.deleted ? liveHead.path : revision.path;
+    const bodyToWrite = revision.markdown;
+
+    await this.assertWriteAllowed(targetPath, bodyToWrite);
+    await this.assertEnvelopeKeyMatchesLiveNote(targetPath, bodyToWrite);
+
+    return inner.restoreRevision(userId, revisionId);
+  }
+}
+
+export function isEncryptionPolicyVaultStorage(
+  storage: VaultStorage,
+): storage is EncryptionPolicyVaultStorage {
+  return storage instanceof EncryptionPolicyVaultStorage;
 }

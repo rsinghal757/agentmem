@@ -1,5 +1,6 @@
 import { getVaultKeySession } from "./vault-session";
 import {
+  bumpVaultLockEpochFromPeerTab,
   refreshVaultLockEpochConsumers,
   syncVaultLockEpochFromStorage,
 } from "./vault-session-lock";
@@ -8,6 +9,7 @@ export const VAULT_SESSION_SYNC_STORAGE_KEY = "0xmem.vault.session-sync";
 
 export type VaultSessionSyncMessage =
   | { v: 1; type: "lock"; at: number }
+  | { v: 1; type: "unlocked"; at: number }
   | { v: 1; type: "rotation_started"; at: number }
   | { v: 1; type: "rotation_completed"; at: number }
   | { v: 1; type: "rotation_cancelled"; at: number }
@@ -45,6 +47,15 @@ function parseVaultSessionSyncMessage(raw: string | null): VaultSessionSyncMessa
   }
 }
 
+function advanceEpochAfterPeerSync(): number {
+  const synced = syncVaultLockEpochFromStorage();
+  if (synced !== null) {
+    refreshVaultLockEpochConsumers();
+    return synced;
+  }
+  return bumpVaultLockEpochFromPeerTab();
+}
+
 /** Apply a cross-tab vault session signal without rebroadcasting lock side-effects. */
 export function applyVaultSessionSyncMessage(message: VaultSessionSyncMessage): void {
   applyingPeerSessionSync = true;
@@ -53,7 +64,10 @@ export function applyVaultSessionSyncMessage(message: VaultSessionSyncMessage): 
     switch (message.type) {
       case "lock":
         session.lockFromPeerTab();
-        syncVaultLockEpochFromStorage();
+        advanceEpochAfterPeerSync();
+        break;
+      case "unlocked":
+        advanceEpochAfterPeerSync();
         break;
       case "rotation_started":
       case "rotation_completed":
@@ -62,9 +76,7 @@ export function applyVaultSessionSyncMessage(message: VaultSessionSyncMessage): 
       case "encryption_enabled":
       case "encryption_disabled":
         session.lockFromPeerTab();
-        if (syncVaultLockEpochFromStorage() === null) {
-          refreshVaultLockEpochConsumers();
-        }
+        advanceEpochAfterPeerSync();
         break;
       default: {
         const _exhaustive: never = message;
@@ -83,8 +95,8 @@ export function handleVaultSessionSyncStorageValue(raw: string | null): void {
 }
 
 export function handleVaultLockEpochStorageEvent(): void {
-  syncVaultLockEpochFromStorage();
   getVaultKeySession().lockFromPeerTab();
+  advanceEpochAfterPeerSync();
 }
 
 export function resetVaultSessionSyncForTests(): void {

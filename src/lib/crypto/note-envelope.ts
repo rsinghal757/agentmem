@@ -17,6 +17,7 @@ export function isEncryptedNoteEnvelope(content: string): boolean {
   return content.startsWith(VAULT_NOTE_ENVELOPE_PREFIX);
 }
 
+/** AEAD binds ciphertext to the vault path at write time (`userId\\0path`). Moves must re-wrap. */
 function noteAad(userId: string, path: string): Uint8Array {
   return new TextEncoder().encode(`${userId}\0${path}`);
 }
