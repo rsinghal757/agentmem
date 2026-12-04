@@ -30,6 +30,32 @@ export interface VaultNote {
   wikilinks: string[];
 }
 
+/** Immutable note identity (path is the user-facing location). */
+export interface NoteHead {
+  userId: string;
+  noteId: string;
+  path: string;
+  currentRevisionId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  deleted?: boolean;
+}
+
+export type RevisionOperation = "create" | "update" | "delete" | "move";
+
+/** One immutable revision in a note's DAG (linear chain for MVP). */
+export interface NoteRevision {
+  revisionId: string;
+  noteId: string;
+  parentRevisionIds: string[];
+  operation: RevisionOperation;
+  markdown: string;
+  path: string;
+  timestamp: number;
+  schemaVersion: number;
+  meta?: Record<string, unknown>;
+}
+
 /** A vault file entry (from the index/database) */
 export interface VaultFile {
   id: string;
@@ -46,7 +72,10 @@ export interface VaultFile {
 
 /** Graph node for D3 visualization */
 export interface GraphNode {
+  /** Stable note id (UUID). */
   id: string;
+  /** Current vault path for navigation and wikilink resolution. */
+  path: string;
   title: string | null;
   type: string | null;
   tags: string[];
@@ -95,4 +124,15 @@ export interface VaultStorage {
     recursive: boolean,
   ): Promise<string[]>;
   exists(userId: string, path: string): Promise<boolean>;
+}
+
+/** Vault storage with stable note ids and revision history. */
+export interface RevisionCapableVaultStorage extends VaultStorage {
+  getNoteHead(userId: string, path: string): Promise<NoteHead | null>;
+  getNoteHeadById(userId: string, noteId: string): Promise<NoteHead | null>;
+  listNoteHeads(userId: string): Promise<NoteHead[]>;
+  moveNote(userId: string, fromPath: string, toPath: string): Promise<NoteHead>;
+  listRevisions(userId: string, noteId: string): Promise<NoteRevision[]>;
+  getRevision(userId: string, revisionId: string): Promise<NoteRevision | null>;
+  restoreRevision(userId: string, revisionId: string): Promise<NoteHead>;
 }

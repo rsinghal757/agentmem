@@ -6,7 +6,10 @@ import {
 } from "./permission-aware-vault-tools";
 import { DEFAULT_AGENT_CONTEXT_DISCLOSURE } from "./permissions/defaults";
 import type { AgentPermissionPolicy } from "@/types/agent-permissions";
-import type { VaultToolName } from "@/lib/vault/vault-tool-names";
+import {
+  VAULT_TOOL_NAMES,
+  type VaultToolName,
+} from "@/lib/vault/vault-tool-names";
 
 const userId = "scope-invariant-user";
 
