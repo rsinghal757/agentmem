@@ -4,8 +4,6 @@ import { getInferenceRegistry } from "../inference/registry";
 import { buildVaultSystemPrompt } from "./system-prompt";
 
 const MAX_STEPS = parseInt(process.env.MAX_VAULT_STEPS || "15", 10);
-const DEFAULT_MODEL_ID = process.env.OPENAI_MODEL || "minimax/minimax-m2.5";
-
 export interface CreateAgentOptions {
   providerId?: string;
   modelId?: string;
@@ -14,7 +12,11 @@ export interface CreateAgentOptions {
 /** Create a vault-aware agent scoped to one authenticated user. */
 export function createAgent(userId: string, options?: CreateAgentOptions) {
   const provider = getInferenceRegistry().getProvider(options?.providerId);
-  const model = provider.createLanguageModel(options?.modelId ?? DEFAULT_MODEL_ID);
+  const modelId =
+    options?.modelId && options.modelId.length > 0
+      ? options.modelId
+      : provider.getDefaultModelId();
+  const model = provider.createLanguageModel(modelId);
 
   return new ToolLoopAgent({
     id: "vault-agent",

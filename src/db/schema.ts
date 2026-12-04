@@ -73,3 +73,11 @@ export type ChatMessageInsert = typeof chatMessages.$inferInsert;
 export type ChatMessageSelect = typeof chatMessages.$inferSelect;
 export type ChatThreadInsert = typeof chatThreads.$inferInsert;
 export type ChatThreadSelect = typeof chatThreads.$inferSelect;
+
+export const userInferenceSettings = pgTable("user_inference_settings", {
+  userId: text("user_id").primaryKey(),
+  providerId: text("provider_id").notNull().default("openrouter"),
+  modelId: text("model_id").notNull(),
+  providerConsents: text("provider_consents").notNull().default("{}"),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});

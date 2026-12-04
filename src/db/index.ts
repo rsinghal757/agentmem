@@ -131,6 +131,16 @@ async function ensureSchemaTables(
     CREATE UNIQUE INDEX IF NOT EXISTS vault_notes_user_path_unique
     ON vault_notes (user_id, path);
   `);
+
+  await database.execute(sql`
+    CREATE TABLE IF NOT EXISTS user_inference_settings (
+      user_id text PRIMARY KEY NOT NULL,
+      provider_id text DEFAULT 'openrouter' NOT NULL,
+      model_id text NOT NULL,
+      provider_consents text DEFAULT '{}' NOT NULL,
+      updated_at timestamp DEFAULT now()
+    );
+  `);
 }
 
 async function ensureMigrations(

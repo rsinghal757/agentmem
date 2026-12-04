@@ -18,6 +18,7 @@ The master product and engineering specification is in [docs/roadmap/00-master-p
 
 ## Recently Completed
 - [x] **0xMem PR 03 — Chat, identity & inference abstractions**: `ChatStorage` with `DatabaseChatStorage` / `InMemoryChatStorage` + contract tests; chat API routes use `getChatStorage()`. `IdentityProvider` with `ClerkIdentityProvider` + `getIdentityProvider()`; `requireUserId()` unchanged for routes. `InferenceProvider` registry with OpenRouter default and Chutes stub; `createAgent` uses `getInferenceRegistry()`.
+- [x] **0xMem PR 12 — Chutes inference integration (branch `cursor/chutes-inference-integration-5420`)**: `ChutesInferenceProvider` via `@ai-sdk/openai` + `CHUTES_API_KEY`; privacy catalogue; per-user consent in `user_inference_settings`; `/settings/inference` UI; chat gating via `resolveInferenceForUser`.
 
 - [x] **0xMem PR 04 — Local vault persistence**: `IndexedDbVaultStorage` implements `VaultStorage` with Markdown+YAML canonical blobs in IndexedDB (`src/lib/vault/indexeddb-storage.ts`), shared list-path helpers, and contract tests via `fake-indexeddb`. Client `vault-client` routes list/read/write/search/graph/recent through hosted `/api/vault/*` or local storage based on opt-in `localStorage` mode (`VaultModeProvider`, top-bar indicator, one-way hosted import). Server routes unchanged for default hosted users; `search`/`graph` no longer default-import `getVaultStorage()` so client bundles stay postgres-free.
 
