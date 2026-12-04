@@ -24,8 +24,8 @@ import {
   type VaultPersistenceMode,
 } from "@/lib/vault/client/mode";
 import { setAgentChatStreamActive } from "@/lib/agent/agent-chat-stream-lock";
-import { countAgentStepsSinceLastUserMessage } from "@/lib/agent/agent-step-budget";
 import { shouldAutoSubmitLocalToolContinuation } from "@/lib/agent/local-tool-continuation";
+import { buildChatTransportRequestBody } from "@/lib/agent/agent-chat-request";
 import { cn, DEFAULT_THREAD_ID } from "@/lib/utils";
 import {
   collectUnsavedHistoryMessages,
@@ -70,30 +70,29 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   const setInferenceGateRef = useRef(setInferenceGate);
   setInferenceGateRef.current = setInferenceGate;
 
-  const messagesRef = useRef<UIMessage[]>([]);
   const activeChatVaultModeRef = useRef<VaultPersistenceMode>("hosted");
 
   const transport = useMemo(
     () =>
       new DefaultChatTransport({
         api: "/api/chat",
-        body: async () => {
+        prepareSendMessagesRequest: async ({ messages: outgoingMessages, body }) => {
           const modeForRequest = vaultMode;
           activeChatVaultModeRef.current = modeForRequest;
-          const priorAgentSteps = countAgentStepsSinceLastUserMessage(
-            messagesRef.current,
-          );
-          const base = {
-            threadId: activeThreadId,
-            vaultMode: modeForRequest,
-            priorAgentSteps,
-          };
-          if (modeForRequest !== "local" || !userId) {
-            return base;
+          let localVaultContext: string | undefined;
+          if (modeForRequest === "local" && userId) {
+            localVaultContext =
+              (await getClientVaultStorage().read(userId, "_core.md")) || "";
           }
-          const coreContext =
-            (await getClientVaultStorage().read(userId, "_core.md")) || "";
-          return { ...base, localVaultContext: coreContext };
+          return {
+            body: buildChatTransportRequestBody({
+              outgoingMessages,
+              threadId: activeThreadId,
+              vaultMode: modeForRequest,
+              localVaultContext,
+              baseBody: body,
+            }),
+          };
         },
         fetch: (async (url, init) => {
           const response = await fetch(url, init);
@@ -158,7 +157,6 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     });
 
   addToolOutputRef.current = addToolOutput;
-  messagesRef.current = messages;
 
   useEffect(() => {
     setAgentChatStreamActive(status === "streaming" || status === "submitted");

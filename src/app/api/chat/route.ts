@@ -11,8 +11,8 @@ import {
 import {
   getMaxAgentStepsPerTurn,
   isPriorAgentStepsOverBudget,
-  parsePriorAgentSteps,
 } from "@/lib/agent/agent-step-budget";
+import { resolveEffectivePriorAgentSteps } from "@/lib/agent/agent-chat-request";
 
 export async function POST(request: Request) {
   const { messages, vaultMode, localVaultContext, priorAgentSteps } =
@@ -24,7 +24,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const parsedPriorSteps = parsePriorAgentSteps(priorAgentSteps);
+  const parsedPriorSteps = resolveEffectivePriorAgentSteps(
+    messages,
+    priorAgentSteps,
+  );
 
   if (isPriorAgentStepsOverBudget(parsedPriorSteps)) {
     return NextResponse.json(
