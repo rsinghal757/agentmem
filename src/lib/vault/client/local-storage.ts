@@ -38,5 +38,10 @@ export function setClientVaultStorage(storage: VaultStorage | null): void {
   clientVaultStorage = storage;
   if (storage instanceof IndexedDbVaultStorage) {
     innerVaultStorage = storage;
+  } else if (storage instanceof EncryptedVaultStorage) {
+    const underlying = storage.getUnderlyingStorage();
+    if (underlying instanceof IndexedDbVaultStorage) {
+      innerVaultStorage = underlying;
+    }
   }
 }

@@ -1,6 +1,15 @@
 import type { VaultStorage } from "@/types/vault";
 import { countWords, extractBody, parseFrontmatter } from "@/lib/vault/markdown";
-import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+
+type VaultStorageWithUpdatedAt = VaultStorage & {
+  listWithUpdatedAt(userId: string): Promise<{ path: string; updatedAt: number }[]>;
+};
+
+function storageSupportsUpdatedAt(storage: VaultStorage): storage is VaultStorageWithUpdatedAt {
+  return (
+    typeof (storage as VaultStorageWithUpdatedAt).listWithUpdatedAt === "function"
+  );
+}
 export type RecentNote = {
   path: string;
   title: string;
@@ -56,7 +65,7 @@ export async function listRecentVaultNotes(
 ): Promise<RecentNote[]> {
   const capped = Math.min(Math.max(limit, 1), 50);
 
-  if (storage instanceof IndexedDbVaultStorage) {
+  if (storageSupportsUpdatedAt(storage)) {
     const rows = await storage.listWithUpdatedAt(userId);
     const notes: RecentNote[] = [];
 

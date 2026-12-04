@@ -75,6 +75,21 @@ export class EncryptedVaultStorage implements VaultStorage {
     return this.inner.exists(userId, filePath);
   }
 
+  /** Delegates to IndexedDB metadata for recent-note ordering (no decryption). */
+  async listWithUpdatedAt(userId: string): Promise<{ path: string; updatedAt: number }[]> {
+    const inner = this.inner as {
+      listWithUpdatedAt?: (uid: string) => Promise<{ path: string; updatedAt: number }[]>;
+    };
+    if (typeof inner.listWithUpdatedAt !== "function") {
+      throw new Error("underlying_storage_no_updated_at");
+    }
+    return inner.listWithUpdatedAt(userId);
+  }
+
+  getUnderlyingStorage(): VaultStorage {
+    return this.inner;
+  }
+
   /** Re-encrypt a stored envelope from a previous keyId (rotation helper). */
   async rewrapStoredEnvelope(params: {
     userId: string;
