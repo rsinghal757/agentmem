@@ -118,7 +118,7 @@ describe("LocalKeyNostrSigner", () => {
     expect(LocalKeyNostrSigner.exportPersistedNsec(driver)).toBe(exportPersistedNsec(driver));
   });
 
-  test("forgetStoredKey refuses when storage pubkey drifted", async () => {
+  test("forgetStoredKey rejects if key changed between opening and confirming forget", async () => {
     const driver = createMemoryDriver();
     const signer = LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
       persist: true,

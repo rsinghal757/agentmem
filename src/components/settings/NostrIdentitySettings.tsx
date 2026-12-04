@@ -15,6 +15,10 @@ import {
   LOCAL_NOSTR_KEY_STORAGE_KEY,
   parseImportedNsec,
 } from "@/lib/nostr/local-key-storage";
+import {
+  STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE,
+  capturedStoredKeyConfirmationInvalid,
+} from "@/lib/nostr/local-key-confirmation";
 import { generateSecretKey } from "nostr-tools/pure";
 
 type LinkStatus =
@@ -38,6 +42,7 @@ export function NostrIdentitySettings() {
   const [nip07Available, setNip07Available] = useState(false);
   const [exportedNsecHint, setExportedNsecHint] = useState<string | null>(null);
   const [showForgetConfirm, setShowForgetConfirm] = useState(false);
+  const [forgetTargetPubkeyHex, setForgetTargetPubkeyHex] = useState<string | null>(null);
   const [hasPersistedLocalKey, setHasPersistedLocalKey] = useState(false);
   const [pendingReplace, setPendingReplace] = useState<"generate" | "import" | null>(null);
   const [replaceTargetPubkeyHex, setReplaceTargetPubkeyHex] = useState<string | null>(null);
@@ -91,22 +96,43 @@ export function NostrIdentitySettings() {
     void refreshLinkStatus();
   }, [refreshLinkStatus, refreshPersistedKeyState, syncActiveSigner]);
 
+  const invalidateDriftedStoredKeyConfirmations = useCallback(
+    (storedPubkey: string | null) => {
+      if (capturedStoredKeyConfirmationInvalid(forgetTargetPubkeyHex, storedPubkey)) {
+        setShowForgetConfirm(false);
+        setForgetTargetPubkeyHex(null);
+        setExportedNsecHint(null);
+        setError(
+          `${STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE} Open forget again for the current key.`,
+        );
+      }
+      if (capturedStoredKeyConfirmationInvalid(replaceTargetPubkeyHex, storedPubkey)) {
+        setPendingReplace(null);
+        setReplaceTargetPubkeyHex(null);
+        setBackedUpCurrentKey(false);
+        setError(
+          `${STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE} Start replace again if you still need to change keys.`,
+        );
+      } else if (pendingReplace) {
+        setBackedUpCurrentKey(false);
+      }
+    },
+    [forgetTargetPubkeyHex, pendingReplace, replaceTargetPubkeyHex],
+  );
+
   const resyncAfterExternalStorageChange = useCallback(async () => {
     refreshPersistedKeyState();
-    setBackedUpCurrentKey(false);
     const storedPubkey = readStoredPubkeyHex();
+    invalidateDriftedStoredKeyConfirmations(storedPubkey);
     if (!storedPubkey) {
       setPendingReplace(null);
       setReplaceTargetPubkeyHex(null);
+      setShowForgetConfirm(false);
+      setForgetTargetPubkeyHex(null);
       if (activeSigner?.kind === "local-key") {
         await syncActiveSigner(null);
       }
       return;
-    }
-    if (pendingReplace && replaceTargetPubkeyHex && storedPubkey !== replaceTargetPubkeyHex) {
-      setError(
-        "Another tab changed the stored key. Copy the current nsec again, or cancel and restart replace.",
-      );
     }
     if (activeSigner?.kind === "local-key") {
       const memoryPubkey = await activeSigner.getPublicKey();
@@ -121,12 +147,28 @@ export function NostrIdentitySettings() {
     }
   }, [
     activeSigner,
-    pendingReplace,
+    invalidateDriftedStoredKeyConfirmations,
     readStoredPubkeyHex,
     refreshPersistedKeyState,
-    replaceTargetPubkeyHex,
     syncActiveSigner,
   ]);
+
+  function openForgetConfirm() {
+    const pubkey = readStoredPubkeyHex();
+    if (!pubkey) {
+      setError("No stored local key to forget");
+      return;
+    }
+    setForgetTargetPubkeyHex(pubkey);
+    setShowForgetConfirm(true);
+    setExportedNsecHint(null);
+    setError(null);
+  }
+
+  function closeForgetConfirm() {
+    setShowForgetConfirm(false);
+    setForgetTargetPubkeyHex(null);
+  }
 
   useEffect(() => {
     if (typeof globalThis.window === "undefined") return;
@@ -306,7 +348,7 @@ export function NostrIdentitySettings() {
     setError(null);
     setBusy("disconnect");
     try {
-      setShowForgetConfirm(false);
+      closeForgetConfirm();
       await activeSigner?.disconnect();
       await syncActiveSigner(null);
     } finally {
@@ -341,18 +383,23 @@ export function NostrIdentitySettings() {
     setError(null);
     setBusy("forget");
     try {
-      const expectedPubkey = readStoredPubkeyHex();
-      if (!expectedPubkey) {
-        setError("No stored local key to forget");
+      if (!forgetTargetPubkeyHex) {
+        closeForgetConfirm();
+        setError("Forget confirmation expired — open again.");
         return;
       }
-      await localSigner.forgetStoredKey({ expectedExistingPubkey: expectedPubkey });
-      setShowForgetConfirm(false);
+      await localSigner.forgetStoredKey({ expectedExistingPubkey: forgetTargetPubkeyHex });
+      closeForgetConfirm();
       setPendingReplace(null);
       setReplaceTargetPubkeyHex(null);
       setBackedUpCurrentKey(false);
       await syncActiveSigner(null);
       refreshPersistedKeyState();
+    } catch (cause) {
+      if (cause instanceof Error && cause.message.includes("local_key_storage_changed")) {
+        closeForgetConfirm();
+      }
+      setError(cause instanceof Error ? cause.message : "Failed to forget local key");
     } finally {
       setBusy(null);
     }
@@ -483,7 +530,7 @@ export function NostrIdentitySettings() {
                   size="sm"
                   variant="destructive"
                   disabled={busy != null}
-                  onClick={() => setShowForgetConfirm(true)}
+                  onClick={() => openForgetConfirm()}
                 >
                   Forget local key…
                 </Button>
@@ -491,7 +538,7 @@ export function NostrIdentitySettings() {
               {exportedNsecHint ? (
                 <p className="text-[var(--text-muted)]">{exportedNsecHint}</p>
               ) : null}
-              {showForgetConfirm ? (
+              {showForgetConfirm && forgetTargetPubkeyHex ? (
                 <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-3">
                   <p className="text-[var(--text-strong)]">
                     This permanently deletes the private key from this browser. Export your nsec
@@ -510,7 +557,7 @@ export function NostrIdentitySettings() {
                       type="button"
                       size="sm"
                       variant="destructive"
-                      disabled={busy != null}
+                      disabled={busy != null || !forgetTargetPubkeyHex}
                       onClick={() => void forgetLocalKey()}
                     >
                       {busy === "forget" ? "Forgetting…" : "Yes, forget key"}
@@ -519,7 +566,7 @@ export function NostrIdentitySettings() {
                       type="button"
                       size="sm"
                       variant="ghost"
-                      onClick={() => setShowForgetConfirm(false)}
+                      onClick={() => closeForgetConfirm()}
                     >
                       Cancel
                     </Button>

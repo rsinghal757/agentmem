@@ -1,7 +1,11 @@
 import { describe, expect, test, mock, beforeEach, afterEach, beforeAll } from "bun:test";
-import { generateSecretKey } from "nostr-tools/pure";
+import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { Window } from "happy-dom";
-import { writeLocalNostrKeyRecord } from "@/lib/nostr/local-key-storage";
+import {
+  LOCAL_NOSTR_KEY_STORAGE_KEY,
+  writeLocalNostrKeyRecord,
+} from "@/lib/nostr/local-key-storage";
+import { STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE } from "@/lib/nostr/local-key-confirmation";
 
 const dom = new Window();
 Object.assign(globalThis as object, {
@@ -90,5 +94,84 @@ describe("NostrIdentitySettings", () => {
 
     expect(mountTarget.textContent ?? "").toContain("Replace stored local key");
     expect(mountTarget.textContent ?? "").toContain("I have backed up my current key");
+  });
+
+  async function flushEffects() {
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+  }
+
+  test("closes forget confirmation when stored key changes in another tab", async () => {
+    const keyA = generateSecretKey();
+    const keyB = generateSecretKey();
+    writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
+    await act(async () => {
+      root.render(createElement(NostrIdentitySettings));
+    });
+    await flushEffects();
+
+    const forgetBtn = Array.from(mountTarget.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("Forget local"),
+    );
+    expect(forgetBtn).toBeTruthy();
+    await act(async () => {
+      forgetBtn!.click();
+    });
+    expect(mountTarget.textContent ?? "").toContain("Yes, forget key");
+
+    writeLocalNostrKeyRecord(dom.window.localStorage, keyB, true, {
+      replaceExisting: true,
+      expectedExistingPubkey: getPublicKey(keyA),
+    });
+    await act(async () => {
+      dom.window.dispatchEvent(
+        new dom.window.StorageEvent("storage", { key: LOCAL_NOSTR_KEY_STORAGE_KEY }),
+      );
+    });
+    await flushEffects();
+
+    expect(mountTarget.textContent ?? "").not.toContain("Yes, forget key");
+    expect(mountTarget.textContent ?? "").toContain(STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE);
+  });
+
+  test("closes replace confirmation when stored key changes in another tab", async () => {
+    const keyA = generateSecretKey();
+    const keyB = generateSecretKey();
+    writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
+    await act(async () => {
+      root.render(createElement(NostrIdentitySettings));
+    });
+    await flushEffects();
+
+    const riskLabel = Array.from(mountTarget.querySelectorAll("label")).find((label) =>
+      label.textContent?.includes("anyone with this browser"),
+    );
+    await act(async () => {
+      riskLabel!.querySelector("input")?.click();
+    });
+    const generateBtn = Array.from(mountTarget.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("Generate"),
+    );
+    await act(async () => {
+      generateBtn!.click();
+    });
+    expect(mountTarget.textContent ?? "").toContain("Replace stored local key");
+
+    writeLocalNostrKeyRecord(dom.window.localStorage, keyB, true, {
+      replaceExisting: true,
+      expectedExistingPubkey: getPublicKey(keyA),
+    });
+    await act(async () => {
+      dom.window.dispatchEvent(
+        new dom.window.StorageEvent("storage", { key: LOCAL_NOSTR_KEY_STORAGE_KEY }),
+      );
+    });
+    await flushEffects();
+
+    expect(mountTarget.textContent ?? "").not.toContain("Replace and generate");
+    expect(mountTarget.textContent ?? "").toContain(STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE);
   });
 });
