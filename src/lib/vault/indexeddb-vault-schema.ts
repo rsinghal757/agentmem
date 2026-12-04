@@ -202,15 +202,19 @@ export function runVaultIdbUpgrade(
 ): void {
   ensureVaultNotesStore(db, transaction);
   ensureRevisionsStore(db);
-  if (oldVersion < 3 && transaction) {
+  if (oldVersion > 0 && oldVersion < 3 && transaction) {
     backfillNoteIdentityFromLegacyNotes(transaction);
   }
   ensureSearchDocsStore(db, transaction);
   ensureMetaStore(db, transaction);
-  if (oldVersion < 4 && transaction) {
-    backfillSearchDocsFromNotes(transaction);
+  if (!transaction || oldVersion === 0) {
+    return;
   }
-  if (oldVersion < 5 && transaction) {
+  if (oldVersion < 4) {
+    backfillSearchDocsFromNotes(transaction);
+    return;
+  }
+  if (oldVersion < 5) {
     purgeEncryptedSearchDocs(transaction);
   }
 }
