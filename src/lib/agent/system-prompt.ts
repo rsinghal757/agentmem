@@ -6,7 +6,12 @@ export async function buildVaultSystemPrompt(
   userId: string,
   storage: VaultStorage = getVaultStorage(),
 ): Promise<string> {
-  const coreContext = (await storage.read(userId, "_core.md")) || "";
+  let coreContext = "";
+  try {
+    coreContext = (await storage.read(userId, "_core.md")) || "";
+  } catch {
+    coreContext = "";
+  }
   const today = new Date().toISOString().split("T")[0];
   const timestamp = new Date().toISOString();
 

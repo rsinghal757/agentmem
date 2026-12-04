@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
-import { getVaultStorage } from "@/lib/vault/storage";
+import { getPolicyVaultStorage, getVaultStorage } from "@/lib/vault/storage";
 import { requireUserId } from "@/lib/auth";
 import { normalizeVaultPath } from "@/lib/vault/paths";
-import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
-import { getVaultEncryptionSettingsStorage } from "@/lib/vault/encryption-settings-storage";
 import { hostedVaultReadMetadata } from "@/lib/vault/server/encryption-policy";
 
 /** GET /api/vault/files?path=&recursive=false — List vault files */
@@ -88,17 +86,16 @@ export async function PUT(request: Request) {
   const normalizedPath = normalizeVaultPath(path);
 
   try {
-    const encryptionSettings =
-      await getVaultEncryptionSettingsStorage().getSettings(userId);
-    if (encryptionSettings?.atRestEncryptionEnabled && !isEncryptedNoteEnvelope(content)) {
-      return NextResponse.json(
-        { error: "Encrypted envelope required for this vault" },
-        { status: 400 },
-      );
-    }
-    await getVaultStorage().write(userId, normalizedPath, content);
+    await getPolicyVaultStorage(userId).write(userId, normalizedPath, content);
     return NextResponse.json({ success: true, path: normalizedPath });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.name === "HostedPlaintextVaultWriteError" ||
+        error.name === "VaultEncryptedPlaintextOverwriteError")
+    ) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     console.error("[Vault Files] Error writing:", error);
     return NextResponse.json(
       { error: "Failed to write vault file" },

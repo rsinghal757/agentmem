@@ -1,5 +1,6 @@
 import { ToolLoopAgent, stepCountIs } from "ai";
 import { createVaultTools } from "../vault/tools";
+import { getPolicyVaultStorage } from "../vault/storage";
 import { getInferenceRegistry } from "../inference/registry";
 import { buildVaultSystemPrompt } from "./system-prompt";
 
@@ -18,15 +19,16 @@ export function createAgent(userId: string, options?: CreateAgentOptions) {
       : provider.getDefaultModelId();
   const model = provider.createLanguageModel(modelId);
 
+  const policyStorage = getPolicyVaultStorage(userId);
   return new ToolLoopAgent({
     id: "vault-agent",
     model,
-    tools: createVaultTools(userId),
+    tools: createVaultTools(userId, policyStorage),
     stopWhen: stepCountIs(MAX_STEPS),
     prepareCall: async (callOptions) => ({
       ...callOptions,
       model,
-      instructions: await buildVaultSystemPrompt(userId),
+      instructions: await buildVaultSystemPrompt(userId, policyStorage),
     }),
   });
 }

@@ -66,7 +66,7 @@ export function VaultModeIndicator() {
       const source =
         mode === "local"
           ? createLocalVaultMarkdownSource(userId)
-          : createHostedVaultMarkdownSource();
+          : createHostedVaultMarkdownSource(userId);
       const exportResult = await buildObsidianVaultZip(source);
       downloadBytes(exportResult.zipBytes, vaultZipDownloadFilename(), "application/zip");
       setImportMessage(formatVaultZipExportMessage(exportResult));

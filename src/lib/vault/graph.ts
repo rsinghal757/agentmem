@@ -1,4 +1,5 @@
 import type { GraphNode, GraphEdge, VaultGraph, VaultStorage } from "@/types/vault";
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import { parseFrontmatter, extractWikilinks } from "./markdown";
 import { resolveVaultLinkTarget } from "./links";
 
@@ -18,6 +19,16 @@ export async function buildVaultGraph(
   for (const filePath of mdFiles) {
     const content = await storage.read(userId, filePath);
     if (!content) continue;
+    if (isEncryptedNoteEnvelope(content)) {
+      nodes.push({
+        id: filePath,
+        title: filePath.split("/").pop()?.replace(".md", "") || filePath,
+        type: null,
+        tags: [],
+        backlinks: 0,
+      });
+      continue;
+    }
 
     const frontmatter = parseFrontmatter(content);
     const wikilinks = extractWikilinks(content);
@@ -65,7 +76,7 @@ export async function getBacklinks(
     if (filePath === targetPath) continue;
 
     const content = await storage.read(userId, filePath);
-    if (!content) continue;
+    if (!content || isEncryptedNoteEnvelope(content)) continue;
 
     const wikilinks = extractWikilinks(content);
     const linksToTarget = wikilinks.some(

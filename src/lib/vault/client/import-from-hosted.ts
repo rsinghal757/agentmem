@@ -19,7 +19,7 @@ export type HostedVaultReader = VaultMarkdownSource;
 export async function importHostedVaultIntoLocal(
   userId: string,
   local: VaultStorage,
-  hosted: VaultMarkdownSource = createHostedVaultMarkdownSource(),
+  hosted: VaultMarkdownSource = createHostedVaultMarkdownSource(userId),
 ): Promise<ImportHostedResult> {
   const files = await hosted.listMarkdownPaths();
   const entries: Array<{ path: string; content: string }> = [];
