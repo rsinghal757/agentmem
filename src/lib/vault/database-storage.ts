@@ -3,6 +3,7 @@ import { getDb } from "@/db";
 import { vaultNotes } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { PostgresVaultSearchIndex } from "@/lib/vault/retrieval/postgres-search-index";
+import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
 import { deriveVaultNoteFields } from "@/lib/vault/retrieval/vault-derived-fields";
 import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { normalizeVaultPath } from "./paths";
@@ -162,7 +163,7 @@ export class DatabaseVaultStorage implements VaultStorage {
 
     for (const path of paths) {
       const content = await this.read(userId, path);
-      if (!content) continue;
+      if (isVaultNoteContentMissing(content)) continue;
       const derived = deriveVaultNoteFields(content, options);
       await db
         .update(vaultNotes)

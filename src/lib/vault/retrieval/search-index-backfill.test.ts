@@ -57,6 +57,47 @@ describe("search index backfill completion marker", () => {
 });
 
 describe("hosted search index backfill", () => {
+  test("completes once when hosted refresh indexes empty notes", async () => {
+    let refreshCalls = 0;
+    let backfillComplete = false;
+
+    const index: VaultSearchIndex = {
+      upsert: async () => {},
+      compareAndSetIncremental: async () => "written",
+      compareAndSetFromRebuild: async () => "written",
+      getDocument: async () => null,
+      remove: async () => {},
+      removeAllForUser: async () => {},
+      listForUser: async () => [],
+      isSearchIndexBackfillComplete: async () => backfillComplete,
+      markSearchIndexBackfillComplete: async () => {},
+      clearSearchIndexBackfillComplete: async () => {
+        backfillComplete = false;
+      },
+    };
+
+    const storage = {
+      read: async () => "",
+      write: async () => {},
+      delete: async () => {},
+      list: async () => ["empty.md"],
+      exists: async () => true,
+      refreshSearchDerivedFields: async () => {
+        refreshCalls += 1;
+        backfillComplete = true;
+        return 1;
+      },
+    } as VaultStorage & {
+      refreshSearchDerivedFields: () => Promise<number>;
+    };
+
+    await ensureVaultSearchIndexReady(USER, storage, index, { wantsEmbeddings: false });
+    await ensureVaultSearchIndexReady(USER, storage, index, { wantsEmbeddings: false });
+
+    expect(refreshCalls).toBe(1);
+    expect(backfillComplete).toBe(true);
+  });
+
   test("uses refreshSearchDerivedFields without per-note rebuild/listForUser churn", async () => {
     let listForUserCalls = 0;
     let refreshCalls = 0;

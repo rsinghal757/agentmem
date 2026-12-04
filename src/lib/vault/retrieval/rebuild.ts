@@ -1,6 +1,7 @@
 import type { VaultStorage } from "@/types/vault";
 import { buildSearchDocument } from "./search-document";
 import { loadVaultUpdatedAtMap, resolveVaultNoteUpdatedAt } from "./note-timestamps";
+import { isVaultNoteContentMissing } from "./vault-note-content";
 import { upsertSearchIndexFromRebuild } from "./search-index-upsert";
 import type { VaultSearchIndex } from "./types";
 
@@ -31,7 +32,7 @@ export async function rebuildVaultSearchIndex(
 
   for (const path of mdPaths) {
     const content = await storage.read(userId, path);
-    if (!content) {
+    if (isVaultNoteContentMissing(content)) {
       await index.remove(userId, path);
       continue;
     }

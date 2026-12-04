@@ -128,6 +128,20 @@ describe("rebuildVaultSearchIndex", () => {
     expect(finalDoc!.indexVersion).toBeGreaterThan(0);
   });
 
+  test("indexes empty markdown notes and completes backfill", async () => {
+    await storage.write(USER, "empty.md", "");
+    const index = storage.getSearchIndex();
+    await index.clearSearchIndexBackfillComplete(USER);
+
+    await rebuildVaultSearchIndex(USER, storage, index);
+
+    expect(await index.isSearchIndexBackfillComplete(USER)).toBe(true);
+    const doc = await index.getDocument(USER, "empty.md");
+    expect(doc).not.toBeNull();
+    expect(doc!.contentHash).toBe(hashVaultNoteContent(""));
+    expect(doc!.corpus.length).toBeGreaterThanOrEqual(0);
+  });
+
   test("rebuild refreshes embeddings when note content is unchanged", async () => {
     const index = new MemoryVaultSearchIndex();
     const path = "embed.md";

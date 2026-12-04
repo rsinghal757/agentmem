@@ -1,6 +1,6 @@
 import { getDb } from "@/db";
 import { vaultNotes } from "@/db/schema";
-import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, isNull, lte, sql } from "drizzle-orm";
 import { extractBody } from "@/lib/vault/markdown";
 import { parseEmbeddingJson } from "./embeddings";
 import { hashVaultNoteContent } from "./content-hash";
@@ -152,7 +152,7 @@ export class PostgresVaultSearchIndex implements VaultSearchIndex {
         and(
           eq(vaultNotes.userId, userId),
           sql`${vaultNotes.path} LIKE '%.md'`,
-          or(isNull(vaultNotes.searchBody), eq(vaultNotes.searchBody, "")),
+          isNull(vaultNotes.searchBody),
         ),
       )
       .limit(1);
