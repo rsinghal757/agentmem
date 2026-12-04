@@ -3,7 +3,7 @@ import { indexedDB } from "fake-indexeddb";
 import { EncryptedVaultStorage } from "@/lib/crypto/encrypted-vault-storage";
 import { VaultKeySession, resetVaultKeySessionForTests } from "@/lib/crypto/vault-session";
 import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
-import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
 import { buildSearchDocument } from "@/lib/vault/retrieval/search-document";
 import { vaultSearch } from "@/lib/vault/search";
 import { VaultLockedError } from "@/lib/crypto/vault-session";
@@ -34,7 +34,7 @@ describe("vault search with encryption", () => {
     };
     const session = new VaultKeySession(ls);
     resetVaultKeySessionForTests(session);
-    const inner = new IndexedDbVaultStorage(indexedDB);
+    const inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
     const storage = new EncryptedVaultStorage(inner, {
       encryptionEnabled: () => session.isEncryptionEnabled(),

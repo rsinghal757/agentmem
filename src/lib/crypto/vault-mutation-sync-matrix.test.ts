@@ -15,7 +15,8 @@ import {
   broadcastVaultSessionSync,
   resetVaultSessionSyncForTests,
 } from "./vault-session-sync";
-import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
 import {
   MemoryVaultEncryptionSettingsStorage,
   setVaultEncryptionSettingsStorage,
@@ -146,7 +147,7 @@ describe("vault mutation policy matrix", () => {
     const ls = installSharedLocalStorage();
     const session = new VaultKeySession(ls);
     resetVaultKeySessionForTests(session);
-    const inner = new IndexedDbVaultStorage(indexedDB);
+    const inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
     const storage = new EncryptedVaultStorage(inner, {
       encryptionEnabled: () => session.isEncryptionEnabled(),

@@ -3,7 +3,8 @@ import { indexedDB } from "fake-indexeddb";
 import { EncryptedVaultStorage } from "./encrypted-vault-storage";
 import { generateVaultKeyMaterial } from "./vault-key";
 import { VaultKeySession, resetVaultKeySessionForTests } from "./vault-session";
-import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
 import { reencryptAllEnvelopesForNewKey } from "./note-migration";
 import { readWrappedVaultKey } from "./vault-key-storage";
 import { readVaultRotationState } from "./vault-rotation-storage";
@@ -28,7 +29,7 @@ describe("EncryptedVaultStorage", () => {
     };
     session = new VaultKeySession(ls);
     resetVaultKeySessionForTests(session);
-    inner = new IndexedDbVaultStorage(indexedDB);
+    inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
     storage = new EncryptedVaultStorage(inner, {
       encryptionEnabled: () => session.isEncryptionEnabled(),

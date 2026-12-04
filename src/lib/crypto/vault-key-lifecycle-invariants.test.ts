@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
 import { EncryptedVaultStorage } from "./encrypted-vault-storage";
 import { VaultKeySession, resetVaultKeySessionForTests } from "./vault-session";
-import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
 import {
   getClientVaultStorage,
   setClientVaultStorage,
@@ -37,7 +38,7 @@ function makeFixture(): Fixture {
     removeItem: (k: string) => void driver.delete(k),
   };
   const session = new VaultKeySession(ls);
-  const inner = new IndexedDbVaultStorage(indexedDB);
+  const inner = createTestIndexedDbVaultStorage(indexedDB);
   const storage = new EncryptedVaultStorage(inner, {
     encryptionEnabled: () => session.isEncryptionEnabled(),
     getUnlockedSession: () => session.getUnlocked(),

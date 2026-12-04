@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
 import { EncryptedVaultStorage } from "./encrypted-vault-storage";
 import { VaultKeySession, resetVaultKeySessionForTests } from "./vault-session";
-import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
 import {
   getClientVaultStorage,
   setClientVaultStorage,
@@ -34,7 +35,7 @@ describe("note-migration reencrypt", () => {
     };
     session = new VaultKeySession(ls);
     resetVaultKeySessionForTests(session);
-    inner = new IndexedDbVaultStorage(indexedDB);
+    inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
     decorator = new EncryptedVaultStorage(inner, {
       encryptionEnabled: () => session.isEncryptionEnabled(),

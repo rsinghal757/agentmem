@@ -13,7 +13,7 @@ import {
   handleVaultSessionSyncStorageValue,
   resetVaultSessionSyncForTests,
 } from "./vault-session-sync";
-import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
 import { VaultLockedError } from "./vault-session";
 
 function sharedLocalStorage() {
@@ -78,7 +78,7 @@ describe("vault session cross-tab sync", () => {
 
   test("locked peer cannot decrypt until re-unlock", async () => {
     const { ls } = sharedLocalStorage();
-    const inner = new IndexedDbVaultStorage(indexedDB);
+    const inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
     const tabA = new VaultKeySession(ls);
     const tabB = new VaultKeySession(ls);

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
 import { encryptNoteContent } from "@/lib/crypto/note-envelope";
 import { generateVaultKeyMaterial } from "@/lib/crypto/vault-key";
-import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
 import { InMemoryVaultStorage } from "@/lib/vault/memory-storage";
 import {
   MemoryVaultEncryptionSettingsStorage,
@@ -42,7 +42,7 @@ describe("EncryptionPolicyVaultStorage restoreRevision", () => {
   });
 
   test("rejects restore envelope encrypted under a different key id", async () => {
-    const inner = new IndexedDbVaultStorage(indexedDB);
+    const inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
     const policy = new EncryptionPolicyVaultStorage(inner, userId);
     const active = generateVaultKeyMaterial();

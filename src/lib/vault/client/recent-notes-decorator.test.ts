@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
 import { EncryptedVaultStorage } from "@/lib/crypto/encrypted-vault-storage";
 import { VaultKeySession, resetVaultKeySessionForTests } from "@/lib/crypto/vault-session";
-import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
 import { listRecentVaultNotes } from "./recent-notes";
 import { buildVaultGraph } from "@/lib/vault/graph";
 import { vaultSearch } from "@/lib/vault/search";
@@ -23,7 +24,7 @@ describe("listRecentVaultNotes with EncryptedVaultStorage", () => {
     };
     session = new VaultKeySession(ls);
     resetVaultKeySessionForTests(session);
-    inner = new IndexedDbVaultStorage(indexedDB);
+    inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
     storage = new EncryptedVaultStorage(inner, {
       encryptionEnabled: () => session.isEncryptionEnabled(),
