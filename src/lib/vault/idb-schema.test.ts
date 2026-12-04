@@ -4,8 +4,9 @@ import {
   runVaultIdbUpgrade,
   VAULT_IDB_NAME,
   VAULT_IDB_META_STORE,
-  VAULT_IDB_STORE,
   VAULT_IDB_REVISIONS_STORE,
+  VAULT_IDB_STORE,
+  VAULT_IDB_VERSION,
 } from "./idb-schema";
 import { VAULT_SEARCH_IDB_STORE } from "@/lib/vault/retrieval/indexeddb-search-index";
 
@@ -18,7 +19,7 @@ describe("vault IndexedDB schema upgrade", () => {
   });
 
   test("fresh install creates notes, revisions, and search stores with indexes", async () => {
-    const db = await openDb(TEST_DB, 2, 0);
+    const db = await openDb(TEST_DB, VAULT_IDB_VERSION, 0);
     expect(db.objectStoreNames.contains(VAULT_IDB_STORE)).toBe(true);
     expect(db.objectStoreNames.contains(VAULT_SEARCH_IDB_STORE)).toBe(true);
     expect(db.objectStoreNames.contains(VAULT_IDB_REVISIONS_STORE)).toBe(true);
@@ -48,11 +49,45 @@ describe("vault IndexedDB schema upgrade", () => {
     });
     v1.close();
 
-    const v2 = await openDb(TEST_DB, 2, 1);
-    const docs = await getAllSearchDocs(v2);
+    const v4 = await openDb(TEST_DB, VAULT_IDB_VERSION, 1);
+    const docs = await getAllSearchDocs(v4);
     expect(docs.length).toBe(1);
     expect(docs[0]?.path).toBe("legacy.md");
-    v2.close();
+    v4.close();
+  });
+
+  test("v3 without search stores upgrades to v4 and backfills search_docs", async () => {
+    const v3 = await openDb(TEST_DB, 3, 0, (db) => {
+      if (!db.objectStoreNames.contains(VAULT_IDB_STORE)) {
+        const notes = db.createObjectStore(VAULT_IDB_STORE, { keyPath: "key" });
+        notes.createIndex("by_user", "userId", { unique: false });
+        notes.createIndex("by_user_updated", ["userId", "updatedAt"], { unique: false });
+        notes.createIndex("by_user_note_id", ["userId", "noteId"], { unique: true });
+      }
+      if (!db.objectStoreNames.contains(VAULT_IDB_REVISIONS_STORE)) {
+        db.createObjectStore(VAULT_IDB_REVISIONS_STORE, { keyPath: "key" });
+      }
+    });
+
+    await putNote(v3, {
+      key: "user\0pr66.md",
+      userId: "user",
+      path: "pr66.md",
+      content: "---\ntitle: PR66\n---\n\nIndexed without search store.",
+      noteId: "note-id",
+      currentRevisionId: "rev-id",
+      createdAt: 1,
+      updatedAt: 2,
+    });
+    v3.close();
+
+    const upgraded = await openDb(TEST_DB, VAULT_IDB_VERSION, 3);
+    expect(upgraded.objectStoreNames.contains(VAULT_SEARCH_IDB_STORE)).toBe(true);
+    expect(upgraded.objectStoreNames.contains(VAULT_IDB_META_STORE)).toBe(true);
+    const docs = await getAllSearchDocs(upgraded);
+    expect(docs.length).toBe(1);
+    expect(docs[0]?.path).toBe("pr66.md");
+    upgraded.close();
   });
 });
 
@@ -66,7 +101,7 @@ function openDb(
     const request = indexedDB.open(name, version);
     request.onupgradeneeded = (event) => {
       const db = request.result;
-      if (legacySetup && version === 1 && event.oldVersion < 1) {
+      if (legacySetup && event.oldVersion === 0 && version !== VAULT_IDB_VERSION) {
         legacySetup(db);
         return;
       }

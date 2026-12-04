@@ -1,29 +1,56 @@
-import type { VaultStorage } from "@/types/vault";
+import type {
+  NoteHead,
+  NoteRevision,
+  RevisionCapableVaultStorage,
+} from "@/types/vault";
 import { IndexedDbVaultSearchIndex } from "@/lib/vault/retrieval/indexeddb-search-index";
 import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { upsertSearchDocument } from "@/lib/vault/retrieval/index-sync";
 import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
-import {
-  runVaultIdbUpgrade,
-  VAULT_IDB_NAME,
-  VAULT_IDB_STORE,
-  VAULT_IDB_VERSION,
-} from "./idb-schema";
 import { normalizeVaultPath } from "./paths";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
+import {
+  assertRestorePathsAvailable,
+  buildHeadForCreate,
+  createNoteRevision,
+  resolveRestoreContent,
+  revisionParentIds,
+  headFromRevisionGraph,
+  resolveParentHeadForRestore,
+} from "./note-revision-engine";
+import {
+  VAULT_IDB_NAME,
+  VAULT_IDB_REVISIONS_STORE,
+  VAULT_IDB_STORE,
+  VAULT_IDB_VERSION,
+  VAULT_SEARCH_IDB_STORE,
+  revisionRecordKey,
+  runVaultIdbUpgrade,
+} from "./indexeddb-vault-schema";
 
 export {
   VAULT_IDB_NAME,
-  VAULT_IDB_VERSION,
+  VAULT_IDB_REVISIONS_STORE,
   VAULT_IDB_STORE,
-} from "./idb-schema";
+  VAULT_IDB_VERSION,
+  VAULT_SEARCH_IDB_STORE,
+} from "./indexeddb-vault-schema";
 
 export interface VaultNoteRecord {
   key: string;
   userId: string;
   path: string;
   content: string;
+  noteId: string;
+  currentRevisionId: string | null;
+  createdAt: number;
   updatedAt: number;
+  deleted?: boolean;
+}
+
+export interface VaultRevisionRecord extends NoteRevision {
+  key: string;
+  userId: string;
 }
 
 type IdbFactoryLike = Pick<IDBFactory, "open">;
@@ -45,14 +72,41 @@ function idbTransactionDone(transaction: IDBTransaction): Promise<void> {
   });
 }
 
-/** Browser IndexedDB implementation of {@link VaultStorage}. */
-export class IndexedDbVaultStorage implements VaultStorage {
+function headFromRecord(record: VaultNoteRecord): NoteHead {
+  return {
+    userId: record.userId,
+    noteId: record.noteId,
+    path: record.path,
+    currentRevisionId: record.currentRevisionId,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+    deleted: record.deleted,
+  };
+}
+
+async function syncSearchAfterMutation(
+  searchIndex: IndexedDbVaultSearchIndex,
+  userId: string,
+  path: string,
+  content: string,
+  updatedAt: number,
+): Promise<void> {
+  const retrieval = readVaultRetrievalSettings();
+  await upsertSearchDocument(searchIndex, userId, path, content, {
+    updatedAt,
+    embeddingsEnabled: retrieval.localEmbeddingsEnabled,
+  });
+}
+
+/** Browser IndexedDB implementation of {@link RevisionCapableVaultStorage}. */
+export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
   private dbPromise: Promise<IDBDatabase> | null = null;
   private readonly searchIndex: IndexedDbVaultSearchIndex;
 
   constructor(
     private readonly factory: IdbFactoryLike =
       globalThis.indexedDB as IdbFactoryLike,
+    private readonly dbName: string = VAULT_IDB_NAME,
   ) {
     this.searchIndex = new IndexedDbVaultSearchIndex(() => this.openDatabase());
   }
@@ -61,24 +115,31 @@ export class IndexedDbVaultStorage implements VaultStorage {
     return this.searchIndex;
   }
 
-  /** Remove every note for one vault user (sign-out / account switch). */
   async clearUserNotes(userId: string): Promise<void> {
     const db = await this.openDatabase();
-    const tx = db.transaction(VAULT_IDB_STORE, "readwrite");
-    const store = tx.objectStore(VAULT_IDB_STORE);
-    const records = (await idbRequest(store.index("by_user").getAll(userId))) as VaultNoteRecord[];
+    const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readwrite");
+    const noteStore = tx.objectStore(VAULT_IDB_STORE);
+    const records = (await idbRequest(noteStore.index("by_user").getAll(userId))) as VaultNoteRecord[];
     for (const record of records) {
-      store.delete(record.key);
+      noteStore.delete(record.key);
+    }
+
+    const revisionStore = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+    const revisions = (await idbRequest(
+      revisionStore.index("by_user").getAll(userId),
+    )) as VaultRevisionRecord[];
+    for (const revision of revisions) {
+      revisionStore.delete(revision.key);
     }
     await idbTransactionDone(tx);
     await this.searchIndex.removeAllForUser(userId);
   }
 
-  /** Remove every note in the object store (tests and dev reset). */
   async clear(): Promise<void> {
     const db = await this.openDatabase();
-    const tx = db.transaction(VAULT_IDB_STORE, "readwrite");
+    const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readwrite");
     tx.objectStore(VAULT_IDB_STORE).clear();
+    tx.objectStore(VAULT_IDB_REVISIONS_STORE).clear();
     await idbTransactionDone(tx);
     await this.searchIndex.clear();
   }
@@ -86,11 +147,10 @@ export class IndexedDbVaultStorage implements VaultStorage {
   private openDatabase(): Promise<IDBDatabase> {
     if (!this.dbPromise) {
       this.dbPromise = new Promise((resolve, reject) => {
-        const request = this.factory.open(VAULT_IDB_NAME, VAULT_IDB_VERSION);
+        const request = this.factory.open(this.dbName, VAULT_IDB_VERSION);
         request.onupgradeneeded = (event) => {
           const db = request.result;
-          const oldVersion = event.oldVersion;
-          runVaultIdbUpgrade(db, request.transaction, oldVersion);
+          runVaultIdbUpgrade(db, request.transaction, event.oldVersion);
         };
         request.onsuccess = () => resolve(request.result);
         request.onerror = () =>
@@ -100,44 +160,326 @@ export class IndexedDbVaultStorage implements VaultStorage {
     return this.dbPromise;
   }
 
-  async read(userId: string, filePath: string): Promise<string | null> {
+  private async getRecord(
+    userId: string,
+    filePath: string,
+  ): Promise<VaultNoteRecord | undefined> {
     const db = await this.openDatabase();
     const tx = db.transaction(VAULT_IDB_STORE, "readonly");
-    const record = await idbRequest<VaultNoteRecord | undefined>(
-      tx.objectStore(VAULT_IDB_STORE).get(vaultStorageKey(userId, filePath)),
+    const record = await this.getRecordFromStore(
+      tx.objectStore(VAULT_IDB_STORE),
+      userId,
+      filePath,
     );
     await idbTransactionDone(tx);
-    return record?.content ?? null;
+    return record;
+  }
+
+  private async getRecordFromStore(
+    notes: IDBObjectStore,
+    userId: string,
+    filePath: string,
+  ): Promise<VaultNoteRecord | undefined> {
+    const normalizedPath = normalizeVaultPath(filePath);
+    return idbRequest<VaultNoteRecord | undefined>(
+      notes.get(vaultStorageKey(userId, normalizedPath)),
+    );
+  }
+
+  private async putRevision(
+    userId: string,
+    revision: NoteRevision,
+    stores: { notes: IDBObjectStore; revisions: IDBObjectStore },
+  ): Promise<void> {
+    const record: VaultRevisionRecord = {
+      ...revision,
+      key: revisionRecordKey(userId, revision.revisionId),
+      userId,
+    };
+    stores.revisions.put(record);
+  }
+
+  async getNoteHead(userId: string, path: string): Promise<NoteHead | null> {
+    const record = await this.getRecord(userId, normalizeVaultPath(path));
+    return record ? headFromRecord(record) : null;
+  }
+
+  async getNoteHeadById(userId: string, noteId: string): Promise<NoteHead | null> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_STORE, "readonly");
+    const index = tx.objectStore(VAULT_IDB_STORE).index("by_user_note_id");
+    const record = await idbRequest<VaultNoteRecord | undefined>(
+      index.get([userId, noteId]),
+    );
+    await idbTransactionDone(tx);
+    if (record) {
+      return headFromRecord(record);
+    }
+
+    const revisions = await this.listRevisions(userId, noteId);
+    return headFromRevisionGraph(userId, noteId, revisions);
+  }
+
+  async listNoteHeads(userId: string): Promise<NoteHead[]> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_STORE, "readonly");
+    const records = await idbRequest<VaultNoteRecord[]>(
+      tx.objectStore(VAULT_IDB_STORE).index("by_user").getAll(userId),
+    );
+    await idbTransactionDone(tx);
+    return records.filter((r) => !r.deleted).map(headFromRecord);
+  }
+
+  async listRevisions(userId: string, noteId: string): Promise<NoteRevision[]> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_REVISIONS_STORE, "readonly");
+    const records = await idbRequest<VaultRevisionRecord[]>(
+      tx.objectStore(VAULT_IDB_REVISIONS_STORE).index("by_user_note").getAll([userId, noteId]),
+    );
+    await idbTransactionDone(tx);
+    return records.map(({ key: _key, userId: _userId, ...revision }) => revision);
+  }
+
+  async getRevision(userId: string, revisionId: string): Promise<NoteRevision | null> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_REVISIONS_STORE, "readonly");
+    const record = await idbRequest<VaultRevisionRecord | undefined>(
+      tx.objectStore(VAULT_IDB_REVISIONS_STORE).get(revisionRecordKey(userId, revisionId)),
+    );
+    await idbTransactionDone(tx);
+    if (!record) return null;
+    const { key: _key, userId: _userId, ...revision } = record;
+    return revision;
+  }
+
+  async read(userId: string, filePath: string): Promise<string | null> {
+    const record = await this.getRecord(userId, filePath);
+    if (!record || record.deleted) return null;
+    return record.content;
   }
 
   async write(userId: string, filePath: string, content: string): Promise<void> {
     const db = await this.openDatabase();
     const normalizedPath = normalizeVaultPath(filePath);
+    const now = Date.now();
+
+    const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+
+    if (existing && !existing.deleted) {
+      const revision = createNoteRevision({
+        noteId: existing.noteId,
+        path: normalizedPath,
+        markdown: content,
+        operation: "update",
+        parentRevisionIds: revisionParentIds(headFromRecord(existing)),
+      });
+      const updated: VaultNoteRecord = {
+        ...existing,
+        content,
+        currentRevisionId: revision.revisionId,
+        updatedAt: now,
+      };
+      notes.put(updated);
+      await this.putRevision(userId, revision, { notes, revisions });
+      await idbTransactionDone(tx);
+      await syncSearchAfterMutation(this.searchIndex, userId, normalizedPath, content, now);
+      return;
+    }
+
+    const createRev = createNoteRevision({
+      noteId: "pending",
+      path: normalizedPath,
+      markdown: content,
+      operation: "create",
+      parentRevisionIds: [],
+    });
+    const head = buildHeadForCreate(userId, normalizedPath, createRev.revisionId, now);
+    const revision = createNoteRevision({
+      noteId: head.noteId,
+      path: normalizedPath,
+      markdown: content,
+      operation: "create",
+      parentRevisionIds: [],
+      revisionId: createRev.revisionId,
+    });
     const record: VaultNoteRecord = {
       key: vaultStorageKey(userId, normalizedPath),
       userId,
       path: normalizedPath,
       content,
-      updatedAt: Date.now(),
+      noteId: head.noteId,
+      currentRevisionId: revision.revisionId,
+      createdAt: now,
+      updatedAt: now,
+      deleted: false,
     };
-    const tx = db.transaction(VAULT_IDB_STORE, "readwrite");
-    tx.objectStore(VAULT_IDB_STORE).put(record);
+    notes.put(record);
+    await this.putRevision(userId, revision, { notes, revisions });
     await idbTransactionDone(tx);
 
-    const retrieval = readVaultRetrievalSettings();
-    await upsertSearchDocument(this.searchIndex, userId, normalizedPath, content, {
-      updatedAt: record.updatedAt,
-      embeddingsEnabled: retrieval.localEmbeddingsEnabled,
-    });
+    await syncSearchAfterMutation(this.searchIndex, userId, normalizedPath, content, now);
   }
 
   async delete(userId: string, filePath: string): Promise<void> {
     const normalizedPath = normalizeVaultPath(filePath);
     const db = await this.openDatabase();
-    const tx = db.transaction(VAULT_IDB_STORE, "readwrite");
-    tx.objectStore(VAULT_IDB_STORE).delete(vaultStorageKey(userId, normalizedPath));
+    const now = Date.now();
+    const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+    if (!existing || existing.deleted) {
+      await idbTransactionDone(tx);
+      return;
+    }
+
+    const revision = createNoteRevision({
+      noteId: existing.noteId,
+      path: normalizedPath,
+      markdown: existing.content,
+      operation: "delete",
+      parentRevisionIds: revisionParentIds(headFromRecord(existing)),
+    });
+    notes.delete(vaultStorageKey(userId, normalizedPath));
+    await this.putRevision(userId, revision, { notes, revisions });
     await idbTransactionDone(tx);
     await this.searchIndex.remove(userId, normalizedPath);
+  }
+
+  async moveNote(
+    userId: string,
+    fromPath: string,
+    toPath: string,
+  ): Promise<NoteHead> {
+    const from = normalizeVaultPath(fromPath);
+    const to = normalizeVaultPath(toPath);
+
+    const db = await this.openDatabase();
+    const now = Date.now();
+    const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const existing = await this.getRecordFromStore(notes, userId, from);
+    if (!existing || existing.deleted) {
+      await idbTransactionDone(tx);
+      throw new Error(`Cannot move missing note: ${from}`);
+    }
+
+    const targetOccupant = await this.getRecordFromStore(notes, userId, to);
+    if (targetOccupant && !targetOccupant.deleted) {
+      await idbTransactionDone(tx);
+      throw new Error(`Target path already exists: ${to}`);
+    }
+
+    const revision = createNoteRevision({
+      noteId: existing.noteId,
+      path: to,
+      markdown: existing.content,
+      operation: "move",
+      parentRevisionIds: revisionParentIds(headFromRecord(existing)),
+      meta: { fromPath: from },
+    });
+    notes.delete(vaultStorageKey(userId, from));
+    const moved: VaultNoteRecord = {
+      ...existing,
+      key: vaultStorageKey(userId, to),
+      path: to,
+      currentRevisionId: revision.revisionId,
+      updatedAt: now,
+    };
+    notes.put(moved);
+    await this.putRevision(userId, revision, { notes, revisions });
+    await idbTransactionDone(tx);
+    await this.searchIndex.remove(userId, from);
+    await syncSearchAfterMutation(this.searchIndex, userId, to, moved.content, now);
+    return headFromRecord(moved);
+  }
+
+  async restoreRevision(userId: string, revisionId: string): Promise<NoteHead> {
+    const revision = await this.getRevision(userId, revisionId);
+    if (!revision) {
+      throw new Error(`Revision not found: ${revisionId}`);
+    }
+    const content = resolveRestoreContent(revision);
+
+    const db = await this.openDatabase();
+    const now = Date.now();
+    const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const historicalPath = normalizeVaultPath(revision.path);
+    const occupantAtHistorical = await this.getRecordFromStore(
+      notes,
+      userId,
+      historicalPath,
+    );
+
+    const liveByNoteId = await idbRequest<VaultNoteRecord | undefined>(
+      notes.index("by_user_note_id").get([userId, revision.noteId]),
+    );
+    const liveHead =
+      liveByNoteId && !liveByNoteId.deleted ? headFromRecord(liveByNoteId) : null;
+
+    const historyRecords = await idbRequest<VaultRevisionRecord[]>(
+      revisions.index("by_user_note").getAll([userId, revision.noteId]),
+    );
+    const history = historyRecords.map(
+      ({ key: _key, userId: _userId, ...rev }) => rev,
+    );
+    const historicalHead = headFromRevisionGraph(userId, revision.noteId, history);
+    const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
+    const targetPath = parentHead && !parentHead.deleted ? parentHead.path : revision.path;
+    const normalizedPath = normalizeVaultPath(targetPath);
+
+    const occupantAtTarget =
+      normalizedPath === historicalPath
+        ? occupantAtHistorical
+        : await this.getRecordFromStore(notes, userId, normalizedPath);
+
+    const occupantNoteId = (path: string) => {
+      const record =
+        path === historicalPath
+          ? occupantAtHistorical
+          : path === normalizedPath
+            ? occupantAtTarget
+            : undefined;
+      return record?.deleted ? undefined : record?.noteId;
+    };
+
+    assertRestorePathsAvailable(revision.noteId, [historicalPath, normalizedPath], occupantNoteId);
+
+    const restoreEntry = createNoteRevision({
+      noteId: revision.noteId,
+      path: normalizedPath,
+      markdown: content,
+      operation: "update",
+      parentRevisionIds: revisionParentIds(parentHead),
+      meta: { restoredFromRevisionId: revisionId },
+    });
+
+    const record: VaultNoteRecord = {
+      key: vaultStorageKey(userId, normalizedPath),
+      userId,
+      path: normalizedPath,
+      content,
+      noteId: revision.noteId,
+      currentRevisionId: restoreEntry.revisionId,
+      createdAt: parentHead?.createdAt ?? now,
+      updatedAt: now,
+      deleted: false,
+    };
+    notes.put(record);
+    await this.putRevision(userId, restoreEntry, { notes, revisions });
+    await idbTransactionDone(tx);
+    await syncSearchAfterMutation(this.searchIndex, userId, normalizedPath, content, now);
+    return headFromRecord(record);
   }
 
   async list(
@@ -152,21 +494,15 @@ export class IndexedDbVaultStorage implements VaultStorage {
     const records = await idbRequest<VaultNoteRecord[]>(index.getAll(userId));
     await idbTransactionDone(tx);
 
-    const paths = records.map((r) => r.path);
+    const paths = records.filter((r) => !r.deleted).map((r) => r.path);
     return filterVaultListedPaths(paths, directory, recursive);
   }
 
   async exists(userId: string, filePath: string): Promise<boolean> {
-    const db = await this.openDatabase();
-    const tx = db.transaction(VAULT_IDB_STORE, "readonly");
-    const record = await idbRequest<VaultNoteRecord | undefined>(
-      tx.objectStore(VAULT_IDB_STORE).get(vaultStorageKey(userId, filePath)),
-    );
-    await idbTransactionDone(tx);
-    return record !== undefined;
+    const record = await this.getRecord(userId, filePath);
+    return record !== undefined && !record.deleted;
   }
 
-  /** List paths with {@link VaultNoteRecord.updatedAt} for recent-note views. */
   async listWithUpdatedAt(userId: string): Promise<
     { path: string; updatedAt: number }[]
   > {
@@ -176,6 +512,8 @@ export class IndexedDbVaultStorage implements VaultStorage {
       tx.objectStore(VAULT_IDB_STORE).index("by_user").getAll(userId),
     );
     await idbTransactionDone(tx);
-    return records.map((r) => ({ path: r.path, updatedAt: r.updatedAt }));
+    return records
+      .filter((r) => !r.deleted)
+      .map((r) => ({ path: r.path, updatedAt: r.updatedAt }));
   }
 }

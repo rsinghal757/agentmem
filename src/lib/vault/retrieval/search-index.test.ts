@@ -85,9 +85,10 @@ describe("incremental vault search index", () => {
 
   describe("IndexedDbVaultStorage", () => {
     let storage: IndexedDbVaultStorage;
+    const idbName = `agentmem-vault-search-test-${crypto.randomUUID()}`;
 
     beforeEach(async () => {
-      storage = new IndexedDbVaultStorage(indexedDB);
+      storage = new IndexedDbVaultStorage(indexedDB, idbName);
       await storage.clear();
     });
 
@@ -98,7 +99,7 @@ describe("incremental vault search index", () => {
       expect(docs).toHaveLength(1);
       expect(docs[0]?.title).toBe("Graph Theory");
 
-      const second = new IndexedDbVaultStorage(indexedDB);
+      const second = new IndexedDbVaultStorage(indexedDB, idbName);
       const results = await vaultSearch(USER, "vertices", "fulltext", 5, second);
       expect(results[0]?.path).toBe("math/graph.md");
     });

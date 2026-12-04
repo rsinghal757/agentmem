@@ -13,6 +13,8 @@ export const vaultNotes = pgTable(
   {
     id: serial("id").primaryKey(),
     userId: text("user_id").notNull(),
+    noteId: text("note_id").notNull(),
+    currentRevisionId: text("current_revision_id"),
     path: text("path").notNull(),
     content: text("content").notNull(),
     title: text("title"),
@@ -25,7 +27,35 @@ export const vaultNotes = pgTable(
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow(),
   },
-  (table) => [unique("vault_notes_user_path_unique").on(table.userId, table.path)],
+  (table) => [
+    unique("vault_notes_user_path_unique").on(table.userId, table.path),
+    unique("vault_notes_user_note_id_unique").on(table.userId, table.noteId),
+  ],
+);
+
+export const vaultNoteRevisions = pgTable(
+  "vault_note_revisions",
+  {
+    revisionId: text("revision_id").primaryKey(),
+    userId: text("user_id").notNull(),
+    noteId: text("note_id").notNull(),
+    parentRevisionIds: text("parent_revision_ids").notNull().default("[]"),
+    operation: text("operation").notNull(),
+    content: text("content").notNull(),
+    path: text("path").notNull(),
+    schemaVersion: integer("schema_version").default(1),
+    meta: text("meta"),
+    createdAt: timestamp("created_at").defaultNow(),
+  },
+  (table) => [
+    index("vault_note_revisions_user_note_idx").on(table.userId, table.noteId),
+    index("vault_note_revisions_user_revision_idx").on(table.userId, table.revisionId),
+    unique("vault_note_revisions_note_parent_unique").on(
+      table.userId,
+      table.noteId,
+      table.parentRevisionIds,
+    ),
+  ],
 );
 
 export const chatThreads = pgTable(

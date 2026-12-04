@@ -1,6 +1,6 @@
 import { and, eq, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { chatMessages, chatThreads, vaultNotes } from "@/db/schema";
+import { chatMessages, chatThreads, vaultNoteRevisions, vaultNotes } from "@/db/schema";
 
 const migratedUsers = new Set<string>();
 
@@ -32,6 +32,30 @@ async function hasAnyRowsForUser(
     .where(eq(vaultNotes.userId, userId));
 
   return Number(noteCount) > 0;
+}
+
+type MigrationTx = {
+  update: (table: typeof vaultNotes | typeof vaultNoteRevisions) => {
+    set: (values: { userId?: string; updatedAt?: Date }) => {
+      where: (clause?: unknown) => Promise<unknown>;
+    };
+  };
+};
+
+export async function migrateLegacyVaultOwnershipInTx(
+  tx: MigrationTx,
+  legacyUserId: string,
+  targetUserId: string,
+): Promise<void> {
+  await tx
+    .update(vaultNotes)
+    .set({ userId: targetUserId, updatedAt: new Date() })
+    .where(eq(vaultNotes.userId, legacyUserId));
+
+  await tx
+    .update(vaultNoteRevisions)
+    .set({ userId: targetUserId })
+    .where(eq(vaultNoteRevisions.userId, legacyUserId));
 }
 
 /** One-time reassign of legacy DEFAULT_USER_ID rows to the signed-in Clerk user. */
@@ -94,10 +118,11 @@ export async function migrateLegacyUserData(targetUserId: string) {
       .set({ userId: targetUserId })
       .where(eq(chatMessages.userId, legacyUserId));
 
-    await tx
-      .update(vaultNotes)
-      .set({ userId: targetUserId, updatedAt: new Date() })
-      .where(eq(vaultNotes.userId, legacyUserId));
+    await migrateLegacyVaultOwnershipInTx(
+      tx as unknown as MigrationTx,
+      legacyUserId,
+      targetUserId,
+    );
   });
 
   migratedUsers.add(targetUserId);
