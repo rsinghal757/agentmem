@@ -163,6 +163,55 @@ describe("DatabaseVaultStorage Codex regressions", () => {
     expect(validateLinearRevisionChain(revs)).toBe(true);
   });
 
+  test("move and restore refresh hosted search derived fields", async () => {
+    const userId = `db-search-${randomUUID()}`;
+    const noteId = randomUUID();
+    const createRevisionId = randomUUID();
+    const mock = createMockVaultDb();
+    mock.seedNote({
+      userId,
+      noteId,
+      path: "alpha.md",
+      content: "---\ntitle: Alpha\n---\n\nHello search.",
+      currentRevisionId: createRevisionId,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    mock.seedRevision({
+      revisionId: createRevisionId,
+      userId,
+      noteId,
+      parentRevisionIds: "[]",
+      operation: "create",
+      content: "---\ntitle: Alpha\n---\n\nHello search.",
+      path: "alpha.md",
+      schemaVersion: 1,
+      meta: null,
+    });
+
+    const storage = new DatabaseVaultStorage(async () => mock.db as never);
+    await storage.write(userId, "alpha.md", "---\ntitle: Alpha\n---\n\nUpdated body.");
+    let row = mock.readNotes().find((n) => n.noteId === noteId);
+    expect(row?.searchBody).toBeTruthy();
+    expect(row?.title).toBe("Alpha");
+
+    const head = await storage.moveNote(userId, "alpha.md", "beta.md");
+    expect(head.path).toBe("beta.md");
+    row = mock.readNotes().find((n) => n.noteId === noteId);
+    expect(row?.path).toBe("beta.md");
+    expect(row?.searchBody).toBeTruthy();
+
+    const history = await storage.listRevisions(userId, noteId);
+    const createRev = history.find((r) => r.operation === "create");
+    expect(createRev).toBeDefined();
+    await storage.delete(userId, "beta.md");
+
+    await storage.restoreRevision(userId, createRev!.revisionId);
+    row = mock.readNotes().find((n) => n.noteId === noteId);
+    expect(row?.path).toBe("alpha.md");
+    expect(String(row?.searchBody ?? "").toLowerCase()).toContain("hello");
+  });
+
   test("restore rolls back revision when vault_notes upsert fails", async () => {
     const userId = `db-restore-atomic-${randomUUID()}`;
     const noteId = randomUUID();

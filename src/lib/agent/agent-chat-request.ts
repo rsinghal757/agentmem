@@ -34,6 +34,7 @@ export function buildChatTransportRequestBody(options: {
   threadId: string;
   vaultMode: VaultPersistenceMode;
   localVaultContext?: string;
+  localEmbeddingsEnabled?: boolean;
   baseBody?: Record<string, unknown>;
 }): Record<string, unknown> {
   const priorAgentSteps = priorAgentStepsForOutgoingRequest(
@@ -47,6 +48,9 @@ export function buildChatTransportRequestBody(options: {
     priorAgentSteps,
     ...(options.localVaultContext !== undefined
       ? { localVaultContext: options.localVaultContext }
+      : {}),
+    ...(options.localEmbeddingsEnabled !== undefined
+      ? { localEmbeddingsEnabled: options.localEmbeddingsEnabled }
       : {}),
   };
 }

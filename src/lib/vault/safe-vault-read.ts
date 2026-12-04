@@ -22,7 +22,7 @@ export async function readVaultNoteForAggregate(
 ): Promise<VaultAggregateReadResult> {
   try {
     const content = await storage.read(userId, path);
-    if (!content) return { kind: "missing" };
+    if (content === null) return { kind: "missing" };
     return { kind: "plaintext", content };
   } catch (error) {
     if (isVaultLockedError(error)) {

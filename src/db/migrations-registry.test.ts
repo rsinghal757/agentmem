@@ -36,10 +36,9 @@ describe("drizzle migrations registry", () => {
       (entry) => entry.tag === "0006_note_identity_and_revisions",
     );
     expect(noteEntry).toBeDefined();
-    expect(noteEntry?.idx).toBe(5);
-    expect(
-      journal.entries.some((entry) => entry.tag === "0005_vault_search_index"),
-    ).toBe(false);
+    expect(noteEntry?.idx).toBe(6);
+    const searchEntry = journal.entries.find((entry) => entry.tag === "0005_vault_search_index");
+    expect(searchEntry?.idx).toBe(5);
   });
 
   test("0006 SQL backfills note_id and creates revision table without drops", () => {
@@ -70,7 +69,7 @@ describe("drizzle migrations registry", () => {
       (entry) => entry.tag === "0007_user_vault_encryption_settings",
     );
     expect(encryptionEntry).toBeDefined();
-    expect(encryptionEntry?.idx).toBe(6);
+    expect(encryptionEntry?.idx).toBe(7);
   });
 
   test("0004 SQL creates nostr tables idempotently", () => {
@@ -78,6 +77,21 @@ describe("drizzle migrations registry", () => {
     expect(sql).toContain('CREATE TABLE IF NOT EXISTS "nostr_identity_links"');
     expect(sql).toContain('CREATE TABLE IF NOT EXISTS "nostr_link_challenges"');
     expect(sql).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS/);
+    expect(sql.toLowerCase()).not.toContain("drop table");
+  });
+
+  test("journal registers vault search index as migration 0005", () => {
+    const journal = readJournal();
+    const searchEntry = journal.entries.find((entry) => entry.tag === "0005_vault_search_index");
+    expect(searchEntry).toBeDefined();
+    expect(searchEntry?.idx).toBe(5);
+  });
+
+  test("0005 vault search index SQL is additive and idempotent", () => {
+    const sql = readFileSync(path.join(migrationsFolder, "0005_vault_search_index.sql"), "utf8");
+    expect(sql).toContain("search_body");
+    expect(sql).toContain("embedding_json");
+    expect(sql).toContain("ADD COLUMN IF NOT EXISTS");
     expect(sql.toLowerCase()).not.toContain("drop table");
   });
 
@@ -100,7 +114,6 @@ describe("drizzle migrations registry", () => {
     });
     expect(executeCalls).toBe(1);
   });
-
   test("ensureVaultNoteIdentityAndRevisionsTables mirrors migration 0006 idempotently", async () => {
     let executeCount = 0;
     await ensureVaultNoteIdentityAndRevisionsTables({
@@ -120,7 +133,6 @@ describe("drizzle migrations registry", () => {
     });
     expect(executeCalls).toBe(3);
   });
-
   test("migrations folder resolves beside db module", () => {
     expect(resolveMigrationsFolder()).toEndWith(
       `${path.sep}src${path.sep}db${path.sep}migrations`,

@@ -12,10 +12,17 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const query = searchParams.get("q") || "";
-  const mode = (searchParams.get("mode") || "fulltext") as
-    | "fulltext"
-    | "semantic";
+  const modeParam = searchParams.get("mode") || "fulltext";
+  if (!["fulltext", "semantic", "hybrid"].includes(modeParam)) {
+    return NextResponse.json({ error: "Invalid search mode" }, { status: 400 });
+  }
+  const mode = modeParam as "fulltext" | "semantic" | "hybrid";
   const limit = parseInt(searchParams.get("limit") || "5", 10);
+  const embeddingsParam = searchParams.get("embeddings");
+  const embeddingsEnabled =
+    embeddingsParam === "1" ||
+    embeddingsParam === "true" ||
+    searchParams.get("embeddingsEnabled") === "true";
 
   if (!query) {
     return NextResponse.json(
@@ -31,6 +38,7 @@ export async function GET(request: Request) {
       mode,
       limit,
       getVaultStorage(),
+      { embeddingsEnabled },
     );
     return NextResponse.json({ results, count: results.length });
   } catch (error) {

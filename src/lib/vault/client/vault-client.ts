@@ -188,15 +188,21 @@ export async function vaultClientSearch(
   mode: VaultPersistenceMode,
   userId: string,
   query: string,
-  searchMode: "fulltext" | "semantic",
+  searchMode: "fulltext" | "semantic" | "hybrid",
   limit: number,
 ): Promise<{ results: VaultSearchResult[]; count: number }> {
+  const { readVaultRetrievalSettings } = await import("@/lib/vault/retrieval/settings");
+  const retrieval = readVaultRetrievalSettings();
+
   if (mode === "hosted") {
     const params = new URLSearchParams({
       q: query,
       mode: searchMode,
       limit: String(limit),
     });
+    if (retrieval.localEmbeddingsEnabled) {
+      params.set("embeddings", "1");
+    }
     const response = await fetch(`/api/vault/search?${params}`);
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
@@ -206,7 +212,9 @@ export async function vaultClientSearch(
     return payload;
   }
   const storage = getClientVaultStorage();
-  const results = await vaultSearch(userId, query, searchMode, limit, storage);
+  const results = await vaultSearch(userId, query, searchMode, limit, storage, {
+    embeddingsEnabled: retrieval.localEmbeddingsEnabled,
+  });
   return { results, count: results.length };
 }
 

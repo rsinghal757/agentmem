@@ -9,6 +9,13 @@ type NoteRow = {
   currentRevisionId: string | null;
   createdAt: Date;
   updatedAt: Date;
+  title?: string | null;
+  tags?: string | null;
+  noteType?: string | null;
+  wikilinks?: string | null;
+  wordCount?: number | null;
+  searchBody?: string | null;
+  embeddingJson?: string | null;
 };
 
 type RevRow = {
@@ -230,6 +237,13 @@ export function createMockVaultDb(options?: {
                   currentRevisionId: (payload.currentRevisionId as string | null) ?? null,
                   createdAt: (payload.createdAt as Date) ?? new Date(),
                   updatedAt: (payload.updatedAt as Date) ?? new Date(),
+                  title: (payload.title as string | null | undefined) ?? null,
+                  tags: (payload.tags as string | null | undefined) ?? null,
+                  noteType: (payload.noteType as string | null | undefined) ?? null,
+                  wikilinks: (payload.wikilinks as string | null | undefined) ?? null,
+                  wordCount: (payload.wordCount as number | null | undefined) ?? null,
+                  searchBody: (payload.searchBody as string | null | undefined) ?? null,
+                  embeddingJson: (payload.embeddingJson as string | null | undefined) ?? null,
                 };
                 txnNotes!.push(row);
                 return applyReturning(row);
@@ -256,6 +270,13 @@ export function createMockVaultDb(options?: {
                   currentRevisionId: (payload.currentRevisionId as string | null) ?? null,
                   createdAt: (payload.createdAt as Date) ?? new Date(),
                   updatedAt: (payload.updatedAt as Date) ?? new Date(),
+                  title: (payload.title as string | null | undefined) ?? null,
+                  tags: (payload.tags as string | null | undefined) ?? null,
+                  noteType: (payload.noteType as string | null | undefined) ?? null,
+                  wikilinks: (payload.wikilinks as string | null | undefined) ?? null,
+                  wordCount: (payload.wordCount as number | null | undefined) ?? null,
+                  searchBody: (payload.searchBody as string | null | undefined) ?? null,
+                  embeddingJson: (payload.embeddingJson as string | null | undefined) ?? null,
                 };
                 txnNotes!.push(row);
                 return [row];
@@ -283,6 +304,21 @@ export function createMockVaultDb(options?: {
                     if (values.path !== undefined) row.path = values.path as string;
                     if (values.updatedAt !== undefined) {
                       row.updatedAt = values.updatedAt as Date;
+                    }
+                    if (values.title !== undefined) row.title = values.title as string | null;
+                    if (values.tags !== undefined) row.tags = values.tags as string | null;
+                    if (values.noteType !== undefined) row.noteType = values.noteType as string | null;
+                    if (values.wikilinks !== undefined) {
+                      row.wikilinks = values.wikilinks as string | null;
+                    }
+                    if (values.wordCount !== undefined) {
+                      row.wordCount = values.wordCount as number | null;
+                    }
+                    if (values.searchBody !== undefined) {
+                      row.searchBody = values.searchBody as string | null;
+                    }
+                    if (values.embeddingJson !== undefined) {
+                      row.embeddingJson = values.embeddingJson as string | null;
                     }
                     updated.push(row);
                   }

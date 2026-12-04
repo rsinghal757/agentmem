@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { randomUUID } from "crypto";
 import { indexedDB } from "fake-indexeddb";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import {
@@ -25,7 +26,7 @@ describe("offline vault identity lifecycle", () => {
         removeItem: (k: string) => void store.delete(k),
       },
     };
-    storage = new IndexedDbVaultStorage(indexedDB);
+    storage = new IndexedDbVaultStorage(indexedDB, `offline-vault-${randomUUID()}`);
     await storage.clear();
     setClientVaultStorage(storage);
     rememberVaultUserId("user_a");

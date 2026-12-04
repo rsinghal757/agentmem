@@ -8,7 +8,7 @@ import { vaultClientSearch } from "@/lib/vault/client/vault-client";
 /** Hook to search the vault */
 export function useVaultSearch(
   query: string,
-  mode: "fulltext" | "semantic" = "fulltext",
+  mode: "fulltext" | "semantic" | "hybrid" = "fulltext",
   limit: number = 5,
 ) {
   const { mode: vaultMode, userId, vaultCacheKey } = useVaultClient();

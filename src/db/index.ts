@@ -6,6 +6,7 @@ import * as schema from "./schema";
 import { resolveMigrationsFolder } from "./migrations-folder";
 import { ensureUserInferenceSettingsTable } from "./user-inference-settings-table";
 import { ensureNostrIdentityTables } from "./nostr-identity-tables";
+import { ensureVaultNotesSearchIndexSchema } from "@/lib/vault/database-search-schema";
 import { ensureUserVaultEncryptionSettingsTable } from "./user-vault-encryption-settings-table";
 import { ensureVaultNoteIdentityAndRevisionsTables } from "./vault-note-identity-tables";
 
@@ -139,6 +140,7 @@ async function ensureSchemaTables(
 
   await ensureUserInferenceSettingsTable(database);
   await ensureNostrIdentityTables(database);
+  await ensureVaultNotesSearchIndexSchema(database);
   await ensureVaultNoteIdentityAndRevisionsTables(database);
   await ensureUserVaultEncryptionSettingsTable(database);
 }
@@ -156,6 +158,7 @@ async function ensureMigrations(
         console.log("[DB] Auto-migrations complete");
         await ensureUserInferenceSettingsTable(database);
         await ensureNostrIdentityTables(database);
+        await ensureVaultNotesSearchIndexSchema(database);
         await ensureVaultNoteIdentityAndRevisionsTables(database);
         await ensureUserVaultEncryptionSettingsTable(database);
       })

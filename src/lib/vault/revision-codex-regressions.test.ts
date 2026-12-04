@@ -16,7 +16,7 @@ describe("Codex PR66 revision regressions", () => {
   });
 
   test("IndexedDB restore rejects overwriting a different live note at historical path", async () => {
-    const idb = new IndexedDbVaultStorage(indexedDB);
+    const idb = new IndexedDbVaultStorage(indexedDB, `idb-codex-${randomUUID()}`);
     await idb.clear();
     const uid = `idb-restore-overwrite-${randomUUID()}`;
     await idb.write(uid, "slot.md", "original");

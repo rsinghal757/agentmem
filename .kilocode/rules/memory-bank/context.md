@@ -4,8 +4,8 @@
 
 - Documentation-only PR: `docs/roadmap/` (master plan through progress) and `docs/adr/` (001–012) per bot-store master spec; targets evolving AgentMem into local-first 0xMem.
 - Baseline on agent VM: `typecheck`/`lint`/`bun test` pass; `bun run build` blocked without valid Clerk publishable key at static prerender.
-- PR 06 (note IDs + revisions) merged to `dev` as `3d9ea1a2` (`0006`); PR 08 branch merged `dev` with `0007_user_vault_encryption_settings`. PR 08: `EncryptedVaultStorage` covers revision snapshots; cross-tab `vault-session-sync` zeros peer sessions on lock/rotation/passphrase/encryption toggles; rotation re-encrypts IDB/hosted revision blobs. Lock purges SWR via `useVaultLockEpoch`.
-- PR 04 (local vault) in flight on branch `cursor/local-vault-persistence-ffed` targeting `dev`.
+- **0xMem PR 15** merged to `dev` (`6338a81e`): Drizzle `0005_vault_search_index` + `0006` revisions; IDB v5 upgrade (search/meta + encrypted-index purge); local retrieval index.
+- **0xMem PR 08** (`cursor/pr-08-encryption-key-management-c47a`): `0007_user_vault_encryption_settings`; encryption composes with retrieval (no ciphertext in search index; plaintext index only when unlocked); `EncryptedVaultStorage` revision snapshots + cross-tab `vault-session-sync`.
 
 ## Current State
 
@@ -23,7 +23,7 @@ The master product and engineering specification is in [docs/roadmap/00-master-p
 - [x] **0xMem PR 03 — Chat, identity & inference abstractions**: `ChatStorage` with `DatabaseChatStorage` / `InMemoryChatStorage` + contract tests; chat API routes use `getChatStorage()`. `IdentityProvider` with `ClerkIdentityProvider` + `getIdentityProvider()`; `requireUserId()` unchanged for routes. `InferenceProvider` registry with OpenRouter default and Chutes stub; `createAgent` uses `getInferenceRegistry()`.
 - [x] **0xMem PR 12 — Chutes inference integration (branch `cursor/chutes-inference-integration-5420`)**: `ChutesInferenceProvider` via `@ai-sdk/openai` + `CHUTES_API_KEY`; privacy catalogue; per-user consent in `user_inference_settings`; `/settings/inference` UI; chat gating via `resolveInferenceForUser`.
 
-- [x] **0xMem PR 06 — Stable note IDs & revision history** (branch `cursor/stable-note-ids-revisions-da45`): UUID `noteId` on hosted (Postgres `0006_note_identity_and_revisions`) and local (IndexedDB v3 + `revisions` store; v2 slot reserved for PR 15 `search_docs`); `RevisionCapableVaultStorage` with `moveNote`, `listRevisions`, `restoreRevision`; graph nodes use stable `id` with `path` for navigation; `/api/vault/revisions` + `noteId` on file read. Hosted Postgres mutations use a documented global lock order (sorted advisory locks, then sorted `FOR UPDATE`) via `vault-postgres-locks.ts` / `database-storage-locks.ts` to avoid restore/write deadlocks.
+- [x] **0xMem PR 06 — Stable note IDs & revision history** (merged #66 → `dev`, `3d9ea1a2`): UUID `noteId` on hosted (Postgres `0006_note_identity_and_revisions`) and local (IndexedDB v3+ `revisions` store; PR 15 raises client vault to v4 with `search_docs` + `meta`); `RevisionCapableVaultStorage` with `moveNote`, `listRevisions`, `restoreRevision`; graph nodes use stable `id` with `path` for navigation; `/api/vault/revisions` + `noteId` on file read. Hosted Postgres mutations use a documented global lock order (sorted advisory locks, then sorted `FOR UPDATE`) via `vault-postgres-locks.ts` / `database-storage-locks.ts` to avoid restore/write deadlocks.
 
 - [x] **0xMem PR 13 — Local agent tool execution** (merged #67 → `dev`): shared `vault-tool-executors`, client-side `onToolCall` in `AgentDock` when vault mode is local; `createAgent` uses client tool definitions; `_core.md` from browser via `localVaultContext`.
 

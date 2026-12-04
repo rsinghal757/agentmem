@@ -13,6 +13,9 @@ import {
 import { VaultLockedError, type UnlockedVaultSession } from "./vault-session";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import { normalizeVaultPath } from "@/lib/vault/paths";
+import { upsertSearchDocument } from "@/lib/vault/retrieval/index-sync";
+import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
+import { vaultStorageProvidesSearchIndex } from "@/lib/vault/retrieval/types";
 
 export type VaultCryptoAccess = {
   encryptionEnabled: () => boolean;
@@ -64,6 +67,20 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       envelope: revision.markdown,
     });
     return { ...revision, markdown };
+  }
+
+  private async syncPlaintextSearchIndex(
+    userId: string,
+    path: string,
+    plaintext: string,
+    updatedAt?: number,
+  ): Promise<void> {
+    if (!vaultStorageProvidesSearchIndex(this.inner)) return;
+    const retrieval = readVaultRetrievalSettings();
+    await upsertSearchDocument(this.inner.getSearchIndex(), userId, path, plaintext, {
+      updatedAt: updatedAt ?? Date.now(),
+      embeddingsEnabled: retrieval.localEmbeddingsEnabled,
+    });
   }
 
   private requireSession(): UnlockedVaultSession {
@@ -135,6 +152,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       plaintext: content,
     });
     await this.inner.write(userId, filePath, envelope);
+    await this.syncPlaintextSearchIndex(userId, filePath, content);
   }
 
   async delete(userId: string, filePath: string): Promise<void> {
@@ -205,6 +223,14 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       }
     }
 
+    const plaintext = await this.read(userId, to);
+    if (plaintext) {
+      await this.syncPlaintextSearchIndex(userId, to, plaintext, head.updatedAt);
+    }
+    if (vaultStorageProvidesSearchIndex(this.inner)) {
+      await this.inner.getSearchIndex().remove(userId, from);
+    }
+
     return head;
   }
 
@@ -231,6 +257,10 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     }
     const head = await inner.restoreRevisionSnapshot(userId, decrypted, revisionId);
     await this.sealNoteAndRevisionAtRest(userId, head.path, head.currentRevisionId);
+    const plaintext = await this.read(userId, head.path);
+    if (plaintext) {
+      await this.syncPlaintextSearchIndex(userId, head.path, plaintext, head.updatedAt);
+    }
     return head;
   }
 
