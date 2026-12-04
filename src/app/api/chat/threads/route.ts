@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq } from "drizzle-orm";
-import { getDb } from "@/db";
-import { chatMessages, chatThreads } from "@/db/schema";
 import { requireUserId } from "@/lib/auth";
+import { getChatStorage } from "@/lib/chat/storage";
+import { isChatPersistenceUnavailable } from "@/lib/chat/errors";
 import { scopeThreadId } from "@/lib/utils";
 
 export async function GET() {
@@ -11,24 +10,15 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const db = await getDb();
-  if (!db) {
-    return NextResponse.json({ threads: [] });
+  try {
+    const threads = await getChatStorage().listThreads(userId);
+    return NextResponse.json({ threads });
+  } catch (error) {
+    if (isChatPersistenceUnavailable(error)) {
+      return NextResponse.json({ threads: [] });
+    }
+    throw error;
   }
-
-  const threads = await db
-    .select({
-      id: chatThreads.id,
-      title: chatThreads.title,
-      preview: chatThreads.preview,
-      updatedAt: chatThreads.updatedAt,
-      createdAt: chatThreads.createdAt,
-    })
-    .from(chatThreads)
-    .where(eq(chatThreads.userId, userId))
-    .orderBy(desc(chatThreads.updatedAt));
-
-  return NextResponse.json({ threads });
 }
 
 export async function POST(request: Request) {
@@ -37,31 +27,22 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const db = await getDb();
-  if (!db) {
-    return NextResponse.json({ error: "Database not configured" }, { status: 500 });
-  }
-
   const { threadId, title } = await request.json();
   const resolvedThreadId = scopeThreadId(userId, threadId || crypto.randomUUID());
 
-  await db
-    .insert(chatThreads)
-    .values({
-      id: resolvedThreadId,
+  try {
+    const thread = await getChatStorage().createThread(
       userId,
-      title: title || "New chat",
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .onConflictDoNothing();
-
-  return NextResponse.json({
-    thread: {
-      id: resolvedThreadId,
-      title: title || "New chat",
-    },
-  });
+      resolvedThreadId,
+      title || "New chat",
+    );
+    return NextResponse.json({ thread });
+  } catch (error) {
+    if (isChatPersistenceUnavailable(error)) {
+      return NextResponse.json({ error: "Database not configured" }, { status: 500 });
+    }
+    throw error;
+  }
 }
 
 export async function PATCH(request: Request) {
@@ -70,20 +51,22 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const db = await getDb();
-  if (!db) {
-    return NextResponse.json({ error: "Database not configured" }, { status: 500 });
-  }
-
   const { threadId, title } = await request.json();
   const resolvedThreadId = scopeThreadId(userId, threadId);
 
-  await db
-    .update(chatThreads)
-    .set({ title: title || "New chat", updatedAt: new Date() })
-    .where(and(eq(chatThreads.id, resolvedThreadId), eq(chatThreads.userId, userId)));
-
-  return NextResponse.json({ success: true });
+  try {
+    await getChatStorage().updateThreadTitle(
+      userId,
+      resolvedThreadId,
+      title || "New chat",
+    );
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    if (isChatPersistenceUnavailable(error)) {
+      return NextResponse.json({ error: "Database not configured" }, { status: 500 });
+    }
+    throw error;
+  }
 }
 
 export async function DELETE(request: Request) {
@@ -92,21 +75,16 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const db = await getDb();
-  if (!db) {
-    return NextResponse.json({ error: "Database not configured" }, { status: 500 });
-  }
-
   const { threadId } = await request.json();
   const resolvedThreadId = scopeThreadId(userId, threadId);
 
-  await db
-    .delete(chatMessages)
-    .where(and(eq(chatMessages.userId, userId), eq(chatMessages.threadId, resolvedThreadId)));
-
-  await db
-    .delete(chatThreads)
-    .where(and(eq(chatThreads.userId, userId), eq(chatThreads.id, resolvedThreadId)));
-
-  return NextResponse.json({ success: true });
+  try {
+    await getChatStorage().deleteThread(userId, resolvedThreadId);
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    if (isChatPersistenceUnavailable(error)) {
+      return NextResponse.json({ error: "Database not configured" }, { status: 500 });
+    }
+    throw error;
+  }
 }
