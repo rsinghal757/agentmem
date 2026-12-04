@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-04 (PR 07 merged #63 → `dev` at `cde80e84`; PR 06 stable note IDs — `cursor/stable-note-ids-revisions-da45` → `dev`)
+**Last updated**: 2026-12-04 (PR 13 merged #67 → `dev` at `2e6fbdc`; PR 07 merged #63; PR 06 stable note IDs — `cursor/stable-note-ids-revisions-da45` → `dev`)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -17,7 +17,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | 2 Local-first workspace | **In progress** | PR 04 merged (#60); PR 05 merged (#64); **PR 06 in review** — UUID `noteId`, revision store, graph stable ids |
 | 3 Nostr sync | **In progress** | PR 07 merged (#63) — signer abstraction, optional Clerk linking; migration `0004_nostr_identity` |
 | 4 Chutes inference | **In progress** | PR 12 merged (#62); migration `0003_user_inference_settings` |
-| 5 Local agent | Not started | |
+| 5 Local agent | **In progress** | PR 13 merged (#67) — client-side vault tool execution (`onToolCall`) |
 | 6 Product & migration | Not started | |
 | 7–8 Post-MVP | Not started | |
 
@@ -29,7 +29,7 @@ Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 |---------|------|----------------|
 | `bun run typecheck` | 0 | Clean |
 | `bun run lint` | 0 | Clean |
-| `bun test` | 0 | See latest PR 06 verification (post-rebase) |
+| `bun test` | 0 | See latest PR 06 verification (post-merge with PR 13) |
 | `bun run build` | 0 | Pass |
 
 **Migration ordering on `dev`:** `0004_nostr_identity` (PR 07). PR 15 ([#65](https://github.com/rsinghal757/agentmem/pull/65)) reserves **`0005_vault_search_index`** and IndexedDB **v2** (`search_docs`). PR 06 uses **`0006_note_identity_and_revisions`** and IndexedDB **v3** (`revisions` + `noteId` backfill) with defensive store creation for coexistence.
@@ -49,7 +49,7 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 | 007 | NIP-78 event wire format | Proposed |
 | 008 | Revision DAG conflicts | **Partial (linear chain + restore in PR 06)** |
 | 009 | Inference provider registry | Proposed |
-| 010 | Client-side agent tools (private mode) | Proposed |
+| 010 | Client-side agent tools (private mode) | **Partial (PR 13 on dev)** |
 | 011 | Legacy hosted migration | Proposed |
 | 012 | Public knowledge interop (Phase 7) | Proposed |
 
@@ -72,9 +72,9 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 
 ## Next actions
 
-1. Land **PR 06** on `dev` (rebased with PR 07).
+1. Land **PR 06** on `dev` (merged with PR 13 on `dev`).
 2. Land **PR 15** (#65) — coordinate IndexedDB v2→v3 with PR 06 upgrade helpers.
-3. Continue PR 11 (conflicts) / PR 13 (local agent tools).
+3. Continue PR 08 encryption per `00b-implementation-plan.md`; PR 14 permissions after PR 13.
 
 ## Open PRs
 
@@ -89,7 +89,7 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 |------|--------|
 | Chutes `GET /v1/models` | Verified reachable |
 | NIP-78 draft text | Read from nips/master |
-| AI SDK client tools (`onToolCall`) | Documented |
+| AI SDK client tools (`onToolCall`) | **Verified in PR 13** |
 | nostr-tools NIP-44 completeness | **Verified in PR 07** — contract tests use `nostr-tools/nip44` v2 round-trip |
 | Blossom integration | **Unverified** |
 | Yjs need | Deferred unless collaborative editing required |
