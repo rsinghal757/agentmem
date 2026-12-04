@@ -10,7 +10,8 @@ import {
 } from "@/lib/inference/resolve";
 
 export async function POST(request: Request) {
-  const { messages } = await request.json();
+  const { messages, vaultMode } = await request.json();
+  const localVaultMode = vaultMode === "local";
   const userId = await requireUserId();
 
   if (!userId) {
@@ -22,6 +23,7 @@ export async function POST(request: Request) {
       userId,
       getInferenceRegistry(),
       getInferencePreferencesStorage(),
+      { localVaultMode },
     );
 
     return createAgentUIStreamResponse({

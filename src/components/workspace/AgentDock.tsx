@@ -2,6 +2,7 @@
 
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -48,13 +49,46 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   const [isLoadingHistory, setIsLoadingHistory] = useState(true);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [input, setInput] = useState("");
+  const [inferenceGate, setInferenceGate] = useState<{
+    message: string;
+    settingsUrl: string;
+  } | null>(null);
 
-  const { messages, setMessages, sendMessage, status } = useChat({
-    transport: new DefaultChatTransport({
-      api: "/api/chat",
-      body: () => ({ threadId: activeThreadId }),
-    }),
-  });
+  const transport = useMemo(
+    () =>
+      new DefaultChatTransport({
+        api: "/api/chat",
+        body: () => ({ threadId: activeThreadId, vaultMode }),
+        fetch: (async (url, init) => {
+          const response = await fetch(url, init);
+          if (!response.ok) {
+            try {
+              const data = (await response.clone().json()) as {
+                error?: string;
+                message?: string;
+                settingsUrl?: string;
+              };
+              if (data.error === "CONSENT_REQUIRED") {
+                setInferenceGate({
+                  message:
+                    data.message ??
+                    "Confirm in inference settings before the agent can send note context to a remote provider.",
+                  settingsUrl: data.settingsUrl ?? "/settings/inference",
+                });
+              }
+            } catch {
+              /* ignore parse errors */
+            }
+          } else {
+            setInferenceGate(null);
+          }
+          return response;
+        }) as typeof fetch,
+      }),
+    [activeThreadId, vaultMode],
+  );
+
+  const { messages, setMessages, sendMessage, status } = useChat({ transport });
 
   const streamRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -125,6 +159,34 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     },
     [setMessages],
   );
+
+  useEffect(() => {
+    const params = new URLSearchParams({ vaultMode });
+    fetch(`/api/inference/status?${params}`)
+      .then((res) => res.json())
+      .then(
+        (data: {
+          allowed?: boolean;
+          error?: string;
+          message?: string;
+          settingsUrl?: string;
+        }) => {
+          if (data.allowed) {
+            setInferenceGate(null);
+            return;
+          }
+          if (data.error === "CONSENT_REQUIRED") {
+            setInferenceGate({
+              message:
+                data.message ??
+                "Confirm in inference settings before the agent can send note context to a remote provider.",
+              settingsUrl: data.settingsUrl ?? "/settings/inference",
+            });
+          }
+        },
+      )
+      .catch(() => {});
+  }, [vaultMode]);
 
   useEffect(() => {
     void Promise.resolve().then(() => {
@@ -261,6 +323,18 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         <p className="shrink-0 border-b border-border bg-[var(--paper)]/60 px-3 py-2 text-[11px] leading-snug text-[var(--text-faint)]">
           {LOCAL_VAULT_AGENT_NOTICE}
         </p>
+      ) : null}
+
+      {inferenceGate ? (
+        <div className="shrink-0 border-b border-border bg-[var(--brand-tint)]/40 px-3 py-2 text-[11px] leading-snug text-[var(--text-muted)]">
+          {inferenceGate.message}{" "}
+          <Link
+            href={inferenceGate.settingsUrl}
+            className="font-medium text-[var(--brand-deep)] underline-offset-2 hover:underline"
+          >
+            Open inference settings
+          </Link>
+        </div>
       ) : null}
 
       {isHistoryOpen ? (

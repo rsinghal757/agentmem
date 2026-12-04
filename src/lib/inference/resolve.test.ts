@@ -50,8 +50,45 @@ class TestRegistry implements InferenceProviderRegistry {
   }
 }
 
+const registry = () =>
+  new TestRegistry([
+    makeProvider("openrouter", "remote-standard", true),
+    makeProvider("chutes", "remote-attested", true),
+  ]);
+
 describe("resolveInferenceForUser", () => {
-  test("uses saved provider and model when consented", async () => {
+  test("no settings row → hosted default OpenRouter works without stored consent", async () => {
+    const storage = new InMemoryInferencePreferencesStorage();
+    const resolved = await resolveInferenceForUser(
+      "user-1",
+      registry(),
+      storage,
+      { localVaultMode: false },
+    );
+    expect(resolved).toEqual({
+      providerId: "openrouter",
+      modelId: "openrouter/default",
+    });
+  });
+
+  test("switching to Chutes without consent → blocked", async () => {
+    const storage = new InMemoryInferencePreferencesStorage();
+    await storage.savePreferences("user-1", {
+      providerId: "chutes",
+      modelId: "Qwen/Qwen3.8-27B-TEE",
+      providerConsents: {},
+    });
+
+    await expect(
+      resolveInferenceForUser("user-1", registry(), storage, {
+        localVaultMode: false,
+      }),
+    ).rejects.toMatchObject({
+      code: "CONSENT_REQUIRED",
+    } satisfies Partial<InferenceResolveError>);
+  });
+
+  test("switching to Chutes with consent → allowed", async () => {
     const storage = new InMemoryInferencePreferencesStorage();
     await storage.savePreferences("user-1", {
       providerId: "chutes",
@@ -61,47 +98,23 @@ describe("resolveInferenceForUser", () => {
 
     const resolved = await resolveInferenceForUser(
       "user-1",
-      new TestRegistry([
-        makeProvider("openrouter", "remote-standard", true),
-        makeProvider("chutes", "remote-attested", true),
-      ]),
+      registry(),
       storage,
+      { localVaultMode: false },
     );
-
     expect(resolved).toEqual({
       providerId: "chutes",
       modelId: "Qwen/Qwen3.8-27B-TEE",
     });
   });
 
-  test("uses default provider model id when preferences row missing but consented", async () => {
-    const storage = new InMemoryInferencePreferencesStorage();
-    await storage.savePreferences("user-1", {
-      providerId: "openrouter",
-      modelId: "",
-      providerConsents: { openrouter: new Date().toISOString() },
-    });
-
-    const resolved = await resolveInferenceForUser(
-      "user-1",
-      new TestRegistry([makeProvider("openrouter", "remote-standard", true)]),
-      storage,
-    );
-    expect(resolved.providerId).toBe("openrouter");
-    expect(resolved.modelId).toBe("openrouter/default");
-  });
-
-  test("blocks when consent missing", async () => {
+  test("local vault blocks default OpenRouter until consent", async () => {
     const storage = new InMemoryInferencePreferencesStorage();
     await expect(
-      resolveInferenceForUser(
-        "user-1",
-        new TestRegistry([makeProvider("openrouter", "remote-standard", true)]),
-        storage,
-      ),
-    ).rejects.toMatchObject({
-      code: "CONSENT_REQUIRED",
-    } satisfies Partial<InferenceResolveError>);
+      resolveInferenceForUser("user-1", registry(), storage, {
+        localVaultMode: true,
+      }),
+    ).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
   });
 
   test("does not fallback when selected provider unavailable", async () => {
@@ -120,6 +133,7 @@ describe("resolveInferenceForUser", () => {
           makeProvider("chutes", "remote-attested", false),
         ]),
         storage,
+        { localVaultMode: false },
       ),
     ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
   });

@@ -5,13 +5,14 @@ import { getInferenceRegistry } from "@/lib/inference/registry";
 import { getInferencePreferencesStorage } from "@/lib/inference/preferences/storage";
 import {
   hasProviderConsent,
-  providerRequiresConsent,
+  requiresExplicitConsent,
 } from "@/lib/inference/consent";
 
 const saveSchema = z.object({
   providerId: z.string().min(1),
   modelId: z.string().min(1),
   consent: z.boolean().optional(),
+  localVaultMode: z.boolean().optional(),
 });
 
 export async function GET() {
@@ -52,7 +53,7 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
 
-  const { providerId, modelId, consent } = body.data;
+  const { providerId, modelId, consent, localVaultMode } = body.data;
   const registry = getInferenceRegistry();
   const provider = registry.getProvider(providerId);
 
@@ -70,7 +71,11 @@ export async function PUT(request: Request) {
   const existing = await storage.getPreferences(userId);
   const consents = { ...(existing?.providerConsents ?? {}) };
 
-  const needsConsent = providerRequiresConsent(provider.privacyClass);
+  const needsConsent = requiresExplicitConsent(provider, {
+    defaultProviderId: registry.getDefaultProviderId(),
+    providerId,
+    localVaultMode: localVaultMode === true,
+  });
   if (needsConsent) {
     if (consent === true) {
       consents[providerId] = new Date().toISOString();

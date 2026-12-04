@@ -12,6 +12,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useVaultMode } from "@/components/workspace/VaultModeProvider";
 import type { InferenceCatalogue, InferenceCatalogueProvider } from "@/types/inference";
 
 type SavedPreferences = {
@@ -21,6 +22,7 @@ type SavedPreferences = {
 };
 
 export function InferenceSettingsPanel() {
+  const { mode: vaultMode } = useVaultMode();
   const [catalogue, setCatalogue] = useState<InferenceCatalogue | null>(null);
   const [saved, setSaved] = useState<SavedPreferences | null>(null);
   const [providerId, setProviderId] = useState("openrouter");
@@ -42,7 +44,10 @@ export function InferenceSettingsPanel() {
   const alreadyConsented = Boolean(
     saved?.providerConsents[providerId],
   );
-  const needsConsent = activeProvider != null && activeProvider.privacy.noteContentLeavesDevice;
+  const defaultProviderId = catalogue?.defaultProviderId ?? "openrouter";
+  const needsConsent =
+    activeProvider != null &&
+    (vaultMode === "local" || providerId !== defaultProviderId);
   const showConsentCheckbox = needsConsent && !alreadyConsented;
 
   const load = useCallback(async () => {
@@ -119,6 +124,7 @@ export function InferenceSettingsPanel() {
           providerId,
           modelId,
           consent: showConsentCheckbox ? consentChecked : undefined,
+          localVaultMode: vaultMode === "local",
         }),
       });
       const data = (await res.json()) as { message?: string; error?: string };

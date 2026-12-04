@@ -1,8 +1,9 @@
 import type { InferencePreferencesStorage } from "@/types/inference-preferences";
 import {
-  assertProviderConsent,
+  assertInferenceConsent,
   InferenceConsentRequiredError,
   InferenceProviderUnavailableError,
+  type InferenceConsentContext,
 } from "./consent";
 import type { InferenceProviderRegistry } from "@/types/inference";
 
@@ -32,10 +33,15 @@ export class InferenceResolveError extends Error {
   }
 }
 
+export type ResolveInferenceOptions = {
+  localVaultMode?: boolean;
+};
+
 export async function resolveInferenceForUser(
   userId: string,
   registry: InferenceProviderRegistry,
   preferencesStorage: InferencePreferencesStorage,
+  options?: ResolveInferenceOptions,
 ): Promise<ResolvedInference> {
   const stored = await preferencesStorage.getPreferences(userId);
   const providerId = stored?.providerId ?? registry.getDefaultProviderId();
@@ -49,8 +55,18 @@ export async function resolveInferenceForUser(
     );
   }
 
+  const consentContext: InferenceConsentContext = {
+    defaultProviderId: registry.getDefaultProviderId(),
+    providerId: provider.id,
+    localVaultMode: options?.localVaultMode === true,
+  };
+
   try {
-    assertProviderConsent(provider, stored?.providerConsents ?? {});
+    assertInferenceConsent(
+      provider,
+      stored?.providerConsents ?? {},
+      consentContext,
+    );
   } catch (error) {
     if (error instanceof InferenceConsentRequiredError) {
       throw new InferenceResolveError(

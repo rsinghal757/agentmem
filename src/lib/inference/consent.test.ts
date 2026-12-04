@@ -1,43 +1,80 @@
 import { describe, expect, test } from "bun:test";
 import {
-  assertProviderConsent,
+  assertInferenceConsent,
   hasProviderConsent,
   InferenceConsentRequiredError,
-  providerRequiresConsent,
+  requiresExplicitConsent,
 } from "./consent";
 import type { InferenceProvider } from "@/types/inference";
-import { OPENROUTER_PRIVACY } from "./privacy-metadata";
+import { OPENROUTER_PRIVACY, CHUTES_PRIVACY } from "./privacy-metadata";
 
-const remoteProvider: InferenceProvider = {
-  id: "openrouter",
-  displayName: "OpenRouter",
-  privacyClass: "remote-standard",
-  capabilities: { tools: true, streaming: true },
-  isAvailable: () => true,
-  getProviderPrivacy: () => OPENROUTER_PRIVACY,
-  getDefaultModelId: () => "model",
-  listModels: async () => [],
-  createLanguageModel: (): never => {
-    throw new Error("n/a");
-  },
-};
+function stubProvider(id: string, privacyClass: InferenceProvider["privacyClass"]): InferenceProvider {
+  return {
+    id,
+    displayName: id,
+    privacyClass,
+    capabilities: { tools: true, streaming: true },
+    isAvailable: () => true,
+    getProviderPrivacy: () => (id === "chutes" ? CHUTES_PRIVACY : OPENROUTER_PRIVACY),
+    getDefaultModelId: () => "model",
+    listModels: async () => [],
+    createLanguageModel: (): never => {
+      throw new Error("n/a");
+    },
+  };
+}
 
 describe("inference consent", () => {
-  test("remote providers require consent", () => {
-    expect(providerRequiresConsent("remote-standard")).toBe(true);
-    expect(providerRequiresConsent("remote-attested")).toBe(true);
-    expect(providerRequiresConsent("local")).toBe(false);
+  test("hosted default OpenRouter does not require explicit consent", () => {
+    const openrouter = stubProvider("openrouter", "remote-standard");
+    expect(
+      requiresExplicitConsent(openrouter, {
+        defaultProviderId: "openrouter",
+        providerId: "openrouter",
+        localVaultMode: false,
+      }),
+    ).toBe(false);
+    expect(() =>
+      assertInferenceConsent(openrouter, {}, {
+        defaultProviderId: "openrouter",
+        providerId: "openrouter",
+        localVaultMode: false,
+      }),
+    ).not.toThrow();
   });
 
-  test("assertProviderConsent blocks missing consent", () => {
-    expect(() => assertProviderConsent(remoteProvider, {})).toThrow(
-      InferenceConsentRequiredError,
-    );
+  test("switching to Chutes requires consent", () => {
+    const chutes = stubProvider("chutes", "remote-attested");
+    expect(
+      requiresExplicitConsent(chutes, {
+        defaultProviderId: "openrouter",
+        providerId: "chutes",
+        localVaultMode: false,
+      }),
+    ).toBe(true);
+    expect(() =>
+      assertInferenceConsent(chutes, {}, {
+        defaultProviderId: "openrouter",
+        providerId: "chutes",
+        localVaultMode: false,
+      }),
+    ).toThrow(InferenceConsentRequiredError);
+  });
+
+  test("local vault mode requires consent even for default provider", () => {
+    const openrouter = stubProvider("openrouter", "remote-standard");
+    expect(
+      requiresExplicitConsent(openrouter, {
+        defaultProviderId: "openrouter",
+        providerId: "openrouter",
+        localVaultMode: true,
+      }),
+    ).toBe(true);
+  });
+
+  test("hasProviderConsent reads stored timestamps", () => {
     expect(hasProviderConsent({ openrouter: "2026-01-01T00:00:00.000Z" }, "openrouter")).toBe(
       true,
     );
-    expect(() =>
-      assertProviderConsent(remoteProvider, { openrouter: "2026-01-01T00:00:00.000Z" }),
-    ).not.toThrow();
   });
 });
