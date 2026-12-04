@@ -24,11 +24,6 @@ export async function vaultSearch(
   return fulltextSearch(userId, query, limit, storage);
 }
 
-/** Escape a string for safe use inside a RegExp character class or pattern. */
-export function escapeRegExpPattern(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 /** Count non-overlapping occurrences of `term` in `text` (case-insensitive). */
 export function countTermOccurrences(text: string, term: string): number {
   if (!term) return 0;
