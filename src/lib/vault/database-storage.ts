@@ -20,8 +20,13 @@ import {
   resolveParentHeadForRestore,
 } from "./note-revision-engine";
 import {
-  acquireVaultNoteAdvisoryLock,
-  acquireVaultPathAdvisoryLock,
+  acquireVaultMutationLocks,
+  lockVaultNoteRowsForUpdate,
+  peekVaultNoteRows,
+} from "./database-storage-locks";
+import {
+  acquireVaultMutationAdvisoryLocks,
+  sortedUnique,
 } from "./vault-postgres-locks";
 
 type DbResolver = typeof getDb;
@@ -176,42 +181,48 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     const now = Date.now();
 
     await db.transaction(async (tx) => {
-      const existing = await tx
-        .select()
-        .from(vaultNotes)
-        .where(
-          and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
-        )
-        .limit(1)
-        .for("update");
+      const peek = await peekVaultNoteRows(tx, userId, { paths: [normalizedPath] });
 
-      if (existing[0]) {
-        await acquireVaultNoteAdvisoryLock(tx, userId, existing[0].noteId);
-        const head = rowToHead(existing[0]);
-        const revision = createNoteRevision({
-          noteId: head.noteId,
-          path: normalizedPath,
-          markdown: content,
-          operation: "update",
-          parentRevisionIds: revisionParentIds(head),
+      if (peek.noteIds.length > 0) {
+        const { byPath } = await acquireVaultMutationLocks(tx, userId, {
+          paths: [normalizedPath],
         });
-        const updated = await tx
-          .update(vaultNotes)
-          .set({
-            content,
-            currentRevisionId: revision.revisionId,
-            updatedAt: new Date(),
-          })
-          .where(eq(vaultNotes.id, existing[0].id))
-          .returning();
-        if (updated.length > 0) {
-          await this.insertRevisionInTx(tx, userId, revision);
-          return;
+        const existing = byPath.get(normalizedPath);
+        if (existing) {
+          const head = rowToHead(existing);
+          const revision = createNoteRevision({
+            noteId: head.noteId,
+            path: normalizedPath,
+            markdown: content,
+            operation: "update",
+            parentRevisionIds: revisionParentIds(head),
+          });
+          const updated = await tx
+            .update(vaultNotes)
+            .set({
+              content,
+              currentRevisionId: revision.revisionId,
+              updatedAt: new Date(),
+            })
+            .where(eq(vaultNotes.id, existing.id))
+            .returning();
+          if (updated.length > 0) {
+            await this.insertRevisionInTx(tx, userId, revision);
+            return;
+          }
         }
       }
 
-      await acquireVaultPathAdvisoryLock(tx, userId, normalizedPath);
       const proposedNoteId = newNoteId();
+      await acquireVaultMutationAdvisoryLocks(tx, userId, {
+        paths: [normalizedPath],
+        noteIds: [proposedNoteId],
+      });
+      await lockVaultNoteRowsForUpdate(tx, userId, {
+        paths: [normalizedPath],
+        noteIds: [proposedNoteId],
+      });
+
       const upserted = await tx
         .insert(vaultNotes)
         .values({
@@ -233,7 +244,10 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         .returning();
 
       const row = upserted[0]!;
-      await acquireVaultNoteAdvisoryLock(tx, userId, row.noteId);
+      if (row.noteId !== proposedNoteId) {
+        await acquireVaultMutationAdvisoryLocks(tx, userId, { noteIds: [row.noteId] });
+      }
+
       const revision = revisionAfterPathUpsert({
         proposedNoteId,
         winningNoteId: row.noteId,
@@ -260,28 +274,23 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     const normalizedPath = normalizeVaultPath(filePath);
 
     await db.transaction(async (tx) => {
-      const existing = await tx
-        .select()
-        .from(vaultNotes)
-        .where(
-          and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
-        )
-        .limit(1)
-        .for("update");
-      if (!existing[0]) return;
+      const { byPath } = await acquireVaultMutationLocks(tx, userId, {
+        paths: [normalizedPath],
+      });
+      const existing = byPath.get(normalizedPath);
+      if (!existing) return;
 
-      await acquireVaultNoteAdvisoryLock(tx, userId, existing[0].noteId);
-      const head = rowToHead(existing[0]);
+      const head = rowToHead(existing);
       const revision = createNoteRevision({
         noteId: head.noteId,
         path: normalizedPath,
-        markdown: existing[0].content,
+        markdown: existing.content,
         operation: "delete",
         parentRevisionIds: revisionParentIds(head),
       });
       const removed = await tx
         .delete(vaultNotes)
-        .where(eq(vaultNotes.id, existing[0].id))
+        .where(eq(vaultNotes.id, existing.id))
         .returning();
       if (removed.length > 0) {
         await this.insertRevisionInTx(tx, userId, revision);
@@ -301,34 +310,24 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     let movedHead: NoteHead | null = null;
 
     await db.transaction(async (tx) => {
-      await acquireVaultPathAdvisoryLock(tx, userId, to);
+      const { byPath } = await acquireVaultMutationLocks(tx, userId, {
+        paths: sortedUnique([from, to]),
+      });
 
-      const target = await tx
-        .select()
-        .from(vaultNotes)
-        .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, to)))
-        .limit(1)
-        .for("update");
-      if (target[0]) {
+      if (byPath.get(to)) {
         throw new Error(`Target path already exists: ${to}`);
       }
 
-      const existing = await tx
-        .select()
-        .from(vaultNotes)
-        .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, from)))
-        .limit(1)
-        .for("update");
-      if (!existing[0]) {
+      const existing = byPath.get(from);
+      if (!existing) {
         throw new Error(`Cannot move missing note: ${from}`);
       }
 
-      await acquireVaultNoteAdvisoryLock(tx, userId, existing[0].noteId);
-      const head = rowToHead(existing[0]);
+      const head = rowToHead(existing);
       const revision = createNoteRevision({
         noteId: head.noteId,
         path: to,
-        markdown: existing[0].content,
+        markdown: existing.content,
         operation: "move",
         parentRevisionIds: revisionParentIds(head),
         meta: { fromPath: from },
@@ -340,7 +339,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
           currentRevisionId: revision.revisionId,
           updatedAt: new Date(),
         })
-        .where(eq(vaultNotes.id, existing[0].id))
+        .where(eq(vaultNotes.id, existing.id))
         .returning();
       if (updated.length === 0) {
         throw new Error(`Cannot move missing note: ${from}`);
@@ -382,29 +381,6 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
       const content = resolveRestoreContent(revision);
       const historicalPath = normalizeVaultPath(revision.path);
 
-      await acquireVaultNoteAdvisoryLock(tx, userId, revision.noteId);
-      await acquireVaultPathAdvisoryLock(tx, userId, historicalPath);
-
-      const lockedByNoteId = await tx
-        .select()
-        .from(vaultNotes)
-        .where(
-          and(eq(vaultNotes.userId, userId), eq(vaultNotes.noteId, revision.noteId)),
-        )
-        .limit(1)
-        .for("update");
-
-      const lockedAtHistoricalPath = await tx
-        .select()
-        .from(vaultNotes)
-        .where(
-          and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, historicalPath)),
-        )
-        .limit(1)
-        .for("update");
-
-      const liveHead = lockedByNoteId[0] ? rowToHead(lockedByNoteId[0]) : null;
-
       const historyRows = await tx
         .select()
         .from(vaultNoteRevisions)
@@ -416,44 +392,54 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         )
         .orderBy(asc(vaultNoteRevisions.createdAt));
       const history = historyRows.map(rowToRevision);
-      const historicalHead = headFromRevisionGraph(
-        userId,
-        revision.noteId,
-        history,
-        liveHead?.currentRevisionId,
+      const historicalHead = headFromRevisionGraph(userId, revision.noteId, history);
+
+      const livePeek = await tx
+        .select()
+        .from(vaultNotes)
+        .where(
+          and(eq(vaultNotes.userId, userId), eq(vaultNotes.noteId, revision.noteId)),
+        )
+        .limit(1);
+      const livePeekHead = livePeek[0] ? rowToHead(livePeek[0]) : null;
+      const peekParentHead = resolveParentHeadForRestore(livePeekHead, historicalHead);
+      const targetPath = normalizeVaultPath(
+        peekParentHead && !peekParentHead.deleted ? peekParentHead.path : revision.path,
       );
-      const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
-      const targetPath =
-        parentHead && !parentHead.deleted ? parentHead.path : revision.path;
-      const normalizedPath = normalizeVaultPath(targetPath);
 
-      if (normalizedPath !== historicalPath) {
-        await acquireVaultPathAdvisoryLock(tx, userId, normalizedPath);
-      }
+      const { byPath, byNoteId } = await acquireVaultMutationLocks(tx, userId, {
+        noteIds: [revision.noteId],
+        paths: sortedUnique([historicalPath, targetPath]),
+      });
 
-      const liveAtPath =
-        normalizedPath === historicalPath
-          ? lockedAtHistoricalPath
-          : await tx
-              .select()
-              .from(vaultNotes)
-              .where(
-                and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
-              )
-              .limit(1)
-              .for("update");
+      const liveHead = byNoteId.get(revision.noteId)
+        ? rowToHead(byNoteId.get(revision.noteId)!)
+        : null;
+      const normalizedPath = targetPath;
+      const lockedAtHistoricalPath = byPath.get(historicalPath);
+      const liveAtPath = byPath.get(normalizedPath);
 
       const occupantAt = (path: string) => {
-        if (path === historicalPath) return lockedAtHistoricalPath[0]?.noteId;
-        if (path === normalizedPath) return liveAtPath[0]?.noteId;
+        if (path === historicalPath) return lockedAtHistoricalPath?.noteId;
+        if (path === normalizedPath) return liveAtPath?.noteId;
         return undefined;
       };
 
-      for (const path of new Set([historicalPath, normalizedPath])) {
+      for (const path of sortedUnique([historicalPath, normalizedPath])) {
         assertRestorePathAvailable(revision.noteId, path, occupantAt(path));
       }
 
       const now = Date.now();
+      const parentHead = resolveParentHeadForRestore(
+        liveHead,
+        headFromRevisionGraph(
+          userId,
+          revision.noteId,
+          history,
+          liveHead?.currentRevisionId,
+        ),
+      );
+
       const restoreEntry = createNoteRevision({
         noteId: revision.noteId,
         path: normalizedPath,
