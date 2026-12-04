@@ -48,6 +48,36 @@ describe("IndexedDbVaultStorage metadata", () => {
     expect(await storage.list("user_other", "", true)).toEqual(["other.md"]);
   });
 
+  test("concurrent creates at same path keep one noteId and chained revisions", async () => {
+    const userId = `idb-concurrent-create-${randomUUID()}`;
+    const path = "race.md";
+
+    await Promise.all([
+      storage.write(userId, path, "writer-a"),
+      storage.write(userId, path, "writer-b"),
+    ]);
+
+    const head = await storage.getNoteHead(userId, path);
+    expect(head).not.toBeNull();
+    const revisions = await storage.listRevisions(userId, head!.noteId);
+    expect(revisions.filter((r) => r.operation === "create")).toHaveLength(1);
+    expect(revisions.length).toBe(2);
+
+    const liveHeads = await storage.listNoteHeads(userId);
+    expect(liveHeads).toHaveLength(1);
+    expect(liveHeads[0]?.noteId).toBe(head!.noteId);
+
+    const allNoteIds = new Set(revisions.map((r) => r.noteId));
+    for (const noteId of allNoteIds) {
+      const byId = await storage.getNoteHeadById(userId, noteId);
+      if (noteId === head!.noteId) {
+        expect(byId?.deleted).toBe(false);
+      } else {
+        expect(byId?.deleted ?? true).toBe(true);
+      }
+    }
+  });
+
   test("restore rejects when another live note owns the historical path", async () => {
     const userId = `idb-restore-conflict-${randomUUID()}`;
     await storage.write(userId, "shared.md", "first");

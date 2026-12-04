@@ -144,11 +144,24 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
   ): Promise<VaultNoteRecord | undefined> {
     const db = await this.openDatabase();
     const tx = db.transaction(VAULT_IDB_STORE, "readonly");
-    const record = await idbRequest<VaultNoteRecord | undefined>(
-      tx.objectStore(VAULT_IDB_STORE).get(vaultStorageKey(userId, filePath)),
+    const record = await this.getRecordFromStore(
+      tx.objectStore(VAULT_IDB_STORE),
+      userId,
+      filePath,
     );
     await idbTransactionDone(tx);
     return record;
+  }
+
+  private async getRecordFromStore(
+    notes: IDBObjectStore,
+    userId: string,
+    filePath: string,
+  ): Promise<VaultNoteRecord | undefined> {
+    const normalizedPath = normalizeVaultPath(filePath);
+    return idbRequest<VaultNoteRecord | undefined>(
+      notes.get(vaultStorageKey(userId, normalizedPath)),
+    );
   }
 
   private async putRevision(
@@ -238,11 +251,12 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     const db = await this.openDatabase();
     const normalizedPath = normalizeVaultPath(filePath);
     const now = Date.now();
-    const existing = await this.getRecord(userId, normalizedPath);
 
     const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readwrite");
     const notes = tx.objectStore(VAULT_IDB_STORE);
     const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
 
     if (existing && !existing.deleted) {
       const revision = createNoteRevision({
@@ -299,14 +313,17 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
 
   async delete(userId: string, filePath: string): Promise<void> {
     const normalizedPath = normalizeVaultPath(filePath);
-    const existing = await this.getRecord(userId, normalizedPath);
-    if (!existing || existing.deleted) return;
-
     const db = await this.openDatabase();
     const now = Date.now();
     const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readwrite");
     const notes = tx.objectStore(VAULT_IDB_STORE);
     const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+    if (!existing || existing.deleted) {
+      await idbTransactionDone(tx);
+      return;
+    }
 
     const revision = createNoteRevision({
       noteId: existing.noteId,
@@ -327,19 +344,24 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
   ): Promise<NoteHead> {
     const from = normalizeVaultPath(fromPath);
     const to = normalizeVaultPath(toPath);
-    const existing = await this.getRecord(userId, from);
-    if (!existing || existing.deleted) {
-      throw new Error(`Cannot move missing note: ${from}`);
-    }
-    if (await this.exists(userId, to)) {
-      throw new Error(`Target path already exists: ${to}`);
-    }
 
     const db = await this.openDatabase();
     const now = Date.now();
     const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readwrite");
     const notes = tx.objectStore(VAULT_IDB_STORE);
     const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const existing = await this.getRecordFromStore(notes, userId, from);
+    if (!existing || existing.deleted) {
+      await idbTransactionDone(tx);
+      throw new Error(`Cannot move missing note: ${from}`);
+    }
+
+    const targetOccupant = await this.getRecordFromStore(notes, userId, to);
+    if (targetOccupant && !targetOccupant.deleted) {
+      await idbTransactionDone(tx);
+      throw new Error(`Target path already exists: ${to}`);
+    }
 
     const revision = createNoteRevision({
       noteId: existing.noteId,
@@ -370,9 +392,6 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       throw new Error(`Revision not found: ${revisionId}`);
     }
     const content = resolveRestoreContent(revision);
-    const headById = await this.getNoteHeadById(userId, revision.noteId);
-    const targetPath = headById && !headById.deleted ? headById.path : revision.path;
-    const normalizedPath = normalizeVaultPath(targetPath);
 
     const db = await this.openDatabase();
     const now = Date.now();
@@ -380,9 +399,15 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     const notes = tx.objectStore(VAULT_IDB_STORE);
     const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
 
-    const occupant = await idbRequest<VaultNoteRecord | undefined>(
-      notes.get(vaultStorageKey(userId, normalizedPath)),
+    const liveByNoteId = await idbRequest<VaultNoteRecord | undefined>(
+      notes.index("by_user_note_id").get([userId, revision.noteId]),
     );
+    const headById =
+      liveByNoteId && !liveByNoteId.deleted ? headFromRecord(liveByNoteId) : null;
+    const targetPath = headById ? headById.path : revision.path;
+    const normalizedPath = normalizeVaultPath(targetPath);
+
+    const occupant = await this.getRecordFromStore(notes, userId, normalizedPath);
     assertRestorePathAvailable(
       revision.noteId,
       normalizedPath,
@@ -394,9 +419,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       path: normalizedPath,
       markdown: content,
       operation: "update",
-      parentRevisionIds: revisionParentIds(
-        headById && !headById.deleted ? headById : null,
-      ),
+      parentRevisionIds: revisionParentIds(headById),
       meta: { restoredFromRevisionId: revisionId },
     });
     await this.putRevision(userId, restoreEntry, { notes, revisions });
