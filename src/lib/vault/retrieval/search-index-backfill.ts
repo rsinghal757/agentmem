@@ -9,7 +9,7 @@ type HostedSearchRefreshable = VaultStorage & {
   ): Promise<number>;
 };
 
-function canRefreshHostedSearch(storage: VaultStorage): storage is HostedSearchRefreshable {
+export function canRefreshHostedSearch(storage: VaultStorage): storage is HostedSearchRefreshable {
   return (
     typeof (storage as HostedSearchRefreshable).refreshSearchDerivedFields === "function"
   );
@@ -17,6 +17,16 @@ function canRefreshHostedSearch(storage: VaultStorage): storage is HostedSearchR
 
 export interface EnsureSearchIndexReadyOptions {
   wantsEmbeddings?: boolean;
+}
+
+async function refreshHostedSearchIndex(
+  userId: string,
+  storage: HostedSearchRefreshable,
+  wantsEmbeddings: boolean,
+): Promise<void> {
+  await storage.refreshSearchDerivedFields(userId, {
+    embeddingsEnabled: wantsEmbeddings,
+  });
 }
 
 /** Run full backfill until the index reports completion, then optionally refresh embeddings. */
@@ -27,14 +37,14 @@ export async function ensureVaultSearchIndexReady(
   options: EnsureSearchIndexReadyOptions = {},
 ): Promise<void> {
   const wantsEmbeddings = Boolean(options.wantsEmbeddings);
+  const hosted = canRefreshHostedSearch(storage);
   let complete = await index.isSearchIndexBackfillComplete(userId);
 
   if (!complete) {
-    await rebuildVaultSearchIndex(userId, storage, index, {
-      embeddingsEnabled: wantsEmbeddings,
-    });
-    if (canRefreshHostedSearch(storage)) {
-      await storage.refreshSearchDerivedFields(userId, {
+    if (hosted) {
+      await refreshHostedSearchIndex(userId, storage, wantsEmbeddings);
+    } else {
+      await rebuildVaultSearchIndex(userId, storage, index, {
         embeddingsEnabled: wantsEmbeddings,
       });
     }
@@ -42,11 +52,15 @@ export async function ensureVaultSearchIndexReady(
   }
 
   if (complete && wantsEmbeddings) {
-    const docs = await index.listForUser(userId);
-    if (docs.some((doc) => !doc.embedding)) {
-      await rebuildVaultSearchIndex(userId, storage, index, { embeddingsEnabled: true });
-      if (canRefreshHostedSearch(storage)) {
-        await storage.refreshSearchDerivedFields(userId, { embeddingsEnabled: true });
+    if (hosted) {
+      const docs = await index.listForUser(userId);
+      if (docs.some((doc) => !doc.embedding)) {
+        await refreshHostedSearchIndex(userId, storage, true);
+      }
+    } else {
+      const docs = await index.listForUser(userId);
+      if (docs.some((doc) => !doc.embedding)) {
+        await rebuildVaultSearchIndex(userId, storage, index, { embeddingsEnabled: true });
       }
     }
   }

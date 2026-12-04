@@ -2,6 +2,7 @@ import type { VaultSearchResult, VaultStorage } from "@/types/vault";
 import { parseFrontmatter, extractBody } from "./markdown";
 import { ensureVaultSearchIndexReady } from "./retrieval/search-index-backfill";
 import { searchIndexedVaultDocuments } from "./retrieval/search-from-index";
+import { queryTermsFromSearchQuery } from "./retrieval/tokenize";
 import type { VaultSearchMode, VaultSearchOptions } from "./retrieval/types";
 import { getSearchIndexFromStorage } from "./retrieval/index-sync";
 
@@ -71,7 +72,7 @@ async function fulltextSearch(
   const mdFiles = allFiles.filter((f) => f.endsWith(".md"));
   const results: VaultSearchResult[] = [];
   const queryLower = query.toLowerCase();
-  const queryTerms = queryLower.split(/\s+/).filter((t) => t.length > 0);
+  const queryTerms = queryTermsFromSearchQuery(query);
 
   for (const filePath of mdFiles) {
     const content = await storage.read(userId, filePath);
@@ -93,6 +94,10 @@ async function fulltextSearch(
 
     for (const term of queryTerms) {
       score += countTermOccurrences(contentLower, term);
+    }
+
+    if (score === 0 && queryLower && contentLower.includes(queryLower)) {
+      score += countTermOccurrences(contentLower, queryLower) || 1;
     }
 
     if (score > 0) {

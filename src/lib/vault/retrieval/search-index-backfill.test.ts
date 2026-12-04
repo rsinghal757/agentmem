@@ -1,7 +1,10 @@
 import { describe, expect, test, beforeEach } from "bun:test";
+import type { VaultStorage } from "@/types/vault";
 import { InMemoryVaultStorage } from "@/lib/vault/memory-storage";
 import { vaultSearch } from "@/lib/vault/search";
 import { buildSearchDocument } from "./search-document";
+import { ensureVaultSearchIndexReady } from "./search-index-backfill";
+import type { VaultSearchDocument, VaultSearchIndex } from "./types";
 
 const USER = "backfill-regression-user";
 
@@ -50,5 +53,47 @@ describe("search index backfill completion marker", () => {
     const results = await vaultSearch(USER, "UniqueOldTerm", "fulltext", 5, storage);
     expect(results.some((result) => result.path === "math/graph.md")).toBe(true);
     expect(await index.isSearchIndexBackfillComplete(USER)).toBe(true);
+  });
+});
+
+describe("hosted search index backfill", () => {
+  test("uses refreshSearchDerivedFields without per-note rebuild/listForUser churn", async () => {
+    let listForUserCalls = 0;
+    let refreshCalls = 0;
+
+    const index: VaultSearchIndex = {
+      upsert: async () => {},
+      getDocument: async () => null,
+      remove: async () => {},
+      removeAllForUser: async () => {},
+      listForUser: async () => {
+        listForUserCalls += 1;
+        return [] as VaultSearchDocument[];
+      },
+      isSearchIndexBackfillComplete: async () => false,
+      markSearchIndexBackfillComplete: async () => {},
+      clearSearchIndexBackfillComplete: async () => {},
+    };
+
+    const storage = {
+      read: async () => null,
+      write: async () => {},
+      delete: async () => {},
+      list: async () => [],
+      exists: async () => false,
+      refreshSearchDerivedFields: async () => {
+        refreshCalls += 1;
+        return 2;
+      },
+    } as VaultStorage & {
+      refreshSearchDerivedFields: () => Promise<number>;
+    };
+
+    await ensureVaultSearchIndexReady(USER, storage, index, {
+      wantsEmbeddings: false,
+    });
+
+    expect(refreshCalls).toBe(1);
+    expect(listForUserCalls).toBe(0);
   });
 });

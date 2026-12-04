@@ -5,6 +5,46 @@ import { extractBody } from "@/lib/vault/markdown";
 import { parseEmbeddingJson } from "./embeddings";
 import type { VaultSearchDocument, VaultSearchIndex } from "./types";
 
+type VaultNoteSearchRow = {
+  path: string;
+  title: string | null;
+  tags: string | null;
+  noteType: string | null;
+  searchBody: string | null;
+  content: string;
+  wikilinks: string | null;
+  wordCount: number | null;
+  updatedAt: Date | null;
+  embeddingJson: string | null;
+};
+
+function mapVaultNoteRowToSearchDocument(
+  userId: string,
+  row: VaultNoteSearchRow,
+): VaultSearchDocument | null {
+  if (!row.path.endsWith(".md")) return null;
+
+  const tags = row.tags ? row.tags.split(",").filter(Boolean) : [];
+  const wikilinks = row.wikilinks ? row.wikilinks.split(",").filter(Boolean) : [];
+  const corpus =
+    row.searchBody ?? [row.title ?? "", tags.join(" "), row.content].join("\n").toLowerCase();
+  const updatedAt = row.updatedAt ? row.updatedAt.getTime() : Date.now();
+
+  return {
+    userId,
+    path: row.path,
+    title: row.title,
+    tags,
+    type: row.noteType,
+    corpus,
+    body: extractBody(row.content),
+    wikilinks,
+    updatedAt,
+    wordCount: row.wordCount ?? 0,
+    embedding: parseEmbeddingJson(row.embeddingJson),
+  };
+}
+
 /** Read-only search index view over PostgreSQL derived columns. */
 export class PostgresVaultSearchIndex implements VaultSearchIndex {
   async upsert(_doc: VaultSearchDocument): Promise<void> {
@@ -12,8 +52,29 @@ export class PostgresVaultSearchIndex implements VaultSearchIndex {
   }
 
   async getDocument(userId: string, path: string): Promise<VaultSearchDocument | null> {
-    const docs = await this.listForUser(userId);
-    return docs.find((doc) => doc.path === path) ?? null;
+    const db = await getDb();
+    if (!db) return null;
+
+    const rows = await db
+      .select({
+        path: vaultNotes.path,
+        title: vaultNotes.title,
+        tags: vaultNotes.tags,
+        noteType: vaultNotes.noteType,
+        searchBody: vaultNotes.searchBody,
+        content: vaultNotes.content,
+        wikilinks: vaultNotes.wikilinks,
+        wordCount: vaultNotes.wordCount,
+        updatedAt: vaultNotes.updatedAt,
+        embeddingJson: vaultNotes.embeddingJson,
+      })
+      .from(vaultNotes)
+      .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, path)))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) return null;
+    return mapVaultNoteRowToSearchDocument(userId, row);
   }
 
   async remove(_userId: string, _path: string): Promise<void> {
@@ -74,27 +135,8 @@ export class PostgresVaultSearchIndex implements VaultSearchIndex {
     const docs: VaultSearchDocument[] = [];
 
     for (const row of rows) {
-      if (!row.path.endsWith(".md")) continue;
-      const tags = row.tags ? row.tags.split(",").filter(Boolean) : [];
-      const wikilinks = row.wikilinks ? row.wikilinks.split(",").filter(Boolean) : [];
-      const corpus =
-        row.searchBody ??
-        [row.title ?? "", tags.join(" "), row.content].join("\n").toLowerCase();
-      const updatedAt = row.updatedAt ? row.updatedAt.getTime() : Date.now();
-
-      docs.push({
-        userId,
-        path: row.path,
-        title: row.title,
-        tags,
-        type: row.noteType,
-        corpus,
-        body: extractBody(row.content),
-        wikilinks,
-        updatedAt,
-        wordCount: row.wordCount ?? 0,
-        embedding: parseEmbeddingJson(row.embeddingJson),
-      });
+      const doc = mapVaultNoteRowToSearchDocument(userId, row);
+      if (doc) docs.push(doc);
     }
 
     return docs;

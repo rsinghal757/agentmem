@@ -1,7 +1,7 @@
 import type { VaultSearchResult } from "@/types/vault";
 import { countTermOccurrences } from "@/lib/vault/search";
 import { cosineSimilarity, localTextEmbedding } from "./embeddings";
-import { tokenizeForSearch } from "./tokenize";
+import { queryTermsFromSearchQuery } from "./tokenize";
 import type { VaultSearchDocument, VaultSearchMode } from "./types";
 
 export interface ScoreDocumentInput {
@@ -47,6 +47,10 @@ export function scoreSearchDocument(input: ScoreDocumentInput): ScoredDocument {
 
   for (const term of queryTerms) {
     fulltextScore += countTermOccurrences(doc.corpus, term);
+  }
+
+  if (fulltextScore === 0 && queryLower.length > 0 && doc.corpus.includes(queryLower)) {
+    fulltextScore += countTermOccurrences(doc.corpus, queryLower) || 1;
   }
 
   let semanticScore = 0;
@@ -144,7 +148,7 @@ export function extractSnippet(
 }
 
 export function queryTermsFromQuery(query: string): string[] {
-  return tokenizeForSearch(query);
+  return queryTermsFromSearchQuery(query);
 }
 
 export function computeBacklinkCounts(docs: VaultSearchDocument[]): Map<string, number> {
