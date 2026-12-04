@@ -4,6 +4,10 @@ export { swCacheName, AGENTMEM_CACHE_PREFIX } from "./sw-build-id";
 
 export const SW_MESSAGE_CLEAR_CACHES = "AGENTMEM_CLEAR_CACHES" as const;
 
+/** Precached user-agnostic offline workspace (client-only shell). */
+export const OFFLINE_WORKSPACE_URL = "/offline";
+
+/** Legacy text-only fallback if the workspace shell is unavailable. */
 export const OFFLINE_SHELL_URL = "/offline-fallback.html";
 
 export const PRECACHE_URLS = [
@@ -11,6 +15,7 @@ export const PRECACHE_URLS = [
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png",
+  OFFLINE_WORKSPACE_URL,
   OFFLINE_SHELL_URL,
 ] as const;
 
@@ -21,6 +26,10 @@ export type SwFetchStrategy =
 
 export function buildSwCacheName(buildId: string): string {
   return swCacheName(buildId);
+}
+
+export function offlineNavigationShellUrl(): string {
+  return OFFLINE_WORKSPACE_URL;
 }
 
 /** Same-origin check from the service worker's perspective. */
@@ -57,6 +66,10 @@ export function mustBypassCacheForRequest(request: Request, url: URL): boolean {
   return false;
 }
 
+export function isPrecachedShellAssetPath(pathname: string): boolean {
+  return pathname === OFFLINE_WORKSPACE_URL || pathname === OFFLINE_SHELL_URL;
+}
+
 export function isStaticAssetRequest(url: URL): boolean {
   if (url.pathname.startsWith("/_next/static/")) {
     return true;
@@ -67,7 +80,7 @@ export function isStaticAssetRequest(url: URL): boolean {
   if (url.pathname.endsWith(".webmanifest")) {
     return true;
   }
-  if (url.pathname === OFFLINE_SHELL_URL) {
+  if (isPrecachedShellAssetPath(url.pathname)) {
     return true;
   }
   return false;

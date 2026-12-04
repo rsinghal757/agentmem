@@ -1,12 +1,40 @@
+const DEFAULT_VAULT_ROUTE_PREFIX = "/vault";
+
 /** Build a vault route path with per-segment URL encoding. */
-export function buildVaultHref(path: string): string {
+export function buildVaultHref(
+  path: string,
+  options?: { routePrefix?: string },
+): string {
+  const prefix = options?.routePrefix ?? DEFAULT_VAULT_ROUTE_PREFIX;
   const encodedPath = path
     .split("/")
     .filter((segment) => segment.length > 0)
     .map((segment) => encodeURIComponent(segment))
     .join("/");
 
-  return `/vault/${encodedPath}`;
+  return `${prefix}/${encodedPath}`;
+}
+
+export function buildOfflineVaultHref(path: string): string {
+  const params = new URLSearchParams({ note: path });
+  return `/offline?${params.toString()}`;
+}
+
+export function activeVaultPathFromPathname(pathname: string): string | undefined {
+  if (pathname.startsWith("/vault/")) {
+    return decodeURIComponent(pathname.slice("/vault/".length));
+  }
+  return undefined;
+}
+
+export function activeVaultPathFromOfflineSearch(
+  searchParams: Pick<URLSearchParams, "get">,
+): string | undefined {
+  const raw = searchParams.get("note");
+  if (!raw) {
+    return undefined;
+  }
+  return decodeURIComponent(raw);
 }
 
 /**

@@ -3,10 +3,13 @@ import {
   buildSwCacheName,
   classifySwFetch,
   isNextRscRequest,
+  isPrecachedShellAssetPath,
   isSameOriginRequest,
   isNavigationRequest,
   isStaticAssetRequest,
   mustBypassCacheForRequest,
+  OFFLINE_WORKSPACE_URL,
+  offlineNavigationShellUrl,
   PRECACHE_URLS,
   responseMustNotBeStored,
   shouldStoreStaticAssetResponse,
@@ -99,5 +102,18 @@ describe("service worker cache policy", () => {
 
   test("cache name includes build id", () => {
     expect(buildSwCacheName("abc123")).toBe("agentmem-shell-abc123");
+  });
+
+  test("precaches the functional offline workspace shell", () => {
+    expect(PRECACHE_URLS).toContain(OFFLINE_WORKSPACE_URL);
+    expect(offlineNavigationShellUrl()).toBe(OFFLINE_WORKSPACE_URL);
+    expect(isPrecachedShellAssetPath("/offline")).toBe(true);
+    const request = req("/offline", { method: "GET" });
+    expect(classifySwFetch(request, ORIGIN)).toEqual({ type: "cache-first-static" });
+  });
+
+  test("workspace navigations use offline shell strategy not static cache of RSC HTML", () => {
+    const request = req("/vault/notes/idea.md", { method: "GET", mode: "navigate" });
+    expect(classifySwFetch(request, ORIGIN)).toEqual({ type: "navigation-offline-shell" });
   });
 });

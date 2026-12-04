@@ -1,7 +1,8 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
-import { useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { rememberVaultUserId } from "@/lib/vault/client/offline-vault-user";
 import { AgentDock } from "@/components/workspace/AgentDock";
 import { NoteRail } from "@/components/workspace/NoteRail";
 import { TopBar } from "@/components/workspace/TopBar";
@@ -19,6 +20,11 @@ import { cn } from "@/lib/utils";
  */
 export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const { userId } = useAuth();
+  useEffect(() => {
+    if (userId) {
+      rememberVaultUserId(userId);
+    }
+  }, [userId]);
   const [isRailDocked, setIsRailDocked] = useState(true);
   const [isRailOverlayOpen, setIsRailOverlayOpen] = useState(false);
   const [isDockDocked, setIsDockDocked] = useState(true);
@@ -62,7 +68,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             !isRailDocked && "lg:hidden",
           )}
         >
-          <NoteRail onNavigate={() => setIsRailOverlayOpen(false)} />
+          <Suspense fallback={<p className="p-3 text-[12px] text-[var(--text-faint)]">Loading notes…</p>}>
+            <NoteRail onNavigate={() => setIsRailOverlayOpen(false)} />
+          </Suspense>
         </aside>
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">

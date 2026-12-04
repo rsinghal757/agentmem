@@ -8,6 +8,8 @@ import {
   shouldStoreStaticAssetResponse,
   SW_MESSAGE_CLEAR_CACHES,
   OFFLINE_SHELL_URL,
+  OFFLINE_WORKSPACE_URL,
+  offlineNavigationShellUrl,
 } from "../lib/pwa/cache-policy";
 
 declare const SW_BUILD_ID: string;
@@ -98,6 +100,12 @@ async function navigationOfflineShell(request: Request) {
   try {
     return await fetch(request);
   } catch {
+    const shellPath = offlineNavigationShellUrl();
+    const workspaceShell =
+      (await caches.match(shellPath)) ?? (await caches.match(OFFLINE_WORKSPACE_URL));
+    if (workspaceShell) {
+      return workspaceShell;
+    }
     const fallback = await caches.match(OFFLINE_SHELL_URL);
     if (fallback) {
       return fallback;

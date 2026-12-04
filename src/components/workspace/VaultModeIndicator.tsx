@@ -2,7 +2,7 @@
 
 import { useRef, useState, type InputHTMLAttributes } from "react";
 import { Database, HardDrive, Loader2 } from "lucide-react";
-import { useVaultMode } from "@/components/workspace/VaultModeProvider";
+import { useVaultMode } from "@/lib/vault/client/vault-mode-context";
 import {
   formatImportHostedResult,
   importHostedVaultIntoLocal,
@@ -24,6 +24,7 @@ import {
   vaultZipDownloadFilename,
 } from "@/lib/vault/portability/export-vault-zip";
 import { downloadBytes } from "@/lib/vault/portability/download";
+import { revalidateVaultListCaches } from "@/lib/vault/client/revalidate-vault-swr";
 import {
   importMarkdownFolderIntoVault,
   importMarkdownZipIntoVault,
@@ -33,7 +34,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 export function VaultModeIndicator() {
-  const { mode, setMode, userId } = useVaultMode();
+  const { mode, setMode, userId, vaultCacheKey } = useVaultMode();
   const [open, setOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -48,6 +49,7 @@ export function VaultModeIndicator() {
     try {
       const result = await importHostedVaultIntoLocal(userId, getClientVaultStorage());
       setImportMessage(formatImportHostedResult(result));
+      await revalidateVaultListCaches(vaultCacheKey);
     } catch (error) {
       setImportMessage(error instanceof Error ? error.message : "Import failed.");
     } finally {
@@ -86,6 +88,7 @@ export function VaultModeIndicator() {
         bytes,
       );
       setImportMessage(formatImportMarkdownResult(result));
+      await revalidateVaultListCaches(vaultCacheKey);
     } catch (error) {
       if (error instanceof VaultImportValidationError) {
         setImportMessage(error.message);
@@ -108,6 +111,7 @@ export function VaultModeIndicator() {
         files,
       );
       setImportMessage(formatImportMarkdownResult(result));
+      await revalidateVaultListCaches(vaultCacheKey);
     } catch (error) {
       if (error instanceof VaultImportValidationError) {
         setImportMessage(error.message);
@@ -120,7 +124,7 @@ export function VaultModeIndicator() {
   }
 
   function chooseMode(next: VaultPersistenceMode) {
-    void setMode(next).then(() => setImportMessage(null));
+    void setMode?.(next).then(() => setImportMessage(null));
   }
 
   const Icon = mode === "local" ? HardDrive : Database;
