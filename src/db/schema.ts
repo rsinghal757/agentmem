@@ -6,6 +6,7 @@ import {
   integer,
   unique,
   index,
+  boolean,
 } from "drizzle-orm/pg-core";
 
 export const vaultNotes = pgTable(
@@ -105,3 +106,13 @@ export const nostrLinkChallenges = pgTable("nostr_link_challenges", {
 });
 
 export type NostrLinkChallengeRow = typeof nostrLinkChallenges.$inferSelect;
+
+/** Hosted vault ciphertext transport flag — no key material. */
+export const userVaultEncryptionSettings = pgTable("user_vault_encryption_settings", {
+  userId: text("user_id").primaryKey(),
+  atRestEncryptionEnabled: boolean("at_rest_encryption_enabled").notNull().default(false),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export type UserVaultEncryptionSettingsRow =
+  typeof userVaultEncryptionSettings.$inferSelect;

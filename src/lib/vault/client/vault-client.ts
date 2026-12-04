@@ -7,6 +7,13 @@ import {
 import { normalizeVaultPath } from "@/lib/vault/paths";
 import { buildVaultGraph } from "@/lib/vault/graph";
 import { vaultSearch } from "@/lib/vault/search";
+import {
+  decryptHostedVaultBody,
+  encryptHostedVaultBody,
+  requireUnlockedForEncryptedRead,
+} from "@/lib/crypto/hosted-vault-transport";
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
+import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import type { VaultPersistenceMode } from "./mode";
 import { getClientVaultStorage } from "./local-storage";
 import { listRecentVaultNotes } from "./recent-notes";
@@ -38,7 +45,10 @@ async function hostedList(
   return response.json();
 }
 
-async function hostedRead(path: string): Promise<VaultFileReadResponse> {
+async function hostedRead(
+  userId: string,
+  path: string,
+): Promise<VaultFileReadResponse> {
   const response = await fetch("/api/vault/files", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -48,7 +58,25 @@ async function hostedRead(path: string): Promise<VaultFileReadResponse> {
     const data = await response.json().catch(() => ({}));
     throw new Error((data as { error?: string }).error || "Failed to read vault file");
   }
-  return response.json();
+  const payload = (await response.json()) as VaultFileReadResponse & { encrypted?: boolean };
+  const session = getVaultKeySession().getUnlocked();
+  requireUnlockedForEncryptedRead(payload.content, session);
+  const content =
+    payload.encrypted || isEncryptedNoteEnvelope(payload.content)
+      ? await decryptHostedVaultBody({
+          session: session!,
+          userId,
+          path: payload.path,
+          content: payload.content,
+        })
+      : payload.content;
+  return {
+    path: payload.path,
+    content,
+    frontmatter: parseFrontmatter(content),
+    wikilinks: extractWikilinks(content),
+    wordCount: countWords(content),
+  };
 }
 
 async function localRead(
@@ -89,7 +117,7 @@ export async function vaultClientReadFile(
   path: string,
 ): Promise<VaultFileReadResponse> {
   if (mode === "hosted") {
-    return hostedRead(path);
+    return hostedRead(userId, path);
   }
   return localRead(userId, path);
 }
@@ -102,10 +130,24 @@ export async function vaultClientWriteFile(
 ): Promise<VaultWriteResponse> {
   const normalizedPath = normalizeVaultPath(path);
   if (mode === "hosted") {
+    const session = getVaultKeySession();
+    let outbound = content;
+    if (session.isEncryptionEnabled()) {
+      const unlocked = session.getUnlocked();
+      if (!unlocked) {
+        throw new Error("Vault encryption is locked");
+      }
+      outbound = await encryptHostedVaultBody({
+        session: unlocked,
+        userId,
+        path: normalizedPath,
+        plaintext: content,
+      });
+    }
     const response = await fetch("/api/vault/files", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: normalizedPath, content }),
+      body: JSON.stringify({ path: normalizedPath, content: outbound }),
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));

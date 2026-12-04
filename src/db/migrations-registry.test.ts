@@ -38,6 +38,13 @@ describe("drizzle migrations registry", () => {
     expect(sql.toLowerCase()).not.toContain("drop table");
   });
 
+  test("journal registers vault encryption settings as migration 0007", () => {
+    const journal = readJournal();
+    expect(
+      journal.entries.some((entry) => entry.tag === "0007_user_vault_encryption_settings"),
+    ).toBe(true);
+  });
+
   test("0004 SQL creates nostr tables idempotently", () => {
     const sql = readFileSync(path.join(migrationsFolder, "0004_nostr_identity.sql"), "utf8");
     expect(sql).toContain('CREATE TABLE IF NOT EXISTS "nostr_identity_links"');

@@ -1,12 +1,10 @@
 import { NextResponse } from "next/server";
 import { getVaultStorage } from "@/lib/vault/storage";
-import {
-  parseFrontmatter,
-  extractWikilinks,
-  countWords,
-} from "@/lib/vault/markdown";
 import { requireUserId } from "@/lib/auth";
 import { normalizeVaultPath } from "@/lib/vault/paths";
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
+import { getVaultEncryptionSettingsStorage } from "@/lib/vault/encryption-settings-storage";
+import { hostedVaultReadMetadata } from "@/lib/vault/server/encryption-policy";
 
 /** GET /api/vault/files?path=&recursive=false — List vault files */
 export async function GET(request: Request) {
@@ -52,16 +50,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "File not found" }, { status: 404 });
     }
 
-    const frontmatter = parseFrontmatter(content);
-    const wikilinks = extractWikilinks(content);
-    const wordCount = countWords(content);
+    const meta = hostedVaultReadMetadata(content);
 
     return NextResponse.json({
       path: normalizedPath,
       content,
-      frontmatter,
-      wikilinks,
-      wordCount,
+      encrypted: meta.encrypted,
+      frontmatter: meta.frontmatter,
+      wikilinks: meta.wikilinks,
+      wordCount: meta.wordCount,
     });
   } catch (error) {
     console.error("[Vault Files] Error reading:", error);
@@ -91,6 +88,14 @@ export async function PUT(request: Request) {
   const normalizedPath = normalizeVaultPath(path);
 
   try {
+    const encryptionSettings =
+      await getVaultEncryptionSettingsStorage().getSettings(userId);
+    if (encryptionSettings?.atRestEncryptionEnabled && !isEncryptedNoteEnvelope(content)) {
+      return NextResponse.json(
+        { error: "Encrypted envelope required for this vault" },
+        { status: 400 },
+      );
+    }
     await getVaultStorage().write(userId, normalizedPath, content);
     return NextResponse.json({ success: true, path: normalizedPath });
   } catch (error) {

@@ -1,4 +1,4 @@
-import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
+import { getInnerClientVaultStorage } from "@/lib/vault/client/local-storage";
 import {
   clearRememberedVaultUserId,
   readOfflineVaultUserId,
@@ -27,7 +27,7 @@ export async function purgeOfflineVaultNotes(options: {
     return false;
   }
   try {
-    await getClientVaultStorage().clearUserNotes(userId);
+    await getInnerClientVaultStorage().clearUserNotes(userId);
     return true;
   } catch {
     return false;

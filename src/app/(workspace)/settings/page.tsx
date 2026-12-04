@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { NostrIdentitySettings } from "@/components/settings/NostrIdentitySettings";
+import { VaultEncryptionSettings } from "@/components/settings/VaultEncryptionSettings";
 
 export default function SettingsPage() {
   return (
@@ -22,8 +23,9 @@ export default function SettingsPage() {
           Connect a Nostr signer for decentralised identity. Clerk remains the default for hosted
           access; linking is optional and verified with a signed challenge.
         </p>
-        <div className="mt-8">
+        <div className="mt-8 space-y-8">
           <NostrIdentitySettings />
+          <VaultEncryptionSettings />
         </div>
       </div>
     </div>

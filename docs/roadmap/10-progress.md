@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-04 (PR 05 merged #64 → `dev` at `9928d05`; PR 07 Nostr identity on `dev` via #63; PR 12 merged #62 → `dev`)
+**Last updated**: 2026-12-04 (PR 08 encryption in progress; PR 07 merged #63 → `dev`; PR 05 #64; PR 12 #62)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -15,7 +15,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | 0 Research & architecture | **Done** | Merged #58 |
 | 1 Modular foundations | **In progress** | PR 02 merged (#59); PR 03 merged to `dev` (#61) |
 | 2 Local-first workspace | **In progress** | PR 04 merged (#60); PR 05 merged (#64) — offline shell + Markdown ZIP import/export; local IndexedDB vault behind `NEXT_PUBLIC_ENABLE_LOCAL_VAULT` |
-| 3 Nostr sync | **In progress** | PR 07 — signer abstraction, optional Clerk linking (PR #63) |
+| 3 Nostr sync | **In progress** | PR 07 merged (#63); PR 08 — vault key wrap, at-rest + hosted ciphertext |
 | 4 Chutes inference | **In progress** | PR 12 merged (#62) — Chutes provider, catalogue, consent, settings UI; migration `0003_user_inference_settings` |
 | 5 Local agent | Not started | |
 | 6 Product & migration | Not started | |
@@ -29,7 +29,7 @@ Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 |---------|------|----------------|
 | `bun run typecheck` | 0 | Clean |
 | `bun run lint` | 0 | Clean |
-| `bun test` | 0 | 60+ tests (vault/chat contracts, identity, inference registry + Chutes/consent) |
+| `bun test` | 0 | 247 tests (incl. crypto: wrap, envelopes, IDB, NIP-44 payload, hosted plaintext guard) |
 | `bun run build` | 0 | Pass after PR #59 Clerk layout split (`force-dynamic` / client providers) |
 
 Build without Clerk keys was fixed in PR #59; CI supplies test keys via workflow.
@@ -58,7 +58,7 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 | Item | Owner | Mitigation |
 |------|-------|------------|
 | Clerk keys for `next build` | Eng | GH secrets or dynamic rendering |
-| Encryption design review | Rohit | Before PR 08 merge |
+| Encryption design review | Rohit | Before PR 08 merge to `main` (implementation on `dev`) |
 | CORS on Chutes from browser | Eng | Hosted mode uses server route; local gateway fallback if needed |
 
 ## Open questions for Rohit
@@ -72,14 +72,14 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 
 ## Next actions
 
-1. Land **PR 07** on `dev`: Nostr identity & signer integration (#63).
-2. Continue roadmap PR 06+ per `00b-implementation-plan.md`.
+1. Land **PR 08** on `dev`: encryption & key management (`docs/roadmap/08-encryption-key-management.md`).
+2. Continue PR 06 / 09 per `00b-implementation-plan.md`.
 
 ## Open PRs
 
 | Branch | Title | Status |
 |--------|-------|--------|
-| `cursor/nostr-identity-signer-4249` | feat(identity): Nostr identity & signer integration (PR 07) | Open → `dev` |
+| `cursor/pr-08-encryption-key-management-c47a` | 0xMem PR 08: Encryption & key management | Open → `dev` |
 
 ## Research notes (verified / unverified)
 
