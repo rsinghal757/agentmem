@@ -4,7 +4,7 @@
 
 - Documentation-only PR: `docs/roadmap/` (master plan through progress) and `docs/adr/` (001–012) per bot-store master spec; targets evolving AgentMem into local-first 0xMem.
 - Baseline on agent VM: `typecheck`/`lint`/`bun test` pass; `bun run build` blocked without valid Clerk publishable key at static prerender.
-- PR 07 (Nostr identity & signer) merged #63 on `dev`. PR 08 (vault encryption) in flight: `src/lib/crypto/*`, `EncryptedVaultStorage`, hosted ciphertext policy, migration `0007_user_vault_encryption_settings` (skips contested 0005/0006). Lock purges decrypted SWR caches + bumps `vaultCacheKey` epoch; key rotation is crash-safe via pending wrapped key + rotation state until `completeVaultKeyRotation`.
+- PR 13 (local agent vault tools) merged on `dev`. PR 08 (vault encryption) in flight: `src/lib/crypto/*`, `EncryptedVaultStorage`, hosted ciphertext policy, migration `0007_user_vault_encryption_settings` + `ensureUserVaultEncryptionSettingsTable` bootstrap fallback. Server tools default to `getPolicyVaultStorage`; local tools use `getClientVaultStorage()` (`EncryptedVaultStorage`). Lock purges SWR caches; crash-safe key rotation via pending wrapped key.
 - PR 04 (local vault) in flight on branch `cursor/local-vault-persistence-ffed` targeting `dev`.
 
 ## Current State

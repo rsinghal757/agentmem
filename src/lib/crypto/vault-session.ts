@@ -17,12 +17,13 @@ import type { VaultKeyRingEntry } from "./note-envelope";
 import {
   clearPendingWrappedVaultKey,
   clearVaultRotationArtifacts,
-  clearVaultRotationState,
   readPendingWrappedVaultKey,
   readVaultRotationState,
   writePendingWrappedVaultKey,
   writeVaultRotationState,
 } from "./vault-rotation-storage";
+import { revertEnvelopesToPreviousKey } from "./note-migration";
+import type { VaultStorage } from "@/types/vault";
 
 export class VaultLockedError extends Error {
   constructor(message = "Vault encryption session is locked") {
@@ -234,8 +235,13 @@ export class VaultKeySession {
     if (!activeRecord) {
       throw new Error("vault_wrap_missing");
     }
+    if (this.hasPendingKeyRotation() || readPendingWrappedVaultKey(this.driver)) {
+      throw new Error("vault_rotation_already_pending");
+    }
     const previousKeyId = activeRecord.keyId;
-    const previousVaultKey = await unwrapVaultKey(activeRecord, params.currentPassphrase);
+    const previousVaultKeyRaw = await unwrapVaultKey(activeRecord, params.currentPassphrase);
+    const previousVaultKey = new Uint8Array(previousVaultKeyRaw);
+    previousVaultKeyRaw.fill(0);
     const material = generateVaultKeyMaterial();
     material.vaultId = activeRecord.vaultId;
     const pendingWrap = await wrapVaultKey(material.vaultKey, params.newPassphrase, {
@@ -250,7 +256,9 @@ export class VaultKeySession {
       newKeyId: material.keyId,
       startedAt: new Date().toISOString(),
     });
-    const pendingKey = await unwrapVaultKey(pendingWrap, params.newPassphrase);
+    const pendingKeyRaw = await unwrapVaultKey(pendingWrap, params.newPassphrase);
+    const pendingKey = new Uint8Array(pendingKeyRaw);
+    pendingKeyRaw.fill(0);
     material.vaultKey.fill(0);
     this.zeroUnlocked();
     const newSession: UnlockedVaultSession = {
@@ -258,8 +266,8 @@ export class VaultKeySession {
       vaultId: activeRecord.vaultId,
       keyId: material.keyId,
       decryptKeyRing: [
-        { keyId: previousKeyId, vaultKey: previousVaultKey },
-        { keyId: material.keyId, vaultKey: pendingKey },
+        { keyId: previousKeyId, vaultKey: new Uint8Array(previousVaultKey) },
+        { keyId: material.keyId, vaultKey: new Uint8Array(pendingKey) },
       ],
     };
     this.unlocked = newSession;
@@ -285,10 +293,54 @@ export class VaultKeySession {
     await this.unlock(passphrase);
   }
 
-  /** Abort rotation and keep the prior active wrap. */
-  cancelVaultKeyRotation(): void {
+  /**
+   * Abort a pending rotation: re-wrap any notes already migrated to the pending key
+   * back to the active key, clear pending artifacts, and restore the active write key.
+   */
+  async cancelVaultKeyRotation(params: {
+    userId: string;
+    storage: VaultStorage;
+    activePassphrase: string;
+    rotationPassphrase?: string;
+  }): Promise<void> {
     if (!this.driver) return;
+    const rotation = readVaultRotationState(this.driver);
+    const pendingWrap = readPendingWrappedVaultKey(this.driver);
+    if (!rotation || !pendingWrap) {
+      return;
+    }
+
+    if (!this.isUnlocked()) {
+      await this.unlock(params.activePassphrase, {
+        rotationPassphrase: params.rotationPassphrase,
+      });
+    }
+    const unlocked = this.requireUnlocked();
+
+    const previousEntry = unlocked.decryptKeyRing.find(
+      (e) => e.keyId === rotation.previousKeyId,
+    );
+    const pendingEntry = unlocked.decryptKeyRing.find(
+      (e) => e.keyId === rotation.newKeyId,
+    );
+    if (!previousEntry || !pendingEntry) {
+      throw new Error("vault_rotation_cancel_requires_unlock");
+    }
+
+    const paths = await params.storage.list(params.userId, "", true);
+    await revertEnvelopesToPreviousKey({
+      storage: params.storage,
+      userId: params.userId,
+      paths,
+      previousKeyId: rotation.previousKeyId,
+      pendingKeyId: rotation.newKeyId,
+      previousVaultKey: previousEntry.vaultKey,
+      pendingVaultKey: pendingEntry.vaultKey,
+    });
+
     clearVaultRotationArtifacts(this.driver);
+    this.zeroUnlocked();
+    await this.unlock(params.activePassphrase);
   }
 
   /** Disables encryption flag only — does not delete wrapped key or re-encrypt notes. */

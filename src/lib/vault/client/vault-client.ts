@@ -18,6 +18,10 @@ import type { VaultPersistenceMode } from "./mode";
 import { getClientVaultStorage } from "./local-storage";
 import { listRecentVaultNotes } from "./recent-notes";
 import type { RecentNote } from "./recent-notes";
+import {
+  enrichHostedRecentNotes,
+  type HostedRecentNoteWire,
+} from "./hosted-recent-notes";
 
 export type VaultFileListResponse = { files: string[]; count: number };
 export type VaultFileReadResponse = {
@@ -232,7 +236,13 @@ export async function vaultClientRecentNotes(
       const data = await response.json().catch(() => ({}));
       throw new Error((data as { error?: string }).error || "Failed to list recent notes");
     }
-    return response.json();
+    const payload = (await response.json()) as { notes: HostedRecentNoteWire[] };
+    const session = getVaultKeySession();
+    const notes = await enrichHostedRecentNotes(payload.notes, {
+      vaultUnlocked: session.getUnlocked() != null,
+      readDecrypted: (path) => hostedRead(userId, path),
+    });
+    return { notes };
   }
   const notes = await listRecentVaultNotes(userId, getClientVaultStorage(), limit);
   return { notes };

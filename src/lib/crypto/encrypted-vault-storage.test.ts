@@ -73,7 +73,7 @@ describe("EncryptedVaultStorage", () => {
     expect(activeMid.keyId).toBe(activeBefore.keyId);
     expect(session.hasPendingKeyRotation()).toBe(true);
     const count = await reencryptAllEnvelopesForNewKey({
-      storage: inner,
+      storage,
       userId,
       paths: ["note.md"],
       oldVaultKey: rotation.previousVaultKey,
@@ -119,7 +119,7 @@ describe("EncryptedVaultStorage", () => {
     expect(oldRingEntry).toBeDefined();
 
     const count = await reencryptAllEnvelopesForNewKey({
-      storage: inner,
+      storage: resumedStorage,
       userId,
       paths: ["note.md"],
       oldVaultKey: oldRingEntry!.vaultKey,
