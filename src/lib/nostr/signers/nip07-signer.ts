@@ -45,8 +45,9 @@ export class Nip07NostrSigner implements NostrSigner {
     return nip44WithWindowNostr(
       this.requireNostr(),
       peerPubkeyHex,
-      ciphertext,
+      "",
       "decrypt",
+      ciphertext,
     );
   }
 

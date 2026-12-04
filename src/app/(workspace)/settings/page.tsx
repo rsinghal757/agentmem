@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { NostrIdentitySettings } from "@/components/settings/NostrIdentitySettings";
 
 export default function SettingsPage() {
@@ -5,6 +6,15 @@ export default function SettingsPage() {
     <div className="h-full overflow-y-auto">
       <div className="mx-auto w-full max-w-[var(--measure)] px-6 py-10 sm:px-10">
         <p className="eyebrow">Settings</p>
+        <nav className="mb-4 flex flex-wrap gap-3 text-[13px]">
+          <span className="font-medium text-[var(--text-strong)]">Identity</span>
+          <Link
+            href="/settings/inference"
+            className="text-[var(--text-muted)] hover:text-[var(--text-strong)]"
+          >
+            Inference
+          </Link>
+        </nav>
         <h1 className="mt-2 font-serif text-3xl font-normal tracking-[-0.02em] text-[var(--text-strong)]">
           Identity
         </h1>

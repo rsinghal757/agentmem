@@ -1,4 +1,5 @@
 import { decode, nsecEncode } from "nostr-tools/nip19";
+import { getPublicKey } from "nostr-tools/pure";
 import { bytesToHex, hexToBytes } from "nostr-tools/utils";
 
 export const LOCAL_NOSTR_KEY_STORAGE_KEY = "0xmem.nostr.local-secret";
@@ -12,6 +13,15 @@ export type LocalNostrKeyRecord = {
   /** User acknowledged loss-of-key warning. */
   acknowledgedRisk: boolean;
 };
+
+/** Throws when the secret cannot produce a valid secp256k1 pubkey. */
+export function validateImportableSecretKey(secretKey: Uint8Array): string {
+  try {
+    return getPublicKey(secretKey);
+  } catch {
+    throw new Error("Invalid secp256k1 secret key");
+  }
+}
 
 export function parseImportedNsec(input: string): Uint8Array {
   const trimmed = input.trim();
@@ -66,6 +76,7 @@ export function writeLocalNostrKeyRecord(
   if (!acknowledgedRisk) {
     throw new Error("Risk acknowledgement required before storing a local key");
   }
+  validateImportableSecretKey(secretKey);
   const record: LocalNostrKeyRecord = {
     secretHex: bytesToHex(secretKey),
     createdAt: new Date().toISOString(),

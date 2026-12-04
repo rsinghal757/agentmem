@@ -33,6 +33,8 @@ export function NostrIdentitySettings() {
   const [ackRisk, setAckRisk] = useState(false);
   const [bunkerUrl, setBunkerUrl] = useState("");
   const [nip07Available, setNip07Available] = useState(false);
+  const [exportedNsecHint, setExportedNsecHint] = useState<string | null>(null);
+  const [showForgetConfirm, setShowForgetConfirm] = useState(false);
 
   const refreshLinkStatus = useCallback(async () => {
     const response = await fetch("/api/identity/nostr/status");
@@ -149,7 +151,39 @@ export function NostrIdentitySettings() {
     setError(null);
     setBusy("disconnect");
     try {
+      setShowForgetConfirm(false);
       await activeSigner?.disconnect();
+      await syncActiveSigner(null);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function exportLocalNsec() {
+    if (!activeSigner || activeSigner.kind !== "local-key") return;
+    const localSigner = activeSigner as LocalKeyNostrSigner;
+    const nsec = localSigner.exportSecretNsec();
+    if (!nsec) {
+      setError("No local key loaded to export");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(nsec);
+      setExportedNsecHint("nsec copied to clipboard — store it somewhere safe.");
+    } catch {
+      setExportedNsecHint("Copy this nsec manually and store it somewhere safe.");
+      setError(nsec);
+    }
+  }
+
+  async function forgetLocalKey() {
+    if (!activeSigner || activeSigner.kind !== "local-key") return;
+    const localSigner = activeSigner as LocalKeyNostrSigner;
+    setError(null);
+    setBusy("forget");
+    try {
+      await localSigner.forgetStoredKey();
+      setShowForgetConfirm(false);
       await syncActiveSigner(null);
     } finally {
       setBusy(null);
@@ -259,6 +293,73 @@ export function NostrIdentitySettings() {
               </Button>
             ) : null}
           </div>
+
+          {activeSigner?.kind === "local-key" ? (
+            <div className="space-y-2 rounded-lg border border-border bg-[var(--surface-muted)] p-3 text-[12px]">
+              <p className="text-[var(--text-muted)]">
+                Disconnect ends this session only. To remove the key from this browser, export your
+                nsec first, then use forget key.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy != null}
+                  onClick={() => void exportLocalNsec()}
+                >
+                  Copy nsec backup
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={busy != null}
+                  onClick={() => setShowForgetConfirm(true)}
+                >
+                  Forget local key…
+                </Button>
+              </div>
+              {exportedNsecHint ? (
+                <p className="text-[var(--text-muted)]">{exportedNsecHint}</p>
+              ) : null}
+              {showForgetConfirm ? (
+                <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-3">
+                  <p className="text-[var(--text-strong)]">
+                    This permanently deletes the private key from this browser. Export your nsec
+                    before continuing — you cannot recover this npub afterwards.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void exportLocalNsec()}
+                    >
+                      Export nsec first
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      disabled={busy != null}
+                      onClick={() => void forgetLocalKey()}
+                    >
+                      {busy === "forget" ? "Forgetting…" : "Yes, forget key"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setShowForgetConfirm(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="space-y-2 rounded-lg border border-dashed border-amber-300/80 bg-amber-50/50 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
             <p className="text-[13px] font-medium text-[var(--text-strong)]">Local key (advanced)</p>

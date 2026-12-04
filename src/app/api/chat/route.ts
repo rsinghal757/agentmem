@@ -2,17 +2,49 @@ import { NextResponse } from "next/server";
 import { createAgentUIStreamResponse } from "ai";
 import { createAgent } from "@/lib/agent/agent";
 import { requireUserId } from "@/lib/auth";
+import { getInferenceRegistry } from "@/lib/inference/registry";
+import { getInferencePreferencesStorage } from "@/lib/inference/preferences/storage";
+import {
+  InferenceResolveError,
+  resolveInferenceForUser,
+} from "@/lib/inference/resolve";
 
 export async function POST(request: Request) {
-  const { messages } = await request.json();
+  const { messages, vaultMode } = await request.json();
+  const localVaultMode = vaultMode === "local";
   const userId = await requireUserId();
 
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  return createAgentUIStreamResponse({
-    agent: createAgent(userId),
-    uiMessages: messages,
-  });
+  try {
+    const resolved = await resolveInferenceForUser(
+      userId,
+      getInferenceRegistry(),
+      getInferencePreferencesStorage(),
+      { localVaultMode },
+    );
+
+    return createAgentUIStreamResponse({
+      agent: createAgent(userId, {
+        providerId: resolved.providerId,
+        modelId: resolved.modelId,
+      }),
+      uiMessages: messages,
+    });
+  } catch (error) {
+    if (error instanceof InferenceResolveError) {
+      return NextResponse.json(
+        {
+          error: error.code,
+          message: error.message,
+          providerId: error.providerId,
+          settingsUrl: "/settings/inference",
+        },
+        { status: error.code === "CONSENT_REQUIRED" ? 403 : 503 },
+      );
+    }
+    throw error;
+  }
 }

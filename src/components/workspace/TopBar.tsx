@@ -16,6 +16,10 @@ type Crumb = { label: string; href?: string };
 function useCrumbs(): Crumb[] {
   const pathname = usePathname();
 
+  if (pathname === "/settings/inference") {
+    return [{ label: "Settings", href: "/settings/inference" }, { label: "Inference" }];
+  }
+
   if (pathname === "/vault/graph") {
     return [{ label: "Graph" }];
   }

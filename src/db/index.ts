@@ -3,6 +3,9 @@ import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import * as schema from "./schema";
+import { resolveMigrationsFolder } from "./migrations-folder";
+import { ensureUserInferenceSettingsTable } from "./user-inference-settings-table";
+import { ensureNostrIdentityTables } from "./nostr-identity-tables";
 
 const connectionString = process.env.DATABASE_URL;
 const shouldAutoMigrate = process.env.AUTO_DB_MIGRATE !== "false";
@@ -132,28 +135,8 @@ async function ensureSchemaTables(
     ON vault_notes (user_id, path);
   `);
 
-  await database.execute(sql`
-    CREATE TABLE IF NOT EXISTS nostr_identity_links (
-      clerk_user_id text PRIMARY KEY NOT NULL,
-      pubkey_hex text NOT NULL,
-      linked_at timestamp DEFAULT now()
-    );
-  `);
-
-  await database.execute(sql`
-    CREATE UNIQUE INDEX IF NOT EXISTS nostr_identity_links_pubkey_unique
-    ON nostr_identity_links (pubkey_hex);
-  `);
-
-  await database.execute(sql`
-    CREATE TABLE IF NOT EXISTS nostr_link_challenges (
-      nonce text PRIMARY KEY NOT NULL,
-      clerk_user_id text NOT NULL,
-      issued_at timestamp DEFAULT now() NOT NULL,
-      expires_at timestamp NOT NULL,
-      consumed_at timestamp
-    );
-  `);
+  await ensureUserInferenceSettingsTable(database);
+  await ensureNostrIdentityTables(database);
 }
 
 async function ensureMigrations(
@@ -162,9 +145,13 @@ async function ensureMigrations(
   if (!shouldAutoMigrate || migrationsEnsured) return;
 
   if (!migrationPromise) {
-    migrationPromise = migrate(database, { migrationsFolder: "./src/db/migrations" })
-      .then(() => {
+    migrationPromise = migrate(database, {
+      migrationsFolder: resolveMigrationsFolder(),
+    })
+      .then(async () => {
         console.log("[DB] Auto-migrations complete");
+        await ensureUserInferenceSettingsTable(database);
+        await ensureNostrIdentityTables(database);
       })
       .catch(async (error) => {
         const message =

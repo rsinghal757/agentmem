@@ -4,7 +4,9 @@ import { hexToBytes } from "nostr-tools/utils";
 import type { NostrSigner } from "@/types/nostr-signer";
 import {
   clearLocalNostrKeyRecord,
+  encodeSecretForExport,
   readLocalNostrKeyRecord,
+  validateImportableSecretKey,
   writeLocalNostrKeyRecord,
   type LocalKeyStorageDriver,
 } from "../local-key-storage";
@@ -31,6 +33,7 @@ export class LocalKeyNostrSigner implements NostrSigner {
     secretKey: Uint8Array,
     options?: { persist?: boolean; acknowledgedRisk?: boolean; driver?: LocalKeyStorageDriver },
   ): LocalKeyNostrSigner {
+    validateImportableSecretKey(secretKey);
     const signer = new LocalKeyNostrSigner(options?.driver ?? defaultBrowserDriver());
     signer.secretKey = secretKey;
     if (options?.persist && signer.driver) {
@@ -43,7 +46,14 @@ export class LocalKeyNostrSigner implements NostrSigner {
     if (!this.driver) return false;
     const record = readLocalNostrKeyRecord(this.driver);
     if (!record) return false;
-    this.secretKey = hexToBytes(record.secretHex);
+    const secretKey = hexToBytes(record.secretHex);
+    try {
+      validateImportableSecretKey(secretKey);
+    } catch {
+      clearLocalNostrKeyRecord(this.driver);
+      return false;
+    }
+    this.secretKey = secretKey;
     return true;
   }
 
@@ -72,10 +82,25 @@ export class LocalKeyNostrSigner implements NostrSigner {
     return decrypt(ciphertext);
   }
 
+  /** End the in-memory session without deleting the persisted key. */
   async disconnect(): Promise<void> {
+    this.secretKey = null;
+  }
+
+  /** Permanently remove the key from browser storage (destructive). */
+  async forgetStoredKey(): Promise<void> {
     this.secretKey = null;
     if (this.driver) {
       clearLocalNostrKeyRecord(this.driver);
     }
+  }
+
+  exportSecretNsec(): string | null {
+    if (!this.secretKey) return null;
+    return encodeSecretForExport(this.secretKey);
+  }
+
+  static hasPersistedKey(driver: LocalKeyStorageDriver): boolean {
+    return readLocalNostrKeyRecord(driver) != null;
   }
 }
