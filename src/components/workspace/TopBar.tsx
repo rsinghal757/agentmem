@@ -9,6 +9,7 @@ import { ThemeToggle } from "@/components/workspace/ThemeToggle";
 import { OfflineIndicator } from "@/components/workspace/OfflineIndicator";
 import { VaultModeIndicator } from "@/components/workspace/VaultModeIndicator";
 import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
+import { AFTER_SIGN_OUT_URL } from "@/lib/vault/client/offline-vault-user";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -170,7 +171,7 @@ export function TopBar({
 
         <div className="ml-1 flex items-center">
           <SignedIn>
-            <UserButton afterSignOutUrl="/" />
+            <UserButton afterSignOutUrl={AFTER_SIGN_OUT_URL} />
           </SignedIn>
           <SignedOut>
             <SignInButton>

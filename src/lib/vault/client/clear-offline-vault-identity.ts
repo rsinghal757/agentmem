@@ -5,18 +5,31 @@ import {
 } from "@/lib/vault/client/offline-vault-user";
 
 /**
- * Drop the remembered vault user id and purge that user's IndexedDB notes.
- * Hosted vault is unchanged; this targets shared-browser safety after sign-out.
+ * Forget the remembered vault user id after an explicit sign-out. Local notes are
+ * kept: they stay keyed by user id in IndexedDB and are never shown to another
+ * account. Only call this for a user-initiated sign-out, never for passive auth loss.
  */
-export async function clearOfflineVaultIdentityOnSignOut(): Promise<void> {
-  const userId = readOfflineVaultUserId();
+export function clearOfflineVaultIdentityOnSignOut(): void {
   clearRememberedVaultUserId();
-  if (!userId) {
-    return;
+}
+
+/**
+ * Permanently delete the given user's local-only IndexedDB notes. Requires an
+ * explicit `confirmed: true` from a user confirmation; never call automatically.
+ * Returns whether notes were purged.
+ */
+export async function purgeOfflineVaultNotes(options: {
+  confirmed: boolean;
+  userId?: string | null;
+}): Promise<boolean> {
+  const userId = options.userId ?? readOfflineVaultUserId();
+  if (options.confirmed !== true || !userId) {
+    return false;
   }
   try {
     await getClientVaultStorage().clearUserNotes(userId);
+    return true;
   } catch {
-    // Best-effort: sign-out must not fail if IDB is unavailable.
+    return false;
   }
 }

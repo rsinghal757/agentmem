@@ -4,7 +4,10 @@ import {
   LAST_VAULT_USER_ID_KEY,
   readOfflineVaultUserId,
   rememberVaultUserId,
-  shouldClearRememberedVaultUserOnAuthState,
+  clearExplicitSignOutIntent,
+  hasExplicitSignOutIntent,
+  markExplicitSignOutIntent,
+  shouldClearRememberedVaultUserOnExplicitSignOut,
 } from "./offline-vault-user";
 
 describe("offline vault user remember/clear", () => {
@@ -49,44 +52,68 @@ describe("offline vault user remember/clear", () => {
   });
 });
 
-describe("shouldClearRememberedVaultUserOnAuthState", () => {
-  test("clears when signed out, loaded, and online", () => {
+describe("shouldClearRememberedVaultUserOnExplicitSignOut", () => {
+  test("clears only when loaded, signed out, and the user explicitly signed out", () => {
     expect(
-      shouldClearRememberedVaultUserOnAuthState({
+      shouldClearRememberedVaultUserOnExplicitSignOut({
         isAuthLoaded: true,
         isSignedIn: false,
-        isOnline: true,
+        explicitSignOutIntent: true,
       }),
     ).toBe(true);
   });
 
-  test("preserves while auth is loading", () => {
+  test("passive signed-out state (session expiry) preserves identity", () => {
     expect(
-      shouldClearRememberedVaultUserOnAuthState({
-        isAuthLoaded: false,
+      shouldClearRememberedVaultUserOnExplicitSignOut({
+        isAuthLoaded: true,
         isSignedIn: false,
-        isOnline: true,
+        explicitSignOutIntent: false,
       }),
     ).toBe(false);
   });
 
-  test("preserves while offline even if signed out", () => {
+  test("preserves while auth is loading", () => {
     expect(
-      shouldClearRememberedVaultUserOnAuthState({
-        isAuthLoaded: true,
+      shouldClearRememberedVaultUserOnExplicitSignOut({
+        isAuthLoaded: false,
         isSignedIn: false,
-        isOnline: false,
+        explicitSignOutIntent: true,
       }),
     ).toBe(false);
   });
 
   test("does not clear while signed in", () => {
     expect(
-      shouldClearRememberedVaultUserOnAuthState({
+      shouldClearRememberedVaultUserOnExplicitSignOut({
         isAuthLoaded: true,
         isSignedIn: true,
-        isOnline: true,
+        explicitSignOutIntent: true,
       }),
     ).toBe(false);
+  });
+});
+
+describe("explicit sign-out intent flag", () => {
+  const originalWindow = (globalThis as { window?: unknown }).window;
+
+  afterEach(() => {
+    (globalThis as { window?: unknown }).window = originalWindow;
+  });
+
+  test("mark, read, and clear round-trip via sessionStorage", () => {
+    const store = new Map<string, string>();
+    (globalThis as { window?: unknown }).window = {
+      sessionStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+      },
+    };
+    expect(hasExplicitSignOutIntent()).toBe(false);
+    markExplicitSignOutIntent();
+    expect(hasExplicitSignOutIntent()).toBe(true);
+    clearExplicitSignOutIntent();
+    expect(hasExplicitSignOutIntent()).toBe(false);
   });
 });

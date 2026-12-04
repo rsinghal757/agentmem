@@ -7,6 +7,7 @@ import {
   formatImportHostedResult,
   importHostedVaultIntoLocal,
 } from "@/lib/vault/client/import-from-hosted";
+import { runFileInputImport } from "@/lib/vault/client/file-input-import";
 import { formatImportMarkdownResult } from "@/lib/vault/client/import-markdown";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import {
@@ -100,8 +101,8 @@ export function VaultModeIndicator() {
     }
   }
 
-  async function handleFolderFiles(files: FileList | null) {
-    if (!userId || importing || !files || files.length === 0) return;
+  async function handleFolderFiles(files: File[]) {
+    if (!userId || importing || files.length === 0) return;
     setImporting(true);
     setImportMessage(null);
     try {
@@ -138,11 +139,9 @@ export function VaultModeIndicator() {
         accept=".zip,application/zip"
         className="sr-only"
         onChange={(event) => {
-          const file = event.target.files?.item(0);
-          event.target.value = "";
-          if (file) {
-            void handleZipFile(file);
-          }
+          void runFileInputImport(event.target, async ([file]) => {
+            await handleZipFile(file);
+          });
         }}
       />
       <input
@@ -154,8 +153,7 @@ export function VaultModeIndicator() {
           webkitdirectory: "",
         } as InputHTMLAttributes<HTMLInputElement>)}
         onChange={(event) => {
-          void handleFolderFiles(event.target.files);
-          event.target.value = "";
+          void runFileInputImport(event.target, handleFolderFiles);
         }}
       />
 

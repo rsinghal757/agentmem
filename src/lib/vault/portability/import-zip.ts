@@ -119,18 +119,18 @@ function collectDecompressedMarkdownEntries(archive: Unzipped): MarkdownImportEn
 export async function importMarkdownFolderIntoVault(
   userId: string,
   storage: VaultStorage,
-  files: FileList,
+  files: ArrayLike<File>,
 ): Promise<ImportMarkdownResult> {
   const entries = await collectFolderMarkdownEntries(files);
   return importMarkdownIntoVault(userId, storage, entries);
 }
 
-async function collectFolderMarkdownEntries(files: FileList): Promise<MarkdownImportEntry[]> {
+async function collectFolderMarkdownEntries(files: ArrayLike<File>): Promise<MarkdownImportEntry[]> {
   let totalBytes = 0;
   const markdownEntries: MarkdownImportEntry[] = [];
 
   for (let index = 0; index < files.length; index += 1) {
-    const file = files.item(index);
+    const file = files[index];
     if (!file) {
       continue;
     }
