@@ -35,6 +35,17 @@ export function NostrIdentitySettings() {
   const [nip07Available, setNip07Available] = useState(false);
   const [exportedNsecHint, setExportedNsecHint] = useState<string | null>(null);
   const [showForgetConfirm, setShowForgetConfirm] = useState(false);
+  const [hasPersistedLocalKey, setHasPersistedLocalKey] = useState(false);
+  const [pendingReplace, setPendingReplace] = useState<"generate" | "import" | null>(null);
+  const [backedUpCurrentKey, setBackedUpCurrentKey] = useState(false);
+
+  const refreshPersistedKeyState = useCallback(() => {
+    if (typeof globalThis.localStorage === "undefined") {
+      setHasPersistedLocalKey(false);
+      return;
+    }
+    setHasPersistedLocalKey(LocalKeyNostrSigner.hasPersistedKey(globalThis.localStorage));
+  }, []);
 
   const refreshLinkStatus = useCallback(async () => {
     const response = await fetch("/api/identity/nostr/status");
@@ -67,8 +78,9 @@ export function NostrIdentitySettings() {
         await syncActiveSigner(local);
       }
     })();
+    refreshPersistedKeyState();
     void refreshLinkStatus();
-  }, [refreshLinkStatus, syncActiveSigner]);
+  }, [refreshLinkStatus, refreshPersistedKeyState, syncActiveSigner]);
 
   async function connectNip07() {
     setError(null);
@@ -84,10 +96,45 @@ export function NostrIdentitySettings() {
     }
   }
 
+  async function copyPersistedLocalNsec(): Promise<boolean> {
+    if (typeof globalThis.localStorage === "undefined") {
+      setError("Browser storage is not available");
+      return false;
+    }
+    const nsec =
+      (activeSigner?.kind === "local-key"
+        ? (activeSigner as LocalKeyNostrSigner).exportSecretNsec()
+        : null) ?? LocalKeyNostrSigner.exportPersistedNsec(globalThis.localStorage);
+    if (!nsec) {
+      setError("No stored local key to export");
+      return false;
+    }
+    try {
+      await navigator.clipboard.writeText(nsec);
+      setExportedNsecHint("Current nsec copied to clipboard — store it somewhere safe.");
+    } catch {
+      setExportedNsecHint("Copy this nsec manually and store it somewhere safe.");
+      setError(nsec);
+    }
+    return true;
+  }
+
   async function connectLocalGenerated() {
     if (!ackRisk) {
       setError("Acknowledge key-loss risk before storing a local key");
       return;
+    }
+    if (hasPersistedLocalKey) {
+      if (pendingReplace !== "generate") {
+        setPendingReplace("generate");
+        setBackedUpCurrentKey(false);
+        setError(null);
+        return;
+      }
+      if (!backedUpCurrentKey) {
+        setError("Confirm you have backed up your current key before replacing it");
+        return;
+      }
     }
     setError(null);
     setBusy("local-generate");
@@ -95,8 +142,13 @@ export function NostrIdentitySettings() {
       const signer = LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
         persist: true,
         acknowledgedRisk: true,
+        replaceExisting: hasPersistedLocalKey,
       });
       await syncActiveSigner(signer);
+      setAckRisk(false);
+      setBackedUpCurrentKey(false);
+      setPendingReplace(null);
+      refreshPersistedKeyState();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Failed to create local key");
     } finally {
@@ -109,6 +161,18 @@ export function NostrIdentitySettings() {
       setError("Acknowledge key-loss risk before storing a local key");
       return;
     }
+    if (hasPersistedLocalKey) {
+      if (pendingReplace !== "import") {
+        setPendingReplace("import");
+        setBackedUpCurrentKey(false);
+        setError(null);
+        return;
+      }
+      if (!backedUpCurrentKey) {
+        setError("Confirm you have backed up your current key before replacing it");
+        return;
+      }
+    }
     setError(null);
     setBusy("local-import");
     try {
@@ -116,9 +180,14 @@ export function NostrIdentitySettings() {
       const signer = LocalKeyNostrSigner.fromSecretKey(secret, {
         persist: true,
         acknowledgedRisk: true,
+        replaceExisting: hasPersistedLocalKey,
       });
       await syncActiveSigner(signer);
       setImportNsec("");
+      setAckRisk(false);
+      setBackedUpCurrentKey(false);
+      setPendingReplace(null);
+      refreshPersistedKeyState();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Invalid nsec");
     } finally {
@@ -184,7 +253,10 @@ export function NostrIdentitySettings() {
     try {
       await localSigner.forgetStoredKey();
       setShowForgetConfirm(false);
+      setPendingReplace(null);
+      setBackedUpCurrentKey(false);
       await syncActiveSigner(null);
+      refreshPersistedKeyState();
     } finally {
       setBusy(null);
     }
@@ -381,15 +453,85 @@ export function NostrIdentitySettings() {
                 without a backup means losing this identity.
               </span>
             </label>
+            {pendingReplace ? (
+              <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-3">
+                <p className="text-[13px] font-medium text-[var(--text-strong)]">
+                  Replace stored local key
+                </p>
+                <p className="text-[12px] text-[var(--text-muted)]">
+                  {pendingReplace === "generate"
+                    ? "Generating a new key will overwrite the key saved in this browser."
+                    : "Importing will overwrite the key saved in this browser."}{" "}
+                  Export your current nsec first — the old npub cannot be recovered afterwards.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy != null}
+                    onClick={() => void copyPersistedLocalNsec()}
+                  >
+                    Copy current nsec
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setPendingReplace(null);
+                      setBackedUpCurrentKey(false);
+                      setError(null);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+                <label className="flex items-start gap-2 text-[12px] text-[var(--text-muted)]">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={backedUpCurrentKey}
+                    onChange={(event) => setBackedUpCurrentKey(event.target.checked)}
+                  />
+                  <span>I have backed up my current key</span>
+                </label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={
+                    busy != null ||
+                    !backedUpCurrentKey ||
+                    (pendingReplace === "import" && !importNsec.trim())
+                  }
+                  onClick={() =>
+                    void (pendingReplace === "generate"
+                      ? connectLocalGenerated()
+                      : connectLocalImport())
+                  }
+                >
+                  {busy === "local-generate" || busy === "local-import"
+                    ? "Replacing…"
+                    : pendingReplace === "generate"
+                      ? "Replace and generate new key"
+                      : "Replace and import"}
+                </Button>
+              </div>
+            ) : null}
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
                 size="sm"
                 variant="secondary"
-                disabled={busy != null}
+                disabled={busy != null || pendingReplace != null}
                 onClick={() => void connectLocalGenerated()}
               >
-                {busy === "local-generate" ? "Creating…" : "Generate local key"}
+                {busy === "local-generate" && !pendingReplace
+                  ? "Creating…"
+                  : hasPersistedLocalKey
+                    ? "Generate new local key…"
+                    : "Generate local key"}
               </Button>
             </div>
             <Input
@@ -402,10 +544,14 @@ export function NostrIdentitySettings() {
               type="button"
               size="sm"
               variant="secondary"
-              disabled={busy != null || !importNsec.trim()}
+              disabled={busy != null || !importNsec.trim() || pendingReplace === "generate"}
               onClick={() => void connectLocalImport()}
             >
-              {busy === "local-import" ? "Importing…" : "Import nsec"}
+              {busy === "local-import" && !pendingReplace
+                ? "Importing…"
+                : hasPersistedLocalKey
+                  ? "Import and replace…"
+                  : "Import nsec"}
             </Button>
           </div>
 

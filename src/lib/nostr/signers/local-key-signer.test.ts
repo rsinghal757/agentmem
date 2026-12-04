@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { generateSecretKey } from "nostr-tools/pure";
+import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { LocalKeyNostrSigner } from "./local-key-signer";
 import {
   LOCAL_NOSTR_KEY_STORAGE_KEY,
@@ -64,5 +64,44 @@ describe("LocalKeyNostrSigner", () => {
     ).toThrow(/Invalid secp256k1/);
 
     expect(readLocalNostrKeyRecord(driver)?.secretHex).toBe(before);
+  });
+
+  test("persist refuses overwrite without replaceExisting", () => {
+    const driver = createMemoryDriver();
+    const first = generateSecretKey();
+    LocalKeyNostrSigner.fromSecretKey(first, {
+      persist: true,
+      acknowledgedRisk: true,
+      driver,
+    });
+    const before = readLocalNostrKeyRecord(driver)?.secretHex;
+    expect(() =>
+      LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
+        persist: true,
+        acknowledgedRisk: true,
+        driver,
+      }),
+    ).toThrow(/local_key_already_stored/);
+    expect(readLocalNostrKeyRecord(driver)?.secretHex).toBe(before);
+  });
+
+  test("persist replaces stored key when replaceExisting is true", async () => {
+    const driver = createMemoryDriver();
+    const first = generateSecretKey();
+    const second = generateSecretKey();
+    LocalKeyNostrSigner.fromSecretKey(first, {
+      persist: true,
+      acknowledgedRisk: true,
+      driver,
+    });
+    LocalKeyNostrSigner.fromSecretKey(second, {
+      persist: true,
+      acknowledgedRisk: true,
+      driver,
+      replaceExisting: true,
+    });
+    const reloaded = new LocalKeyNostrSigner(driver);
+    expect(await reloaded.loadFromStorage()).toBe(true);
+    expect(await reloaded.getPublicKey()).toBe(getPublicKey(second));
   });
 });

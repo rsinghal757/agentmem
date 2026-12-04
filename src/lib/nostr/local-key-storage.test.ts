@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { generateSecretKey } from "nostr-tools/pure";
+import { bytesToHex } from "nostr-tools/utils";
 import {
   clearLocalNostrKeyRecord,
+  exportPersistedNsec,
   readLocalNostrKeyRecord,
   writeLocalNostrKeyRecord,
   parseImportedNsec,
   LOCAL_NOSTR_KEY_STORAGE_KEY,
+  encodeSecretForExport,
 } from "./local-key-storage";
-import { encodeSecretForExport } from "./local-key-storage";
 
 function createMemoryDriver() {
   const map = new Map<string, string>();
@@ -49,5 +51,33 @@ describe("local Nostr key storage", () => {
     const nsec = encodeSecretForExport(secret);
     const roundTrip = parseImportedNsec(nsec);
     expect(roundTrip).toEqual(secret);
+  });
+
+  test("refuses overwrite without replaceExisting flag", () => {
+    const driver = createMemoryDriver();
+    const first = generateSecretKey();
+    writeLocalNostrKeyRecord(driver, first, true);
+    const before = readLocalNostrKeyRecord(driver)!.secretHex;
+    const second = generateSecretKey();
+    expect(() => writeLocalNostrKeyRecord(driver, second, true)).toThrow(
+      /local_key_already_stored/,
+    );
+    expect(readLocalNostrKeyRecord(driver)!.secretHex).toBe(before);
+  });
+
+  test("allows overwrite with replaceExisting flag", () => {
+    const driver = createMemoryDriver();
+    const first = generateSecretKey();
+    const second = generateSecretKey();
+    writeLocalNostrKeyRecord(driver, first, true);
+    writeLocalNostrKeyRecord(driver, second, true, { replaceExisting: true });
+    expect(readLocalNostrKeyRecord(driver)!.secretHex).toBe(bytesToHex(second));
+  });
+
+  test("exportPersistedNsec returns nsec for stored key", () => {
+    const driver = createMemoryDriver();
+    const secret = generateSecretKey();
+    writeLocalNostrKeyRecord(driver, secret, true);
+    expect(exportPersistedNsec(driver)).toBe(encodeSecretForExport(secret));
   });
 });

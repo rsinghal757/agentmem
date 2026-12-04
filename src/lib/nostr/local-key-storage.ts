@@ -68,14 +68,35 @@ export function readLocalNostrKeyRecord(
   }
 }
 
+export function hasLocalNostrKeyRecord(driver: LocalKeyStorageDriver): boolean {
+  return readLocalNostrKeyRecord(driver) != null;
+}
+
+export function exportPersistedNsec(driver: LocalKeyStorageDriver): string | null {
+  const record = readLocalNostrKeyRecord(driver);
+  if (!record) return null;
+  return encodeSecretForExport(hexToBytes(record.secretHex));
+}
+
+export function assertCanPersistLocalKey(
+  driver: LocalKeyStorageDriver,
+  replaceExisting: boolean,
+): void {
+  if (hasLocalNostrKeyRecord(driver) && !replaceExisting) {
+    throw new Error("local_key_already_stored");
+  }
+}
+
 export function writeLocalNostrKeyRecord(
   driver: LocalKeyStorageDriver,
   secretKey: Uint8Array,
   acknowledgedRisk: boolean,
+  options?: { replaceExisting?: boolean },
 ): void {
   if (!acknowledgedRisk) {
     throw new Error("Risk acknowledgement required before storing a local key");
   }
+  assertCanPersistLocalKey(driver, options?.replaceExisting ?? false);
   validateImportableSecretKey(secretKey);
   const record: LocalNostrKeyRecord = {
     secretHex: bytesToHex(secretKey),

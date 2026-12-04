@@ -1,5 +1,7 @@
 import { describe, expect, test, mock, beforeEach, afterEach, beforeAll } from "bun:test";
+import { generateSecretKey } from "nostr-tools/pure";
 import { Window } from "happy-dom";
+import { writeLocalNostrKeyRecord } from "@/lib/nostr/local-key-storage";
 
 const dom = new Window();
 Object.assign(globalThis as object, {
@@ -37,6 +39,7 @@ describe("NostrIdentitySettings", () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
+    dom.window.localStorage.clear();
     mountTarget = dom.document.createElement("div");
     dom.document.body.appendChild(
       mountTarget as unknown as Parameters<typeof dom.document.body.appendChild>[0],
@@ -61,5 +64,31 @@ describe("NostrIdentitySettings", () => {
     expect(text).toContain("Nostr signer");
     expect(text).toContain("never uploaded");
     expect(text).toContain("Plaintext storage");
+  });
+
+  test("prompts replace confirmation when generating over stored key", async () => {
+    writeLocalNostrKeyRecord(dom.window.localStorage, generateSecretKey(), true);
+    await act(async () => {
+      root.render(createElement(NostrIdentitySettings));
+    });
+
+    const riskLabel = Array.from(mountTarget.querySelectorAll("label")).find((label) =>
+      label.textContent?.includes("anyone with this browser"),
+    );
+    expect(riskLabel).toBeTruthy();
+    await act(async () => {
+      riskLabel!.querySelector("input")?.click();
+    });
+
+    const generateBtn = Array.from(mountTarget.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("Generate"),
+    );
+    expect(generateBtn).toBeTruthy();
+    await act(async () => {
+      generateBtn!.click();
+    });
+
+    expect(mountTarget.textContent ?? "").toContain("Replace stored local key");
+    expect(mountTarget.textContent ?? "").toContain("I have backed up my current key");
   });
 });

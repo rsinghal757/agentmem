@@ -5,6 +5,7 @@ import type { NostrSigner } from "@/types/nostr-signer";
 import {
   clearLocalNostrKeyRecord,
   encodeSecretForExport,
+  exportPersistedNsec as exportPersistedNsecFromStorage,
   readLocalNostrKeyRecord,
   validateImportableSecretKey,
   writeLocalNostrKeyRecord,
@@ -31,13 +32,20 @@ export class LocalKeyNostrSigner implements NostrSigner {
 
   static fromSecretKey(
     secretKey: Uint8Array,
-    options?: { persist?: boolean; acknowledgedRisk?: boolean; driver?: LocalKeyStorageDriver },
+    options?: {
+      persist?: boolean;
+      acknowledgedRisk?: boolean;
+      driver?: LocalKeyStorageDriver;
+      replaceExisting?: boolean;
+    },
   ): LocalKeyNostrSigner {
     validateImportableSecretKey(secretKey);
     const signer = new LocalKeyNostrSigner(options?.driver ?? defaultBrowserDriver());
     signer.secretKey = secretKey;
     if (options?.persist && signer.driver) {
-      writeLocalNostrKeyRecord(signer.driver, secretKey, options.acknowledgedRisk ?? true);
+      writeLocalNostrKeyRecord(signer.driver, secretKey, options.acknowledgedRisk ?? true, {
+        replaceExisting: options.replaceExisting ?? false,
+      });
     }
     return signer;
   }
@@ -102,5 +110,9 @@ export class LocalKeyNostrSigner implements NostrSigner {
 
   static hasPersistedKey(driver: LocalKeyStorageDriver): boolean {
     return readLocalNostrKeyRecord(driver) != null;
+  }
+
+  static exportPersistedNsec(driver: LocalKeyStorageDriver): string | null {
+    return exportPersistedNsecFromStorage(driver);
   }
 }
