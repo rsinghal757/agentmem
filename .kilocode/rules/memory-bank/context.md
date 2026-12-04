@@ -1,5 +1,11 @@
 # Active Context: Obsidian Memory Agent
 
+## 0xMem Phase 0 (2026-03-20)
+
+- Documentation-only PR: `docs/roadmap/` (master plan through progress) and `docs/adr/` (001–012) per bot-store master spec; targets evolving AgentMem into local-first 0xMem.
+- Baseline on agent VM: `typecheck`/`lint`/`bun test` pass; `bun run build` blocked without valid Clerk publishable key at static prerender.
+- Next code PR: storage/domain abstractions (roadmap PR 02).
+
 ## Current State
 
 **Project Status**: ✅ Core architecture implemented — Phases 1-5 complete
