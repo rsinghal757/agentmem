@@ -8,14 +8,45 @@ import {
   InferenceResolveError,
   resolveInferenceForUser,
 } from "@/lib/inference/resolve";
+import {
+  getServerMaxAgentStepsPerTurn,
+  isPriorAgentStepsOverBudget,
+} from "@/lib/agent/agent-step-budget";
+import { resolveEffectivePriorAgentSteps } from "@/lib/agent/agent-chat-request";
+import {
+  agentMaxStepsResponseFields,
+  agentMaxStepsResponseHeaders,
+  withAgentMaxStepsHeaders,
+} from "@/lib/agent/agent-step-response";
 
 export async function POST(request: Request) {
-  const { messages, vaultMode } = await request.json();
+  const { messages, vaultMode, localVaultContext, priorAgentSteps } =
+    await request.json();
   const localVaultMode = vaultMode === "local";
   const userId = await requireUserId();
 
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const parsedPriorSteps = resolveEffectivePriorAgentSteps(
+    messages,
+    priorAgentSteps,
+  );
+
+  if (isPriorAgentStepsOverBudget(parsedPriorSteps)) {
+    return withAgentMaxStepsHeaders(
+      NextResponse.json(
+        {
+          error: "AGENT_STEP_BUDGET_EXCEEDED",
+          message: `Agent step limit (${getServerMaxAgentStepsPerTurn()}) reached for this turn.`,
+          maxSteps: getServerMaxAgentStepsPerTurn(),
+          priorAgentSteps: parsedPriorSteps,
+          ...agentMaxStepsResponseFields(),
+        },
+        { status: 429 },
+      ),
+    );
   }
 
   try {
@@ -26,23 +57,35 @@ export async function POST(request: Request) {
       { localVaultMode },
     );
 
+    const localVaultCoreContext =
+      localVaultMode && typeof localVaultContext === "string"
+        ? localVaultContext
+        : undefined;
+
     return createAgentUIStreamResponse({
       agent: createAgent(userId, {
         providerId: resolved.providerId,
         modelId: resolved.modelId,
+        localVaultMode,
+        localVaultCoreContext,
+        priorAgentSteps: parsedPriorSteps,
       }),
       uiMessages: messages,
+      headers: agentMaxStepsResponseHeaders(),
     });
   } catch (error) {
     if (error instanceof InferenceResolveError) {
-      return NextResponse.json(
-        {
-          error: error.code,
-          message: error.message,
-          providerId: error.providerId,
-          settingsUrl: "/settings/inference",
-        },
-        { status: error.code === "CONSENT_REQUIRED" ? 403 : 503 },
+      return withAgentMaxStepsHeaders(
+        NextResponse.json(
+          {
+            error: error.code,
+            message: error.message,
+            providerId: error.providerId,
+            settingsUrl: "/settings/inference",
+            ...agentMaxStepsResponseFields(),
+          },
+          { status: error.code === "CONSENT_REQUIRED" ? 403 : 503 },
+        ),
       );
     }
     throw error;

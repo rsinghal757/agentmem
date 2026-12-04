@@ -1,0 +1,52 @@
+import type { UIMessage } from "ai";
+import type { VaultPersistenceMode } from "@/lib/vault/client/mode";
+import {
+  countAgentStepsSinceLastUserMessage,
+  parsePriorAgentSteps,
+} from "./agent-step-budget";
+
+/** Prior agent steps for the outgoing HTTP request (includes the new user message when applicable). */
+export function priorAgentStepsForOutgoingRequest(
+  outgoingMessages: UIMessage[],
+): number {
+  return countAgentStepsSinceLastUserMessage(outgoingMessages);
+}
+
+export function countAgentStepsFromRequestMessages(messages: unknown): number {
+  if (!Array.isArray(messages)) {
+    return 0;
+  }
+  return countAgentStepsSinceLastUserMessage(messages as UIMessage[]);
+}
+
+/** Server enforcement: clients cannot under-report steps already present in `messages`. */
+export function resolveEffectivePriorAgentSteps(
+  messages: unknown,
+  clientPriorRaw: unknown,
+): number {
+  const derived = countAgentStepsFromRequestMessages(messages);
+  const clientPrior = parsePriorAgentSteps(clientPriorRaw);
+  return Math.max(derived, clientPrior);
+}
+
+export function buildChatTransportRequestBody(options: {
+  outgoingMessages: UIMessage[];
+  threadId: string;
+  vaultMode: VaultPersistenceMode;
+  localVaultContext?: string;
+  baseBody?: Record<string, unknown>;
+}): Record<string, unknown> {
+  const priorAgentSteps = priorAgentStepsForOutgoingRequest(
+    options.outgoingMessages,
+  );
+  return {
+    ...options.baseBody,
+    messages: options.outgoingMessages,
+    threadId: options.threadId,
+    vaultMode: options.vaultMode,
+    priorAgentSteps,
+    ...(options.localVaultContext !== undefined
+      ? { localVaultContext: options.localVaultContext }
+      : {}),
+  };
+}

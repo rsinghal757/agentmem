@@ -6,6 +6,10 @@ import {
   InferenceResolveError,
   resolveInferenceForUser,
 } from "@/lib/inference/resolve";
+import {
+  agentMaxStepsResponseFields,
+  withAgentMaxStepsHeaders,
+} from "@/lib/agent/agent-step-response";
 
 export async function GET(request: Request) {
   const userId = await requireUserId();
@@ -23,16 +27,21 @@ export async function GET(request: Request) {
       getInferencePreferencesStorage(),
       { localVaultMode },
     );
-    return NextResponse.json({ allowed: true });
+    return withAgentMaxStepsHeaders(
+      NextResponse.json({ allowed: true, ...agentMaxStepsResponseFields() }),
+    );
   } catch (error) {
     if (error instanceof InferenceResolveError) {
-      return NextResponse.json({
-        allowed: false,
-        error: error.code,
-        message: error.message,
-        providerId: error.providerId,
-        settingsUrl: "/settings/inference",
-      });
+      return withAgentMaxStepsHeaders(
+        NextResponse.json({
+          allowed: false,
+          error: error.code,
+          message: error.message,
+          providerId: error.providerId,
+          settingsUrl: "/settings/inference",
+          ...agentMaxStepsResponseFields(),
+        }),
+      );
     }
     throw error;
   }
