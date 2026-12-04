@@ -12,6 +12,7 @@ import {
   History,
   Loader2,
   Settings,
+  ShieldAlert,
   SquarePen,
   Trash2,
   X,
@@ -44,8 +45,18 @@ import {
   type InferenceGatePayload,
 } from "@/lib/inference/chat-consent";
 import { InferenceConsentPrompt } from "@/components/workspace/InferenceConsentPrompt";
-import { createClientVaultToolOnToolCall } from "@/lib/agent/client-vault-tool-handler";
+import {
+  createClientVaultToolOnToolCall,
+  executeApprovedLocalVaultTool,
+  type PendingWriteApproval,
+} from "@/lib/agent/client-vault-tool-handler";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
+import { readClientAgentSettings } from "@/lib/agent/permissions/client-storage";
+import { DEFAULT_AGENT_SETTINGS } from "@/lib/agent/permissions/defaults";
+import { resolveCoreContextForAgent } from "@/lib/agent/context-disclosure";
+import { collectApprovedVaultToolsAwaitingOutput } from "@/lib/agent/local-tool-approval";
+import { AgentLocalWriteApproval } from "@/components/workspace/AgentLocalWriteApproval";
+import { AgentNotesUsedStrip } from "@/components/workspace/AgentNotesUsedStrip";
 
 type ThreadSummary = {
   id: string;
@@ -71,6 +82,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   const [inferenceGate, setInferenceGate] = useState<InferenceGatePayload | null>(
     null,
   );
+  const [agentSettings, setAgentSettings] = useState(DEFAULT_AGENT_SETTINGS);
+  const [notesUsedPaths, setNotesUsedPaths] = useState<string[]>([]);
+  const [pendingWriteApproval, setPendingWriteApproval] =
+    useState<PendingWriteApproval | null>(null);
+  const executedApprovalToolCalls = useRef<Set<string>>(new Set());
   const setInferenceGateRef = useRef(setInferenceGate);
   setInferenceGateRef.current = setInferenceGate;
 
@@ -83,10 +99,18 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         prepareSendMessagesRequest: async ({ messages: outgoingMessages, body }) => {
           const modeForRequest = vaultMode;
           activeChatVaultModeRef.current = modeForRequest;
+          const settingsForRequest =
+            userId && modeForRequest === "local"
+              ? readClientAgentSettings(userId)
+              : agentSettings;
           let localVaultContext: string | undefined;
           if (modeForRequest === "local" && userId) {
-            localVaultContext =
+            const coreRaw =
               (await getClientVaultStorage().read(userId, "_core.md")) || "";
+            localVaultContext = resolveCoreContextForAgent(
+              settingsForRequest.contextDisclosure,
+              coreRaw,
+            );
           }
           return {
             body: buildChatTransportRequestBody({
@@ -94,6 +118,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
               threadId: activeThreadId,
               vaultMode: modeForRequest,
               localVaultContext,
+              agentSettings: settingsForRequest,
               baseBody: body,
             }),
           };
@@ -110,7 +135,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           return response;
         }) as typeof fetch,
       }),
-    [activeThreadId, vaultMode, userId],
+    [activeThreadId, vaultMode, userId, agentSettings],
   );
 
   const addToolOutputRef = useRef<
@@ -132,17 +157,33 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     | null
   >(null);
 
+  const messagesRef = useRef<UIMessage[]>([]);
+
   const onLocalVaultToolCall = useMemo(
     () =>
       createClientVaultToolOnToolCall({
         userId,
         vaultCacheKey,
+        threadId: activeThreadId,
         getRequestVaultMode: () => activeChatVaultModeRef.current,
+        getMessages: () => messagesRef.current,
+        permissionPolicy: agentSettings.policy,
+        contextDisclosure: agentSettings.contextDisclosure,
+        onNotePathsUsed: (paths) => {
+          setNotesUsedPaths((current) => {
+            const next = new Set(current);
+            for (const path of paths) {
+              next.add(path);
+            }
+            return [...next];
+          });
+        },
+        onPendingWriteApproval: setPendingWriteApproval,
         addToolOutput: (...args) => {
           void addToolOutputRef.current?.(...args);
         },
       }),
-    [userId, vaultCacheKey],
+    [userId, vaultCacheKey, activeThreadId, agentSettings],
   );
 
   const sendAutomaticallyWhen = useCallback(
@@ -154,18 +195,84 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     [],
   );
 
-  const { messages, setMessages, sendMessage, status, error, addToolOutput } =
-    useChat({
-      transport,
-      onToolCall: onLocalVaultToolCall,
-      sendAutomaticallyWhen,
-    });
+  const {
+    messages,
+    setMessages,
+    sendMessage,
+    status,
+    error,
+    addToolOutput,
+    addToolApprovalResponse,
+  } = useChat({
+    transport,
+    onToolCall: onLocalVaultToolCall,
+    sendAutomaticallyWhen,
+  });
 
   addToolOutputRef.current = addToolOutput;
+  messagesRef.current = messages;
 
   useEffect(() => {
     setAgentChatStreamActive(status === "streaming" || status === "submitted");
   }, [status]);
+
+  useEffect(() => {
+    if (!userId) {
+      return;
+    }
+    setAgentSettings(readClientAgentSettings(userId));
+    fetch("/api/settings/agent-permissions")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { settings?: typeof agentSettings } | null) => {
+        if (data?.settings) {
+          setAgentSettings(data.settings);
+        }
+      })
+      .catch(() => {});
+  }, [userId]);
+
+  useEffect(() => {
+    if (!userId || vaultMode !== "local") {
+      return;
+    }
+    const pending = collectApprovedVaultToolsAwaitingOutput(messages);
+    for (const invocation of pending) {
+      if (executedApprovalToolCalls.current.has(invocation.toolCallId)) {
+        continue;
+      }
+      executedApprovalToolCalls.current.add(invocation.toolCallId);
+      void executeApprovedLocalVaultTool({
+        userId,
+        vaultCacheKey,
+        threadId: activeThreadId,
+        toolCallId: invocation.toolCallId,
+        toolName: invocation.toolName,
+        input: invocation.input,
+        permissionPolicy: agentSettings.policy,
+        contextDisclosure: agentSettings.contextDisclosure,
+        addToolOutput: (opts) => {
+          void addToolOutput(opts);
+        },
+        onNotePathsUsed: (paths) => {
+          setNotesUsedPaths((current) => {
+            const next = new Set(current);
+            for (const path of paths) {
+              next.add(path);
+            }
+            return [...next];
+          });
+        },
+      });
+    }
+  }, [
+    messages,
+    userId,
+    vaultMode,
+    vaultCacheKey,
+    activeThreadId,
+    agentSettings,
+    addToolOutput,
+  ]);
 
   const streamRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -359,6 +466,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   function submit() {
     if (!input.trim() || isLoading) return;
     const text = input.trim();
+    setNotesUsedPaths([]);
     setInput("");
     if (inputRef.current) inputRef.current.style.height = "auto";
     sendMessage({ text });
@@ -366,6 +474,27 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
 
   const activeThread = threads.find((thread) => thread.id === activeThreadId);
   const canSend = input.trim().length > 0 && !isLoading;
+
+  const handleToolApprove = useCallback(
+    (approvalId: string) => {
+      void addToolApprovalResponse({ id: approvalId, approved: true });
+    },
+    [addToolApprovalResponse],
+  );
+
+  const handleToolDeny = useCallback(
+    (approvalId: string) => {
+      void addToolApprovalResponse({
+        id: approvalId,
+        approved: false,
+        reason: "Denied by user",
+      });
+    },
+    [addToolApprovalResponse],
+  );
+
+  const showNotesUsed =
+    agentSettings.contextDisclosure.showNotesUsedInTurn && notesUsedPaths.length > 0;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
@@ -378,6 +507,15 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             {activeThread?.title || "New conversation"}
           </div>
         </div>
+
+        <Link
+          href="/settings/agent"
+          className="sq-control focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
+          aria-label="Agent permissions"
+          title="Agent permissions"
+        >
+          <ShieldAlert className="h-4 w-4" strokeWidth={1.5} />
+        </Link>
 
         <Link
           href="/settings/inference"
@@ -431,6 +569,8 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           {LOCAL_VAULT_AGENT_NOTICE}
         </p>
       ) : null}
+
+      {showNotesUsed ? <AgentNotesUsedStrip paths={notesUsedPaths} /> : null}
 
       {isHistoryOpen ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
@@ -514,8 +654,60 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             </div>
           ) : (
             <div className="flex flex-col pb-2">
+              {pendingWriteApproval ? (
+                <AgentLocalWriteApproval
+                  pending={pendingWriteApproval}
+                  onDeny={() => {
+                    void addToolOutput({
+                      state: "output-error",
+                      tool: "vault_write",
+                      toolCallId: pendingWriteApproval.toolCallId,
+                      errorText: "Overwrite denied by user",
+                    });
+                    setPendingWriteApproval(null);
+                  }}
+                  onApprove={() => {
+                    if (!userId) {
+                      return;
+                    }
+                    const pending = pendingWriteApproval;
+                    setPendingWriteApproval(null);
+                    void executeApprovedLocalVaultTool({
+                      userId,
+                      vaultCacheKey,
+                      threadId: activeThreadId,
+                      toolCallId: pending.toolCallId,
+                      toolName: "vault_write",
+                      input: {
+                        path: pending.path,
+                        content: pending.nextContent,
+                        reason: pending.reason,
+                      },
+                      permissionPolicy: agentSettings.policy,
+                      contextDisclosure: agentSettings.contextDisclosure,
+                      addToolOutput: (opts) => {
+                        void addToolOutput(opts);
+                      },
+                      onNotePathsUsed: (paths) => {
+                        setNotesUsedPaths((current) => {
+                          const next = new Set(current);
+                          for (const path of paths) {
+                            next.add(path);
+                          }
+                          return [...next];
+                        });
+                      },
+                    });
+                  }}
+                />
+              ) : null}
               {messages.map((message) => (
-                <Message key={message.id} message={message} />
+                <Message
+                  key={message.id}
+                  message={message}
+                  onToolApprove={handleToolApprove}
+                  onToolDeny={handleToolDeny}
+                />
               ))}
               {isLoading && messages[messages.length - 1]?.role === "user" ? (
                 <div className="flex items-center gap-2 py-2 text-[12px] text-[var(--text-faint)]">

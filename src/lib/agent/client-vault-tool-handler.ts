@@ -1,7 +1,7 @@
 "use client";
 
-import type { ChatOnToolCallCallback } from "ai";
-import { executeVaultTool, isVaultToolName } from "./local-tools";
+import type { ChatOnToolCallCallback, UIMessage } from "ai";
+import { isVaultToolName } from "./local-tools";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { revalidateVaultCachesForPaths } from "@/lib/vault/client/revalidate-vault-swr";
 import type { VaultPersistenceMode } from "@/lib/vault/client/mode";
@@ -9,6 +9,22 @@ import {
   isVaultToolMutation,
   vaultToolAffectedPaths,
 } from "@/lib/vault/vault-tool-affected-paths";
+import type {
+  AgentContextDisclosure,
+  AgentPermissionPolicy,
+} from "@/types/agent-permissions";
+import {
+  AgentPermissionDeniedError,
+  runVaultToolWithPermissions,
+} from "./permission-aware-vault-tools";
+import {
+  shouldDeferLocalVaultToolExecution,
+  toolCallHasApprovedApproval,
+} from "./local-tool-approval";
+import { recordAgentEditAudit } from "./record-agent-edit";
+import { trackNotePathUsage } from "./context-disclosure";
+import { vaultWriteInputSchema } from "@/lib/vault/vault-tool-schemas";
+import { normalizeVaultPath } from "@/lib/vault/paths";
 
 type AddToolOutput = {
   (options: {
@@ -30,10 +46,25 @@ type AddToolOutput = {
 export interface ClientVaultToolHandlerOptions {
   userId: string | null;
   vaultCacheKey: string;
+  threadId: string;
   addToolOutput: AddToolOutput;
   /** Vault mode for the in-flight chat request (not the live UI toggle). */
   getRequestVaultMode: () => VaultPersistenceMode | null;
+  getMessages: () => UIMessage[];
+  permissionPolicy: AgentPermissionPolicy;
+  contextDisclosure: AgentContextDisclosure;
+  onNotePathsUsed?: (paths: string[]) => void;
+  onPendingWriteApproval?: (pending: PendingWriteApproval | null) => void;
 }
+
+export type PendingWriteApproval = {
+  toolCallId: string;
+  path: string;
+  reason: string;
+  previousContent: string | null;
+  nextContent: string;
+  diffSummary: string;
+};
 
 function toolCallIsProviderExecuted(
   toolCall: { providerExecuted?: boolean },
@@ -41,12 +72,32 @@ function toolCallIsProviderExecuted(
   return toolCall.providerExecuted === true;
 }
 
+async function captureWriteSnapshot(
+  userId: string,
+  input: unknown,
+): Promise<{ previous: string | null; next: string | null; path: string | null }> {
+  const parsed = vaultWriteInputSchema.safeParse(input);
+  if (!parsed.success) {
+    return { previous: null, next: null, path: null };
+  }
+  const storage = getClientVaultStorage();
+  const path = normalizeVaultPath(parsed.data.path);
+  const previous = await storage.read(userId, path);
+  return { previous, next: parsed.data.content, path };
+}
+
 /** Runs vault tool calls against IndexedDB when the model streams client-side tools. */
 export function createClientVaultToolOnToolCall({
   userId,
   vaultCacheKey,
+  threadId,
   addToolOutput,
   getRequestVaultMode,
+  getMessages,
+  permissionPolicy,
+  contextDisclosure,
+  onNotePathsUsed,
+  onPendingWriteApproval,
 }: ClientVaultToolHandlerOptions): ChatOnToolCallCallback {
   return async ({ toolCall }) => {
     if (toolCall.dynamic) {
@@ -77,14 +128,64 @@ export function createClientVaultToolOnToolCall({
       return;
     }
 
+    const messages = getMessages();
+    const storage = getClientVaultStorage();
+
+    const deferral = await shouldDeferLocalVaultToolExecution({
+      toolName,
+      toolCallId: toolCall.toolCallId,
+      input: toolCall.input,
+      messages,
+      policy: permissionPolicy,
+      userId,
+      storage,
+    });
+
+    if (deferral.reason && !deferral.defer) {
+      addToolOutput({
+        state: "output-error",
+        tool: toolName,
+        toolCallId: toolCall.toolCallId,
+        errorText: deferral.reason,
+      });
+      return;
+    }
+
+    if (deferral.defer) {
+      if (toolName === "vault_write") {
+        const snapshot = await captureWriteSnapshot(userId, toolCall.input);
+        if (snapshot.path && snapshot.next) {
+          onPendingWriteApproval?.({
+            toolCallId: toolCall.toolCallId,
+            path: snapshot.path,
+            reason:
+              (toolCall.input as { reason?: string }).reason ??
+              "Agent update",
+            previousContent: snapshot.previous,
+            nextContent: snapshot.next,
+            diffSummary: buildQuickDiff(snapshot.previous, snapshot.next),
+          });
+        }
+      }
+      return;
+    }
+
     try {
-      const storage = getClientVaultStorage();
-      const output = await executeVaultTool(
+      const approved = toolCallHasApprovedApproval(messages, toolCall.toolCallId);
+      const writeSnapshot =
+        toolName === "vault_write"
+          ? await captureWriteSnapshot(userId, toolCall.input)
+          : null;
+
+      const output = await runVaultToolWithPermissions({
         toolName,
         userId,
         storage,
-        toolCall.input,
-      );
+        input: toolCall.input,
+        policy: permissionPolicy,
+        disclosure: contextDisclosure,
+        approved,
+      });
 
       if (isVaultToolMutation(toolName)) {
         const affectedPaths = vaultToolAffectedPaths(
@@ -93,21 +194,119 @@ export function createClientVaultToolOnToolCall({
           output,
         );
         void revalidateVaultCachesForPaths(vaultCacheKey, affectedPaths);
+        onNotePathsUsed?.(affectedPaths);
+
+        const approvalStatus = approved ? "approved" : "not_required";
+        const reason =
+          (toolCall.input as { reason?: string }).reason ?? "Agent edit";
+        await recordAgentEditAudit({
+          userId,
+          threadId,
+          toolCallId: toolCall.toolCallId,
+          toolName,
+          input: toolCall.input,
+          output,
+          previousContent: writeSnapshot?.previous ?? null,
+          nextContent: writeSnapshot?.next ?? null,
+          reason,
+          approvalStatus,
+        });
+      } else if (toolName === "vault_read") {
+        const path = (toolCall.input as { path?: string }).path;
+        if (path) {
+          onNotePathsUsed?.([path]);
+        }
+      } else if (toolName === "vault_search") {
+        const results = (output as { results?: { path: string }[] }).results ?? [];
+        const paths: string[] = [];
+        for (const result of results) {
+          trackNotePathUsage(new Set(paths), result.path);
+        }
+        onNotePathsUsed?.(paths);
       }
 
+      onPendingWriteApproval?.(null);
       addToolOutput({
         tool: toolName,
         toolCallId: toolCall.toolCallId,
         output,
       });
     } catch (error) {
+      const message =
+        error instanceof AgentPermissionDeniedError
+          ? error.message
+          : error instanceof Error
+            ? error.message
+            : "Local vault tool failed";
       addToolOutput({
         state: "output-error",
         tool: toolName,
         toolCallId: toolCall.toolCallId,
-        errorText:
-          error instanceof Error ? error.message : "Local vault tool failed",
+        errorText: message,
       });
     }
   };
+}
+
+export async function executeApprovedLocalVaultTool(options: {
+  userId: string;
+  vaultCacheKey: string;
+  threadId: string;
+  toolCallId: string;
+  toolName: import("@/lib/vault/vault-tool-names").VaultToolName;
+  input: unknown;
+  permissionPolicy: AgentPermissionPolicy;
+  contextDisclosure: AgentContextDisclosure;
+  addToolOutput: AddToolOutput;
+  onNotePathsUsed?: (paths: string[]) => void;
+}): Promise<void> {
+  const storage = getClientVaultStorage();
+  const writeSnapshot =
+    options.toolName === "vault_write"
+      ? await captureWriteSnapshot(options.userId, options.input)
+      : null;
+
+  const output = await runVaultToolWithPermissions({
+    toolName: options.toolName,
+    userId: options.userId,
+    storage,
+    input: options.input,
+    policy: options.permissionPolicy,
+    disclosure: options.contextDisclosure,
+    approved: true,
+  });
+
+  if (isVaultToolMutation(options.toolName)) {
+    const affectedPaths = vaultToolAffectedPaths(
+      options.toolName,
+      options.input,
+      output,
+    );
+    void revalidateVaultCachesForPaths(options.vaultCacheKey, affectedPaths);
+    options.onNotePathsUsed?.(affectedPaths);
+    await recordAgentEditAudit({
+      userId: options.userId,
+      threadId: options.threadId,
+      toolCallId: options.toolCallId,
+      toolName: options.toolName,
+      input: options.input,
+      output,
+      previousContent: writeSnapshot?.previous ?? null,
+      nextContent: writeSnapshot?.next ?? null,
+      reason: (options.input as { reason?: string }).reason ?? "Agent edit",
+      approvalStatus: "approved",
+    });
+  }
+
+  options.addToolOutput({
+    tool: options.toolName,
+    toolCallId: options.toolCallId,
+    output,
+  });
+}
+
+function buildQuickDiff(before: string | null, after: string): string {
+  const beforeLines = (before ?? "").split("\n").length;
+  const afterLines = after.split("\n").length;
+  return `${beforeLines} → ${afterLines} lines`;
 }

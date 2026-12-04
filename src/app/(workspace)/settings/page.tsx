@@ -14,6 +14,12 @@ export default function SettingsPage() {
           >
             Inference
           </Link>
+          <Link
+            href="/settings/agent"
+            className="text-[var(--text-muted)] hover:text-[var(--text-strong)]"
+          >
+            Agent permissions
+          </Link>
         </nav>
         <h1 className="mt-2 font-serif text-3xl font-normal tracking-[-0.02em] text-[var(--text-strong)]">
           Identity

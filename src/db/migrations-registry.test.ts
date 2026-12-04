@@ -21,6 +21,13 @@ describe("drizzle migrations registry", () => {
     ).toBe(true);
   });
 
+  test("journal registers agent settings as migration 0008", () => {
+    const journal = readJournal();
+    expect(
+      journal.entries.some((entry) => entry.tag === "0008_user_agent_settings"),
+    ).toBe(true);
+  });
+
   test("journal registers nostr identity tables as migration 0004", () => {
     const journal = readJournal();
     const nostrEntry = journal.entries.find((entry) => entry.tag === "0004_nostr_identity");

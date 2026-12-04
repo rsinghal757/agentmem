@@ -18,9 +18,12 @@ import {
   agentMaxStepsResponseHeaders,
   withAgentMaxStepsHeaders,
 } from "@/lib/agent/agent-step-response";
+import { resolveAgentSettingsForChat } from "@/lib/agent/resolve-agent-settings";
+import { getAgentSettingsStorage } from "@/lib/agent/permissions/database-storage";
+import { resolveCoreContextForAgent } from "@/lib/agent/context-disclosure";
 
 export async function POST(request: Request) {
-  const { messages, vaultMode, localVaultContext, priorAgentSteps } =
+  const { messages, vaultMode, localVaultContext, priorAgentSteps, agentSettings } =
     await request.json();
   const localVaultMode = vaultMode === "local";
   const userId = await requireUserId();
@@ -57,9 +60,18 @@ export async function POST(request: Request) {
       { localVaultMode },
     );
 
+    const agentSettingsResolved = await resolveAgentSettingsForChat(
+      userId,
+      getAgentSettingsStorage(),
+      agentSettings,
+    );
+
     const localVaultCoreContext =
       localVaultMode && typeof localVaultContext === "string"
-        ? localVaultContext
+        ? resolveCoreContextForAgent(
+            agentSettingsResolved.contextDisclosure,
+            localVaultContext,
+          )
         : undefined;
 
     return createAgentUIStreamResponse({
@@ -69,6 +81,8 @@ export async function POST(request: Request) {
         localVaultMode,
         localVaultCoreContext,
         priorAgentSteps: parsedPriorSteps,
+        permissionPolicy: agentSettingsResolved.policy,
+        contextDisclosure: agentSettingsResolved.contextDisclosure,
       }),
       uiMessages: messages,
       headers: agentMaxStepsResponseHeaders(),

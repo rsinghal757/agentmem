@@ -4,6 +4,28 @@ import { setClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { createClientVaultToolOnToolCall } from "./client-vault-tool-handler";
 
+const baseHandlerOptions = {
+  vaultCacheKey: "local:test",
+  threadId: "thread-1",
+  getMessages: () => [],
+  permissionPolicy: {
+    readScope: { kind: "vault" as const },
+    allowCreate: true,
+    allowUpdate: true,
+    allowDelete: false,
+    allowLink: true,
+    requireApprovalForDelete: true,
+    requireApprovalForWriteOnExisting: true,
+    substantialNoteWordThreshold: 80,
+    requireApprovalForLink: false,
+  },
+  contextDisclosure: {
+    includeCoreMemory: true,
+    excludedPathPrefixes: [],
+    showNotesUsedInTurn: true,
+  },
+};
+
 describe("createClientVaultToolOnToolCall", () => {
   it("executes vault_read against client storage and returns output", async () => {
     const storage = new InMemoryVaultStorage();
@@ -14,8 +36,8 @@ describe("createClientVaultToolOnToolCall", () => {
 
     const outputs: unknown[] = [];
     const handler = createClientVaultToolOnToolCall({
+      ...baseHandlerOptions,
       userId,
-      vaultCacheKey: "local:test",
       getRequestVaultMode: () => "local",
       addToolOutput: (opts) => {
         outputs.push(opts);
@@ -45,8 +67,8 @@ describe("createClientVaultToolOnToolCall", () => {
   it("returns error when user is not signed in", async () => {
     const outputs: unknown[] = [];
     const handler = createClientVaultToolOnToolCall({
+      ...baseHandlerOptions,
       userId: null,
-      vaultCacheKey: "local:test",
       getRequestVaultMode: () => "local",
       addToolOutput: (opts) => {
         outputs.push(opts);
@@ -77,8 +99,8 @@ describe("createClientVaultToolOnToolCall", () => {
 
     const outputs: unknown[] = [];
     const handler = createClientVaultToolOnToolCall({
+      ...baseHandlerOptions,
       userId,
-      vaultCacheKey: "local:test",
       getRequestVaultMode: () => "hosted",
       addToolOutput: (opts) => {
         outputs.push(opts);
@@ -100,8 +122,8 @@ describe("createClientVaultToolOnToolCall", () => {
   it("skips provider-executed tool calls", async () => {
     const outputs: unknown[] = [];
     const handler = createClientVaultToolOnToolCall({
+      ...baseHandlerOptions,
       userId: "u1",
-      vaultCacheKey: "local:test",
       getRequestVaultMode: () => "local",
       addToolOutput: (opts) => {
         outputs.push(opts);

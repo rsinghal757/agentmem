@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
 import type { VaultPersistenceMode } from "@/lib/vault/client/mode";
+import type { AgentSettings } from "@/types/agent-permissions";
 import {
   countAgentStepsSinceLastUserMessage,
   parsePriorAgentSteps,
@@ -34,6 +35,7 @@ export function buildChatTransportRequestBody(options: {
   threadId: string;
   vaultMode: VaultPersistenceMode;
   localVaultContext?: string;
+  agentSettings?: AgentSettings;
   baseBody?: Record<string, unknown>;
 }): Record<string, unknown> {
   const priorAgentSteps = priorAgentStepsForOutgoingRequest(
@@ -47,6 +49,9 @@ export function buildChatTransportRequestBody(options: {
     priorAgentSteps,
     ...(options.localVaultContext !== undefined
       ? { localVaultContext: options.localVaultContext }
+      : {}),
+    ...(options.agentSettings
+      ? { agentSettings: options.agentSettings }
       : {}),
   };
 }

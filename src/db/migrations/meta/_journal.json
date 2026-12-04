@@ -36,6 +36,13 @@
       "when": 1773272068548,
       "tag": "0004_nostr_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1773273068548,
+      "tag": "0008_user_agent_settings",
+      "breakpoints": true
     }
   ]
 }

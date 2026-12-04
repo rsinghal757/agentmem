@@ -1,9 +1,13 @@
 import type { VaultStorage } from "@/types/vault";
+import type { AgentContextDisclosure } from "@/types/agent-permissions";
 import { getVaultStorage } from "../vault/storage";
+import { resolveCoreContextForAgent } from "./context-disclosure";
+import { DEFAULT_AGENT_CONTEXT_DISCLOSURE } from "./permissions/defaults";
 
 export interface BuildVaultSystemPromptOptions {
   /** When set, skips storage reads (local vault sends _core.md from the browser). */
   coreContextOverride?: string;
+  contextDisclosure?: AgentContextDisclosure;
 }
 
 /** Build agent instructions using the user's own markdown vault as context. */
@@ -12,10 +16,13 @@ export async function buildVaultSystemPrompt(
   storage: VaultStorage = getVaultStorage(),
   options?: BuildVaultSystemPromptOptions,
 ): Promise<string> {
-  const coreContext =
+  const disclosure =
+    options?.contextDisclosure ?? DEFAULT_AGENT_CONTEXT_DISCLOSURE;
+  const coreFromVault =
     options?.coreContextOverride !== undefined
       ? options.coreContextOverride
       : (await storage.read(userId, "_core.md")) || "";
+  const coreContext = resolveCoreContextForAgent(disclosure, coreFromVault);
   const today = new Date().toISOString().split("T")[0];
   const timestamp = new Date().toISOString();
 

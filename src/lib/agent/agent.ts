@@ -2,6 +2,14 @@ import { ToolLoopAgent, stepCountIs } from "ai";
 import { createVaultTools } from "../vault/tools";
 import { getInferenceRegistry } from "../inference/registry";
 import { buildVaultSystemPrompt } from "./system-prompt";
+import type {
+  AgentContextDisclosure,
+  AgentPermissionPolicy,
+} from "@/types/agent-permissions";
+import {
+  DEFAULT_AGENT_CONTEXT_DISCLOSURE,
+  DEFAULT_AGENT_PERMISSION_POLICY,
+} from "./permissions/defaults";
 
 import {
   getServerMaxAgentStepsPerTurn,
@@ -21,6 +29,8 @@ export interface CreateAgentOptions {
   localVaultCoreContext?: string;
   /** Steps already consumed in this user turn (client continuations). */
   priorAgentSteps?: number;
+  permissionPolicy?: AgentPermissionPolicy;
+  contextDisclosure?: AgentContextDisclosure;
 }
 
 /** Create a vault-aware agent scoped to one authenticated user. */
@@ -33,6 +43,10 @@ export function createAgent(userId: string, options?: CreateAgentOptions) {
   const model = provider.createLanguageModel(modelId);
 
   const localVaultMode = options?.localVaultMode === true;
+  const permissionPolicy =
+    options?.permissionPolicy ?? DEFAULT_AGENT_PERMISSION_POLICY;
+  const contextDisclosure =
+    options?.contextDisclosure ?? DEFAULT_AGENT_CONTEXT_DISCLOSURE;
   const priorSteps =
     typeof options?.priorAgentSteps === "number" &&
     Number.isFinite(options.priorAgentSteps)
@@ -46,6 +60,8 @@ export function createAgent(userId: string, options?: CreateAgentOptions) {
     model,
     tools: createVaultTools(userId, {
       execution: localVaultMode ? "client" : "server",
+      permissionPolicy,
+      contextDisclosure,
     }),
     stopWhen: stepCountIs(stopAfterSteps),
     prepareCall: async (callOptions) => ({
@@ -54,8 +70,11 @@ export function createAgent(userId: string, options?: CreateAgentOptions) {
       instructions: localVaultMode
         ? await buildVaultSystemPrompt(userId, undefined, {
             coreContextOverride: options?.localVaultCoreContext ?? "",
+            contextDisclosure,
           })
-        : await buildVaultSystemPrompt(userId),
+        : await buildVaultSystemPrompt(userId, undefined, {
+            contextDisclosure,
+          }),
     }),
   });
 }
