@@ -11,8 +11,8 @@ import {
   createNoteRevision,
   resolveRestoreContent,
   revisionParentIds,
-  findHeadRevision,
-  sortRevisionsChronologically,
+  headFromRevisionGraph,
+  resolveParentHeadForRestore,
 } from "./note-revision-engine";
 import {
   VAULT_IDB_REVISIONS_STORE,
@@ -195,18 +195,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     }
 
     const revisions = await this.listRevisions(userId, noteId);
-    if (revisions.length === 0) return null;
-    const sorted = sortRevisionsChronologically(revisions);
-    const latest = findHeadRevision(revisions) ?? sorted.at(-1)!;
-    return {
-      userId,
-      noteId,
-      path: latest.path,
-      currentRevisionId: latest.revisionId,
-      createdAt: sorted[0]!.timestamp,
-      updatedAt: latest.timestamp,
-      deleted: latest.operation === "delete",
-    };
+    return headFromRevisionGraph(userId, noteId, revisions);
   }
 
   async listNoteHeads(userId: string): Promise<NoteHead[]> {
@@ -266,7 +255,6 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
         operation: "update",
         parentRevisionIds: revisionParentIds(headFromRecord(existing)),
       });
-      await this.putRevision(userId, revision, { notes, revisions });
       const updated: VaultNoteRecord = {
         ...existing,
         content,
@@ -274,6 +262,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
         updatedAt: now,
       };
       notes.put(updated);
+      await this.putRevision(userId, revision, { notes, revisions });
       await idbTransactionDone(tx);
       return;
     }
@@ -294,8 +283,6 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       parentRevisionIds: [],
       revisionId: createRev.revisionId,
     });
-    await this.putRevision(userId, revision, { notes, revisions });
-
     const record: VaultNoteRecord = {
       key: vaultStorageKey(userId, normalizedPath),
       userId,
@@ -308,6 +295,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       deleted: false,
     };
     notes.put(record);
+    await this.putRevision(userId, revision, { notes, revisions });
     await idbTransactionDone(tx);
   }
 
@@ -332,8 +320,8 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       operation: "delete",
       parentRevisionIds: revisionParentIds(headFromRecord(existing)),
     });
-    await this.putRevision(userId, revision, { notes, revisions });
     notes.delete(vaultStorageKey(userId, normalizedPath));
+    await this.putRevision(userId, revision, { notes, revisions });
     await idbTransactionDone(tx);
   }
 
@@ -371,8 +359,6 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       parentRevisionIds: revisionParentIds(headFromRecord(existing)),
       meta: { fromPath: from },
     });
-    await this.putRevision(userId, revision, { notes, revisions });
-
     notes.delete(vaultStorageKey(userId, from));
     const moved: VaultNoteRecord = {
       ...existing,
@@ -382,6 +368,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       updatedAt: now,
     };
     notes.put(moved);
+    await this.putRevision(userId, revision, { notes, revisions });
     await idbTransactionDone(tx);
     return headFromRecord(moved);
   }
@@ -402,9 +389,18 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     const liveByNoteId = await idbRequest<VaultNoteRecord | undefined>(
       notes.index("by_user_note_id").get([userId, revision.noteId]),
     );
-    const headById =
+    const liveHead =
       liveByNoteId && !liveByNoteId.deleted ? headFromRecord(liveByNoteId) : null;
-    const targetPath = headById ? headById.path : revision.path;
+
+    const historyRecords = await idbRequest<VaultRevisionRecord[]>(
+      revisions.index("by_user_note").getAll([userId, revision.noteId]),
+    );
+    const history = historyRecords.map(
+      ({ key: _key, userId: _userId, ...rev }) => rev,
+    );
+    const historicalHead = headFromRevisionGraph(userId, revision.noteId, history);
+    const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
+    const targetPath = parentHead && !parentHead.deleted ? parentHead.path : revision.path;
     const normalizedPath = normalizeVaultPath(targetPath);
 
     const occupant = await this.getRecordFromStore(notes, userId, normalizedPath);
@@ -419,10 +415,9 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       path: normalizedPath,
       markdown: content,
       operation: "update",
-      parentRevisionIds: revisionParentIds(headById),
+      parentRevisionIds: revisionParentIds(parentHead),
       meta: { restoredFromRevisionId: revisionId },
     });
-    await this.putRevision(userId, restoreEntry, { notes, revisions });
 
     const record: VaultNoteRecord = {
       key: vaultStorageKey(userId, normalizedPath),
@@ -431,11 +426,12 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       content,
       noteId: revision.noteId,
       currentRevisionId: restoreEntry.revisionId,
-      createdAt: headById?.createdAt ?? now,
+      createdAt: parentHead?.createdAt ?? now,
       updatedAt: now,
       deleted: false,
     };
     notes.put(record);
+    await this.putRevision(userId, restoreEntry, { notes, revisions });
     await idbTransactionDone(tx);
     return headFromRecord(record);
   }

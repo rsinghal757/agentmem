@@ -9,10 +9,10 @@ import {
   assertRestorePathAvailable,
   buildHeadForCreate,
   createNoteRevision,
-  findHeadRevision,
+  headFromRevisionGraph,
+  resolveParentHeadForRestore,
   resolveRestoreContent,
   revisionParentIds,
-  sortRevisionsChronologically,
 } from "./note-revision-engine";
 
 type StoredNote = {
@@ -82,18 +82,7 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     }
 
     const revisions = await this.listRevisions(userId, noteId);
-    if (revisions.length === 0) return null;
-    const sorted = sortRevisionsChronologically(revisions);
-    const latest = findHeadRevision(revisions) ?? sorted.at(-1)!;
-    return {
-      userId,
-      noteId,
-      path: latest.path,
-      currentRevisionId: latest.revisionId,
-      createdAt: sorted[0]!.timestamp,
-      updatedAt: latest.timestamp,
-      deleted: latest.operation === "delete",
-    };
+    return headFromRevisionGraph(userId, noteId, revisions);
   }
 
   async listNoteHeads(userId: string): Promise<NoteHead[]> {
@@ -243,9 +232,12 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     }
     const content = resolveRestoreContent(revision);
     const note = this.notesById.get(noteIdentityKey(userId, revision.noteId));
-    const headById = note ? headFromStored(note) : await this.getNoteHeadById(userId, revision.noteId);
+    const allRevisions = await this.listRevisions(userId, revision.noteId);
+    const liveHead = note && !note.deleted ? headFromStored(note) : null;
+    const historicalHead = headFromRevisionGraph(userId, revision.noteId, allRevisions);
+    const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
     const targetPath =
-      headById && !headById.deleted ? headById.path : revision.path;
+      parentHead && !parentHead.deleted ? parentHead.path : revision.path;
 
     const normalizedPath = normalizeVaultPath(targetPath);
     const occupant = this.getStoredAtPath(userId, normalizedPath);
@@ -256,7 +248,6 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     );
 
     const now = Date.now();
-    const parentHead = headById && !headById.deleted ? headById : null;
 
     const restoreRevisionEntry = createNoteRevision({
       noteId: revision.noteId,
@@ -290,7 +281,7 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
       path: normalizedPath,
       content,
       currentRevisionId: restoreRevisionEntry.revisionId,
-      createdAt: now,
+      createdAt: parentHead?.createdAt ?? now,
       updatedAt: now,
       deleted: false,
     };

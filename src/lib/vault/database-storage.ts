@@ -16,8 +16,8 @@ import {
   resolveRestoreContent,
   revisionAfterPathUpsert,
   revisionParentIds,
-  findHeadRevision,
-  sortRevisionsChronologically,
+  headFromRevisionGraph,
+  resolveParentHeadForRestore,
 } from "./note-revision-engine";
 
 type DbResolver = typeof getDb;
@@ -113,18 +113,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     }
 
     const revisions = await this.listRevisions(userId, noteId);
-    if (revisions.length === 0) return null;
-    const sorted = sortRevisionsChronologically(revisions);
-    const latest = findHeadRevision(revisions) ?? sorted.at(-1)!;
-    return {
-      userId,
-      noteId,
-      path: latest.path,
-      currentRevisionId: latest.revisionId,
-      createdAt: sorted[0]!.timestamp,
-      updatedAt: latest.timestamp,
-      deleted: latest.operation === "delete",
-    };
+    return headFromRevisionGraph(userId, noteId, revisions);
   }
 
   async listNoteHeads(userId: string): Promise<NoteHead[]> {
@@ -189,7 +178,8 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         .where(
           and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
         )
-        .limit(1);
+        .limit(1)
+        .for("update");
 
       if (existing[0]) {
         const head = rowToHead(existing[0]);
@@ -200,16 +190,19 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
           operation: "update",
           parentRevisionIds: revisionParentIds(head),
         });
-        await this.insertRevisionInTx(tx, userId, revision);
-        await tx
+        const updated = await tx
           .update(vaultNotes)
           .set({
             content,
             currentRevisionId: revision.revisionId,
             updatedAt: new Date(),
           })
-          .where(eq(vaultNotes.id, existing[0].id));
-        return;
+          .where(eq(vaultNotes.id, existing[0].id))
+          .returning();
+        if (updated.length > 0) {
+          await this.insertRevisionInTx(tx, userId, revision);
+          return;
+        }
       }
 
       const proposedNoteId = newNoteId();
@@ -242,13 +235,16 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         markdown: content,
       });
 
-      await this.insertRevisionInTx(tx, userId, revision);
-      await tx
+      const headUpdated = await tx
         .update(vaultNotes)
         .set({ currentRevisionId: revision.revisionId })
         .where(
           and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
-        );
+        )
+        .returning();
+      if (headUpdated.length > 0) {
+        await this.insertRevisionInTx(tx, userId, revision);
+      }
     });
   }
 
@@ -263,7 +259,8 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         .where(
           and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
         )
-        .limit(1);
+        .limit(1)
+        .for("update");
       if (!existing[0]) return;
 
       const head = rowToHead(existing[0]);
@@ -274,8 +271,13 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         operation: "delete",
         parentRevisionIds: revisionParentIds(head),
       });
-      await this.insertRevisionInTx(tx, userId, revision);
-      await tx.delete(vaultNotes).where(eq(vaultNotes.id, existing[0].id));
+      const removed = await tx
+        .delete(vaultNotes)
+        .where(eq(vaultNotes.id, existing[0].id))
+        .returning();
+      if (removed.length > 0) {
+        await this.insertRevisionInTx(tx, userId, revision);
+      }
     });
   }
 
@@ -286,19 +288,27 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
   ): Promise<NoteHead> {
     const from = normalizeVaultPath(fromPath);
     const to = normalizeVaultPath(toPath);
-    if (await this.exists(userId, to)) {
-      throw new Error(`Target path already exists: ${to}`);
-    }
 
     const db = await this.requireDb();
     let movedHead: NoteHead | null = null;
 
     await db.transaction(async (tx) => {
+      const target = await tx
+        .select()
+        .from(vaultNotes)
+        .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, to)))
+        .limit(1)
+        .for("update");
+      if (target[0]) {
+        throw new Error(`Target path already exists: ${to}`);
+      }
+
       const existing = await tx
         .select()
         .from(vaultNotes)
         .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, from)))
-        .limit(1);
+        .limit(1)
+        .for("update");
       if (!existing[0]) {
         throw new Error(`Cannot move missing note: ${from}`);
       }
@@ -312,15 +322,19 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         parentRevisionIds: revisionParentIds(head),
         meta: { fromPath: from },
       });
-      await this.insertRevisionInTx(tx, userId, revision);
-      await tx
+      const updated = await tx
         .update(vaultNotes)
         .set({
           path: to,
           currentRevisionId: revision.revisionId,
           updatedAt: new Date(),
         })
-        .where(eq(vaultNotes.id, existing[0].id));
+        .where(eq(vaultNotes.id, existing[0].id))
+        .returning();
+      if (updated.length === 0) {
+        throw new Error(`Cannot move missing note: ${from}`);
+      }
+      await this.insertRevisionInTx(tx, userId, revision);
 
       movedHead = {
         ...head,
@@ -364,9 +378,23 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         )
         .limit(1);
 
-      const headById = liveByNoteId[0] ? rowToHead(liveByNoteId[0]) : null;
+      const liveHead = liveByNoteId[0] ? rowToHead(liveByNoteId[0]) : null;
+
+      const historyRows = await tx
+        .select()
+        .from(vaultNoteRevisions)
+        .where(
+          and(
+            eq(vaultNoteRevisions.userId, userId),
+            eq(vaultNoteRevisions.noteId, revision.noteId),
+          ),
+        )
+        .orderBy(asc(vaultNoteRevisions.createdAt));
+      const history = historyRows.map(rowToRevision);
+      const historicalHead = headFromRevisionGraph(userId, revision.noteId, history);
+      const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
       const targetPath =
-        headById && !headById.deleted ? headById.path : revision.path;
+        parentHead && !parentHead.deleted ? parentHead.path : revision.path;
       const normalizedPath = normalizeVaultPath(targetPath);
 
       const liveAtPath = await tx
@@ -375,7 +403,8 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         .where(
           and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
         )
-        .limit(1);
+        .limit(1)
+        .for("update");
 
       assertRestorePathAvailable(
         revision.noteId,
@@ -389,12 +418,11 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         path: normalizedPath,
         markdown: content,
         operation: "update",
-        parentRevisionIds: revisionParentIds(headById),
+        parentRevisionIds: revisionParentIds(parentHead),
         meta: { restoredFromRevisionId: revisionId },
       });
-      await this.insertRevisionInTx(tx, userId, restoreEntry);
 
-      await tx
+      const headWritten = await tx
         .insert(vaultNotes)
         .values({
           userId,
@@ -402,7 +430,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
           currentRevisionId: restoreEntry.revisionId,
           path: normalizedPath,
           content,
-          createdAt: new Date(headById?.createdAt ?? now),
+          createdAt: new Date(parentHead?.createdAt ?? now),
           updatedAt: new Date(now),
         })
         .onConflictDoUpdate({
@@ -413,14 +441,20 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
             currentRevisionId: restoreEntry.revisionId,
             updatedAt: new Date(now),
           },
-        });
+        })
+        .returning();
+
+      if (headWritten.length === 0) {
+        throw new Error(`Failed to restore note head for ${revision.noteId}`);
+      }
+      await this.insertRevisionInTx(tx, userId, restoreEntry);
 
       restoredHead = {
         userId,
         noteId: revision.noteId,
         path: normalizedPath,
         currentRevisionId: restoreEntry.revisionId,
-        createdAt: headById?.createdAt ?? now,
+        createdAt: parentHead?.createdAt ?? now,
         updatedAt: now,
         deleted: false,
       };

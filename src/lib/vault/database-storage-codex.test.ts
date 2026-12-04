@@ -35,13 +35,17 @@ function cloneRevisions(revisions: RevRow[]): RevRow[] {
   return revisions.map((r) => ({ ...r }));
 }
 
-function createMockVaultDb(options?: { failVaultNotesUpsertOnRestore?: boolean }) {
+function createMockVaultDb(options?: {
+  failVaultNotesUpsertOnRestore?: boolean;
+  vanishRowOnUpdate?: boolean;
+}) {
   let notes: NoteRow[] = [];
   let revisions: RevRow[] = [];
   let nextRowId = 1;
 
   let txnNotes: NoteRow[] | null = null;
   let txnRevisions: RevRow[] | null = null;
+  let vanishHeadUpdatesRemaining = options?.vanishRowOnUpdate ? 1 : 0;
 
   function matchNoteWhere(row: NoteRow, clause: unknown): boolean {
     const chunks = Array.isArray(clause) ? clause : [clause];
@@ -80,11 +84,13 @@ function createMockVaultDb(options?: { failVaultNotesUpsertOnRestore?: boolean }
           where(clause: unknown) {
             return {
               limit() {
-                return Promise.resolve(
+                const rows =
                   table === vaultNotes
                     ? sourceNotes().filter((r) => matchNoteWhere(r, clause))
-                    : sourceRevisions().filter((r) => matchRevisionWhere(r, clause)),
-                );
+                    : sourceRevisions().filter((r) => matchRevisionWhere(r, clause));
+                return Object.assign(Promise.resolve(rows), {
+                  for: async () => rows,
+                });
               },
               orderBy() {
                 const rows = sourceRevisions().filter((r) =>
@@ -193,18 +199,25 @@ function createMockVaultDb(options?: { failVaultNotesUpsertOnRestore?: boolean }
           set(values: Record<string, unknown>) {
             return {
               where(clause: unknown) {
+                if (vanishHeadUpdatesRemaining > 0) {
+                  vanishHeadUpdatesRemaining -= 1;
+                  return { returning: async () => [] as NoteRow[] };
+                }
+                const updated: NoteRow[] = [];
                 for (const row of txnNotes!) {
                   if (matchNoteWhere(row, clause)) {
                     if (values.content !== undefined) row.content = values.content as string;
                     if (values.currentRevisionId !== undefined) {
                       row.currentRevisionId = values.currentRevisionId as string;
                     }
+                    if (values.path !== undefined) row.path = values.path as string;
                     if (values.updatedAt !== undefined) {
                       row.updatedAt = values.updatedAt as Date;
                     }
+                    updated.push(row);
                   }
                 }
-                return Promise.resolve();
+                return { returning: async () => updated };
               },
             };
           },
@@ -213,10 +226,14 @@ function createMockVaultDb(options?: { failVaultNotesUpsertOnRestore?: boolean }
       delete(table: typeof vaultNotes) {
         return {
           where(clause: unknown) {
+            const removed =
+              table === vaultNotes
+                ? txnNotes!.filter((row) => matchNoteWhere(row, clause))
+                : [];
             if (table === vaultNotes) {
               txnNotes = txnNotes!.filter((row) => !matchNoteWhere(row, clause));
             }
-            return Promise.resolve();
+            return { returning: async () => removed };
           },
         };
       },
@@ -249,6 +266,7 @@ function createMockVaultDb(options?: { failVaultNotesUpsertOnRestore?: boolean }
     async transaction<T>(fn: (tx: ReturnType<typeof buildTx>) => Promise<T>): Promise<T> {
       txnNotes = cloneNotes(notes);
       txnRevisions = cloneRevisions(revisions);
+      vanishHeadUpdatesRemaining = options?.vanishRowOnUpdate ? 1 : 0;
       try {
         const result = await fn(buildTx());
         notes = txnNotes;
@@ -310,6 +328,41 @@ describe("DatabaseVaultStorage Codex regressions", () => {
     expect(revs.at(-1)?.operation).toBe("update");
     expect(revs.at(-1)?.noteId).toBe(winningNoteId);
     expect(revs.at(-1)?.markdown).toBe("loser payload");
+  });
+
+  test("write does not record update revision when head row update affects zero rows", async () => {
+    const userId = `db-write-orphan-${randomUUID()}`;
+    const noteId = randomUUID();
+    const createRevisionId = randomUUID();
+    const mock = createMockVaultDb({ vanishRowOnUpdate: true });
+    mock.seedNote({
+      userId,
+      noteId,
+      path: "stale.md",
+      content: "old",
+      currentRevisionId: createRevisionId,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    mock.seedRevision({
+      revisionId: createRevisionId,
+      userId,
+      noteId,
+      parentRevisionIds: "[]",
+      operation: "create",
+      content: "old",
+      path: "stale.md",
+      schemaVersion: 1,
+      meta: null,
+    });
+
+    const storage = new DatabaseVaultStorage(async () => mock.db as never);
+    await storage.write(userId, "stale.md", "new");
+
+    const revs = await storage.listRevisions(userId, noteId);
+    expect(revs).toHaveLength(2);
+    expect(revs.filter((r) => r.operation === "update" && r.markdown === "new")).toHaveLength(1);
+    expect(await storage.read(userId, "stale.md")).toBe("new");
   });
 
   test("restore rolls back revision when vault_notes upsert fails", async () => {

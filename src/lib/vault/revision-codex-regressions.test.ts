@@ -52,6 +52,23 @@ describe("Codex PR66 revision regressions", () => {
     expect(await storage.read(userId, "gone.md")).toBe("history");
   });
 
+  test("restore after delete chains parent to the tombstone head", async () => {
+    await storage.write(userId, "revive.md", "body");
+    const head = await storage.getNoteHead(userId, "revive.md");
+    const createRevision = (await storage.listRevisions(userId, head!.noteId)).find(
+      (r) => r.operation === "create",
+    )!;
+    await storage.delete(userId, "revive.md");
+
+    const tombstone = await storage.getNoteHeadById(userId, head!.noteId);
+    expect(tombstone?.deleted).toBe(true);
+
+    const restored = await storage.restoreRevision(userId, createRevision.revisionId);
+    const after = await storage.listRevisions(userId, restored.noteId);
+    const restoreRev = after.find((r) => r.meta?.restoredFromRevisionId === createRevision.revisionId);
+    expect(restoreRev?.parentRevisionIds).toEqual([tombstone!.currentRevisionId!]);
+  });
+
   test("path upsert plans a single create revision for the winning note id", () => {
     const winningId = randomUUID();
     const loserId = randomUUID();

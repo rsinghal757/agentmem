@@ -93,23 +93,95 @@ export function sortRevisionsChronologically(revisions: NoteRevision[]): NoteRev
 /** Pick the revision that no other revision lists as a parent (DAG head). */
 export function findHeadRevision(revisions: NoteRevision[]): NoteRevision | null {
   if (revisions.length === 0) return null;
-  const referencedParents = new Set(
-    revisions.flatMap((revision) => revision.parentRevisionIds),
+  const byId = new Set(revisions.map((revision) => revision.revisionId));
+  const referencedAsParent = new Set(
+    revisions.flatMap((revision) =>
+      revision.parentRevisionIds.filter((parentId) => byId.has(parentId)),
+    ),
   );
-  const heads = revisions.filter((revision) => !referencedParents.has(revision.revisionId));
-  if (heads.length === 1) {
-    return heads[0]!;
+  const heads = revisions.filter(
+    (revision) => !referencedAsParent.has(revision.revisionId),
+  );
+  if (heads.length === 0) return null;
+  if (heads.length === 1) return heads[0]!;
+  return [...heads].sort((a, b) => a.revisionId.localeCompare(b.revisionId)).at(-1)!;
+}
+
+/** Order revisions parent-before-child using the revision graph (deterministic on ties). */
+export function sortRevisionsByAncestry(revisions: NoteRevision[]): NoteRevision[] {
+  if (revisions.length <= 1) return [...revisions];
+  const byId = new Map(revisions.map((revision) => [revision.revisionId, revision]));
+  const parentCount = new Map<string, number>();
+  const children = new Map<string, string[]>();
+
+  for (const revision of revisions) {
+    const knownParents = revision.parentRevisionIds.filter((parentId) => byId.has(parentId));
+    parentCount.set(revision.revisionId, knownParents.length);
+    for (const parentId of knownParents) {
+      const list = children.get(parentId) ?? [];
+      list.push(revision.revisionId);
+      children.set(parentId, list);
+    }
   }
-  return sortRevisionsChronologically(revisions).at(-1) ?? null;
+
+  const queue = revisions
+    .filter((revision) => (parentCount.get(revision.revisionId) ?? 0) === 0)
+    .sort((a, b) => a.revisionId.localeCompare(b.revisionId));
+  const ordered: NoteRevision[] = [];
+
+  while (queue.length > 0) {
+    const revision = queue.shift()!;
+    ordered.push(revision);
+    for (const childId of children.get(revision.revisionId) ?? []) {
+      const nextCount = (parentCount.get(childId) ?? 1) - 1;
+      parentCount.set(childId, nextCount);
+      if (nextCount === 0) {
+        queue.push(byId.get(childId)!);
+        queue.sort((a, b) => a.revisionId.localeCompare(b.revisionId));
+      }
+    }
+  }
+
+  return ordered;
+}
+
+export function headFromRevisionGraph(
+  userId: string,
+  noteId: string,
+  revisions: NoteRevision[],
+): NoteHead | null {
+  if (revisions.length === 0) return null;
+  const ordered = sortRevisionsByAncestry(revisions);
+  const headRevision = findHeadRevision(revisions);
+  if (!headRevision) return null;
+  const root = ordered[0] ?? headRevision;
+  return {
+    userId,
+    noteId,
+    path: headRevision.path,
+    currentRevisionId: headRevision.revisionId,
+    createdAt: root.timestamp,
+    updatedAt: headRevision.timestamp,
+    deleted: headRevision.operation === "delete",
+  };
+}
+
+export function resolveParentHeadForRestore(
+  liveHead: NoteHead | null,
+  historicalHead: NoteHead | null,
+): NoteHead | null {
+  if (liveHead && !liveHead.deleted) return liveHead;
+  return historicalHead;
 }
 
 /** Verify each revision's parents appear earlier in the chain (single-parent linear history). */
 export function validateLinearRevisionChain(revisions: NoteRevision[]): boolean {
   const byId = new Map(revisions.map((r) => [r.revisionId, r]));
-  const sorted = sortRevisionsChronologically(revisions);
+  const ordered = sortRevisionsByAncestry(revisions);
+  if (ordered.length !== revisions.length) return false;
   const seen = new Set<string>();
 
-  for (const revision of sorted) {
+  for (const revision of ordered) {
     for (const parentId of revision.parentRevisionIds) {
       if (!parentId) continue;
       if (!byId.has(parentId) || !seen.has(parentId)) {
