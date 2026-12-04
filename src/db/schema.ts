@@ -86,3 +86,14 @@ export const nostrIdentityLinks = pgTable(
 );
 
 export type NostrIdentityLinkRow = typeof nostrIdentityLinks.$inferSelect;
+
+/** Short-lived signed-link challenges (nonce is the primary key). */
+export const nostrLinkChallenges = pgTable("nostr_link_challenges", {
+  nonce: text("nonce").primaryKey(),
+  clerkUserId: text("clerk_user_id").notNull(),
+  issuedAt: timestamp("issued_at").notNull().defaultNow(),
+  expiresAt: timestamp("expires_at").notNull(),
+  consumedAt: timestamp("consumed_at"),
+});
+
+export type NostrLinkChallengeRow = typeof nostrLinkChallenges.$inferSelect;

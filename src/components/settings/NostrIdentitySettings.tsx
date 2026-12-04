@@ -260,8 +260,14 @@ export function NostrIdentitySettings() {
             ) : null}
           </div>
 
-          <div className="space-y-2 rounded-lg border border-dashed border-border p-3">
+          <div className="space-y-2 rounded-lg border border-dashed border-amber-300/80 bg-amber-50/50 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
             <p className="text-[13px] font-medium text-[var(--text-strong)]">Local key (advanced)</p>
+            <p className="text-[12px] leading-relaxed text-amber-950 dark:text-amber-100">
+              <strong>Plaintext storage:</strong> your nsec is saved unencrypted in this browser&apos;s
+              localStorage. Anyone with access to this profile (or malicious scripts on this origin) can
+              sign as you. Key wrapping ships in PR 08 — export your nsec and prefer NIP-07 or a bunker
+              when you can.
+            </p>
             <label className="flex items-start gap-2 text-[12px] text-[var(--text-muted)]">
               <input
                 type="checkbox"
@@ -368,9 +374,9 @@ function LocalKeyRiskNote() {
     <div className="flex gap-2 rounded-md border border-amber-200/80 bg-amber-50/80 px-3 py-2 text-[12px] text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-100">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.5} />
       <p>
-        Local keys live only in this browser. Clear site data or use a new device without exporting
-        your nsec and you cannot recover this npub. Prefer a NIP-07 extension or NIP-46 bunker when
-        possible.
+        Local keys are never sent to 0xMem servers, but they are stored in plaintext in this browser
+        until PR 08 adds wrapping. Clear site data or lose this device without an exported nsec and
+        you cannot recover this npub.
       </p>
     </div>
   );

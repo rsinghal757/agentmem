@@ -8,9 +8,9 @@ export const NOSTR_LINK_URI = "https://0xmem.app/api/identity/nostr/link";
 export const NOSTR_LINK_METHOD = "POST";
 
 export type NostrLinkChallengeRecord = {
-  id: string;
-  clerkUserId: string;
+  /** Primary key — bound in the signed link event's `nonce` tag. */
   nonce: string;
+  clerkUserId: string;
   issuedAtMs: number;
   expiresAtMs: number;
   consumedAtMs: number | null;
@@ -21,12 +21,10 @@ export function createLinkChallenge(
   ttlMs: number,
   nowMs = Date.now(),
 ): NostrLinkChallengeRecord {
-  const id = bytesToHex(cryptoRandomBytes(16));
   const nonce = bytesToHex(cryptoRandomBytes(16));
   return {
-    id,
-    clerkUserId,
     nonce,
+    clerkUserId,
     issuedAtMs: nowMs,
     expiresAtMs: nowMs + ttlMs,
     consumedAtMs: null,
@@ -43,7 +41,6 @@ export function buildLinkAuthEventTemplate(
     tags: [
       ["u", NOSTR_LINK_URI],
       ["method", NOSTR_LINK_METHOD],
-      ["challenge", challenge.id],
       ["nonce", challenge.nonce],
     ],
     content: "",
@@ -57,26 +54,16 @@ function cryptoRandomBytes(length: number): Uint8Array {
 }
 
 export type VerifyLinkSignatureResult =
-  | { ok: true; pubkeyHex: string; challengeId: string }
+  | { ok: true; pubkeyHex: string; nonce: string }
   | { ok: false; reason: string };
+
+export const LINK_CHALLENGE_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 export function verifyLinkSignature(
   signed: Event,
   challenge: NostrLinkChallengeRecord,
   nowMs = Date.now(),
 ): VerifyLinkSignatureResult {
-  if (!verifyEvent(signed as VerifiedEvent)) {
-    return { ok: false, reason: "invalid_signature" };
-  }
-
-  if (challenge.consumedAtMs != null) {
-    return { ok: false, reason: "challenge_consumed" };
-  }
-
-  if (nowMs > challenge.expiresAtMs) {
-    return { ok: false, reason: "challenge_expired" };
-  }
-
   if (signed.kind !== NOSTR_LINK_KIND) {
     return { ok: false, reason: "invalid_kind" };
   }
@@ -89,23 +76,31 @@ export function verifyLinkSignature(
   if (tag("method") !== NOSTR_LINK_METHOD) {
     return { ok: false, reason: "invalid_method" };
   }
-  if (tag("challenge") !== challenge.id) {
-    return { ok: false, reason: "challenge_mismatch" };
-  }
   if (tag("nonce") !== challenge.nonce) {
     return { ok: false, reason: "nonce_mismatch" };
   }
 
-  const maxSkewSec = 300;
+  if (challenge.consumedAtMs != null) {
+    return { ok: false, reason: "challenge_consumed" };
+  }
+
+  if (nowMs > challenge.expiresAtMs) {
+    return { ok: false, reason: "challenge_expired" };
+  }
+
   const createdMs = signed.created_at * 1000;
-  if (createdMs > challenge.expiresAtMs + maxSkewSec * 1000) {
+  if (createdMs > challenge.expiresAtMs + LINK_CHALLENGE_CLOCK_SKEW_MS) {
     return { ok: false, reason: "event_too_late" };
   }
-  if (createdMs < challenge.issuedAtMs - maxSkewSec * 1000) {
+  if (createdMs < challenge.issuedAtMs - LINK_CHALLENGE_CLOCK_SKEW_MS) {
     return { ok: false, reason: "event_too_early" };
   }
 
-  return { ok: true, pubkeyHex: signed.pubkey.toLowerCase(), challengeId: challenge.id };
+  if (!verifyEvent(signed as VerifiedEvent)) {
+    return { ok: false, reason: "invalid_signature" };
+  }
+
+  return { ok: true, pubkeyHex: signed.pubkey.toLowerCase(), nonce: challenge.nonce };
 }
 
 /** Prefix for nostr-backed identity user ids (local / linked resolution). */

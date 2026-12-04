@@ -23,7 +23,7 @@ export async function issueNostrLinkChallenge(
   const challenge = createLinkChallenge(clerkUserId, ttlMs);
   await getNostrLinkChallengeStore().save(challenge);
   return {
-    challengeId: challenge.id,
+    challengeId: challenge.nonce,
     expiresAt: new Date(challenge.expiresAtMs).toISOString(),
     eventTemplate: buildLinkAuthEventTemplate(challenge),
   };
@@ -33,13 +33,13 @@ export async function completeNostrLink(
   clerkUserId: string,
   signed: Event,
 ): Promise<{ pubkeyHex: string }> {
-  const challengeId = signed.tags.find((t) => t[0] === "challenge")?.[1];
-  if (!challengeId) {
-    throw new Error("missing_challenge");
+  const nonce = signed.tags.find((t) => t[0] === "nonce")?.[1];
+  if (!nonce) {
+    throw new Error("missing_nonce");
   }
 
   const store = getNostrLinkChallengeStore();
-  const challenge = await store.get(challengeId);
+  const challenge = await store.getByNonce(nonce);
   if (!challenge) {
     throw new Error("unknown_challenge");
   }
@@ -52,7 +52,7 @@ export async function completeNostrLink(
     throw new Error(verification.reason);
   }
 
-  const consumed = await store.consume(challengeId, Date.now());
+  const consumed = await store.consume(nonce, Date.now());
   if (!consumed) {
     throw new Error("challenge_consumed");
   }

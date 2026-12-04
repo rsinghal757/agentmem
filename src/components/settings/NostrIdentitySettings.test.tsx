@@ -12,17 +12,17 @@ globals.localStorage = dom.window.localStorage;
 globals.crypto = dom.window.crypto;
 
 describe("NostrIdentitySettings", () => {
-  let mountTarget: HTMLElement;
+  let mountTarget: ReturnType<typeof dom.document.createElement>;
   let root: Root;
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
     mountTarget = dom.document.createElement("div");
-    dom.document.body.appendChild(mountTarget);
-    root = createRoot(mountTarget);
+    dom.document.body.appendChild(mountTarget as unknown as Parameters<typeof dom.document.body.appendChild>[0]);
+    root = createRoot(mountTarget as unknown as DocumentFragment);
     globalThis.fetch = mock(async () =>
       new Response(JSON.stringify({ linked: false }), { status: 200 }),
-    ) as typeof fetch;
+    ) as unknown as typeof fetch;
   });
 
   afterEach(() => {
@@ -38,6 +38,6 @@ describe("NostrIdentitySettings", () => {
     const text = mountTarget.textContent ?? "";
     expect(text).toContain("Nostr signer");
     expect(text).toContain("never uploaded");
-    expect(text).toContain("Generate local key");
+    expect(text).toContain("Plaintext storage");
   });
 });

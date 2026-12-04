@@ -144,6 +144,16 @@ async function ensureSchemaTables(
     CREATE UNIQUE INDEX IF NOT EXISTS nostr_identity_links_pubkey_unique
     ON nostr_identity_links (pubkey_hex);
   `);
+
+  await database.execute(sql`
+    CREATE TABLE IF NOT EXISTS nostr_link_challenges (
+      nonce text PRIMARY KEY NOT NULL,
+      clerk_user_id text NOT NULL,
+      issued_at timestamp DEFAULT now() NOT NULL,
+      expires_at timestamp NOT NULL,
+      consumed_at timestamp
+    );
+  `);
 }
 
 async function ensureMigrations(

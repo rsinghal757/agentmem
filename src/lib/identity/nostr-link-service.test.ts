@@ -39,7 +39,7 @@ describe("Nostr link service", () => {
     );
   });
 
-  test("rejects challenge for different clerk user", async () => {
+  test("rejects challenge for different clerk user (other user's nonce)", async () => {
     setNostrLinkChallengeStore(new MemoryNostrLinkChallengeStore());
     const signer = MemoryNostrSigner.generate();
     const issued = await issueNostrLinkChallenge("user_a");
@@ -47,5 +47,21 @@ describe("Nostr link service", () => {
     await expect(completeNostrLink("user_b", signed)).rejects.toThrow(
       "challenge_user_mismatch",
     );
+  });
+
+  test("links event pubkey as the stored nostr key", async () => {
+    setNostrIdentityLinkStore(new MemoryNostrIdentityLinkStore());
+    setNostrLinkChallengeStore(new MemoryNostrLinkChallengeStore());
+    const signer = MemoryNostrSigner.generate();
+    const clerkUserId = "user_pubkey";
+    const issued = await issueNostrLinkChallenge(clerkUserId);
+    const signed = await signer.signEvent(issued.eventTemplate);
+    const { pubkeyHex } = await completeNostrLink(clerkUserId, signed);
+    expect(pubkeyHex).toBe(await signer.getPublicKey());
+    const status = await getNostrLinkStatus(clerkUserId);
+    expect(status.linked).toBe(true);
+    if (status.linked) {
+      expect(status.pubkeyHex).toBe(pubkeyHex);
+    }
   });
 });
