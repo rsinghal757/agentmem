@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { buildVaultGraph } from "@/lib/vault/graph";
+import { getVaultStorage } from "@/lib/vault/storage";
 import { requireUserId } from "@/lib/auth";
 
 /** GET /api/vault/graph — Return D3-compatible graph data */
@@ -10,7 +11,7 @@ export async function GET() {
   }
 
   try {
-    const graph = await buildVaultGraph(userId);
+    const graph = await buildVaultGraph(userId, getVaultStorage());
     return NextResponse.json(graph);
   } catch (error) {
     console.error("[Vault Graph] Error:", error);

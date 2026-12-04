@@ -4,6 +4,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Clock, FileQuestion, Link2, Pencil, Tag } from "lucide-react";
 import { useVaultFile, useVaultFiles } from "@/hooks/useVaultFiles";
+import { useVaultClient } from "@/hooks/useVaultClient";
+import { setVaultEditGuard, type VaultEditGuard } from "@/lib/vault/client/vault-edit-guard";
+import type { VaultPersistenceMode } from "@/lib/vault/client/mode";
 import { MarkdownContent } from "@/components/shared/MarkdownContent";
 import {
   EditorRibbon,
@@ -38,10 +41,25 @@ const VISUAL_BLOCK_TAGS: Partial<Record<RibbonCommand, string>> = {
   codeblock: "pre",
 };
 
+type BoundWriteFile = (
+  path: string,
+  content: string,
+) => Promise<{ success: true; path: string }>;
+
+type EditSession = {
+  vaultCacheKey: string;
+  mode: VaultPersistenceMode;
+  path: string;
+  frontmatterBlock: string;
+  writeFile: BoundWriteFile;
+  initialBody: string;
+};
+
 export function NoteDocument({ path }: NoteDocumentProps) {
   const { content, frontmatter, wikilinks, wordCount, isLoading, error, refresh } =
     useVaultFile(path);
   const { files, refresh: refreshFiles } = useVaultFiles("", true);
+  const { mode, vaultCacheKey, writeFile } = useVaultClient();
 
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const [visualHtml, setVisualHtml] = useState("");
@@ -49,6 +67,7 @@ export function NoteDocument({ path }: NoteDocumentProps) {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const visualRef = useRef<HTMLDivElement>(null);
+  const editSessionRef = useRef<EditSession | null>(null);
   // How the file on disk wrapped each block, so an untouched paragraph is
   // written back byte for byte instead of reflowed onto one line.
   const wrapMemoryRef = useRef<WrapMemory>(new Map());
@@ -115,47 +134,125 @@ export function NoteDocument({ path }: NoteDocumentProps) {
     applyVisualCommand(command);
   }
 
-  function startEditing() {
-    setVisualHtml(toVisualHtml(body));
-    setSaveError(null);
-    setEditingPath(path);
-  }
+  const hasUnsavedEdits = useCallback(() => {
+    if (!editSessionRef.current) return false;
+    const nextBody = toMarkdown(visualHtml);
+    return nextBody !== editSessionRef.current.initialBody;
+  }, [toMarkdown, visualHtml]);
 
-  function discard() {
-    setVisualHtml(toVisualHtml(body));
-    setSaveError(null);
-    setEditingPath(null);
-  }
+  const saveToBoundVault = useCallback(async () => {
+    const session = editSessionRef.current;
+    if (!session) return true;
 
-  async function save() {
     setIsSaving(true);
     setSaveError(null);
 
     try {
       const nextBody = toMarkdown(visualHtml);
-
-      const response = await fetch("/api/vault/files", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          path,
-          content: serializeNoteContent(frontmatterBlock, nextBody),
-        }),
-      });
-
-      if (!response.ok) {
-        const data = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(data.error || "Could not save this note.");
-      }
-
-      setEditingPath(null);
+      await session.writeFile(
+        session.path,
+        serializeNoteContent(session.frontmatterBlock, nextBody),
+      );
       await Promise.all([refresh(), refreshFiles()]);
+      return true;
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Could not save this note.");
+      return false;
     } finally {
       setIsSaving(false);
     }
+  }, [refresh, refreshFiles, toMarkdown, visualHtml]);
+
+  const clearEditingSession = useCallback(() => {
+    editSessionRef.current = null;
+    setEditingPath(null);
+    setSaveError(null);
+    setVisualHtml(toVisualHtml(body));
+  }, [body, toVisualHtml]);
+
+  function startEditing() {
+    const initialHtml = toVisualHtml(body);
+    editSessionRef.current = {
+      vaultCacheKey,
+      mode,
+      path,
+      frontmatterBlock,
+      writeFile,
+      initialBody: body,
+    };
+    setVisualHtml(initialHtml);
+    setSaveError(null);
+    setEditingPath(path);
   }
+
+  function discard() {
+    clearEditingSession();
+  }
+
+  async function save() {
+    const ok = await saveToBoundVault();
+    if (ok) {
+      clearEditingSession();
+    }
+  }
+
+  useEffect(() => {
+    if (!editSessionRef.current || editingPath !== path) {
+      return;
+    }
+    if (editSessionRef.current.vaultCacheKey === vaultCacheKey) {
+      return;
+    }
+
+    let cancelled = false;
+
+    void (async () => {
+      if (hasUnsavedEdits()) {
+        const saveFirst = window.confirm(
+          "Vault mode changed while you were editing. Save this note to the vault you started in?",
+        );
+        if (cancelled) return;
+        if (saveFirst) {
+          const saved = await saveToBoundVault();
+          if (!saved) {
+            return;
+          }
+        }
+      }
+      if (!cancelled) {
+        clearEditingSession();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    vaultCacheKey,
+    editingPath,
+    path,
+    hasUnsavedEdits,
+    saveToBoundVault,
+    clearEditingSession,
+  ]);
+
+  useEffect(() => {
+    if (editingPath !== path) {
+      setVaultEditGuard(null);
+      return;
+    }
+
+    const guard: VaultEditGuard = {
+      hasUnsavedEdits,
+      saveToBoundVault,
+      discardEdits: clearEditingSession,
+    };
+    setVaultEditGuard(guard);
+
+    return () => {
+      setVaultEditGuard(null);
+    };
+  }, [editingPath, path, hasUnsavedEdits, saveToBoundVault, clearEditingSession]);
 
   const title =
     frontmatter?.title || path.split("/").pop()?.replace(/\.md$/, "") || "Untitled";

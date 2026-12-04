@@ -2,8 +2,8 @@
 
 import useSWR from "swr";
 import type { VaultSearchResult } from "@/types/vault";
-
-const fetcher = (url: string) => fetch(url).then((r) => r.json());
+import { useVaultClient } from "@/hooks/useVaultClient";
+import { vaultClientSearch } from "@/lib/vault/client/vault-client";
 
 /** Hook to search the vault */
 export function useVaultSearch(
@@ -11,15 +11,13 @@ export function useVaultSearch(
   mode: "fulltext" | "semantic" = "fulltext",
   limit: number = 5,
 ) {
-  const params = new URLSearchParams({
-    q: query,
-    mode,
-    limit: String(limit),
-  });
+  const { mode: vaultMode, userId, vaultCacheKey } = useVaultClient();
 
   const { data, error, isLoading } = useSWR(
-    query ? `/api/vault/search?${params}` : null,
-    fetcher,
+    userId && query
+      ? ["vault-search", vaultCacheKey, query, mode, limit]
+      : null,
+    () => vaultClientSearch(vaultMode, userId!, query, mode, limit),
     { dedupingInterval: 500 },
   );
 

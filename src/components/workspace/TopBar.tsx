@@ -6,6 +6,8 @@ import { ChevronRight, PanelLeft, PanelRight, Sparkles } from "lucide-react";
 import { SignedIn, SignedOut, SignInButton, UserButton } from "@clerk/nextjs";
 import { BrandMark } from "@/components/workspace/BrandMark";
 import { ThemeToggle } from "@/components/workspace/ThemeToggle";
+import { VaultModeIndicator } from "@/components/workspace/VaultModeIndicator";
+import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -122,6 +124,9 @@ export function TopBar({
       </nav>
 
       <div className="flex shrink-0 items-center gap-1">
+        <SignedIn>
+          {isLocalVaultFeatureEnabled() ? <VaultModeIndicator /> : null}
+        </SignedIn>
         <ThemeToggle />
 
         <Button

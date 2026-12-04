@@ -4,6 +4,7 @@ import { useState } from "react";
 import { AgentDock } from "@/components/workspace/AgentDock";
 import { NoteRail } from "@/components/workspace/NoteRail";
 import { TopBar } from "@/components/workspace/TopBar";
+import { VaultModeProvider } from "@/components/workspace/VaultModeProvider";
 import { cn } from "@/lib/utils";
 
 /**
@@ -20,6 +21,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const hasOverlay = isRailOverlayOpen || isDockOverlayOpen;
 
   return (
+    <VaultModeProvider>
     <div className="flex h-full w-full flex-col overflow-hidden bg-background">
       <TopBar
         isRailDocked={isRailDocked}
@@ -72,5 +74,6 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         </aside>
       </div>
     </div>
+    </VaultModeProvider>
   );
 }

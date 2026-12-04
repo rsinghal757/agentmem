@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { Message } from "@/components/chat/Message";
 import { Button } from "@/components/ui/button";
+import { useVaultMode } from "@/components/workspace/VaultModeProvider";
+import { LOCAL_VAULT_AGENT_NOTICE } from "@/lib/vault/client/mode";
 import { cn, DEFAULT_THREAD_ID } from "@/lib/utils";
 import {
   collectUnsavedHistoryMessages,
@@ -39,6 +41,7 @@ const OPENERS = [
 ];
 
 export function AgentDock({ onClose }: { onClose?: () => void }) {
+  const { mode: vaultMode } = useVaultMode();
   const pathname = usePathname();
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [activeThreadId, setActiveThreadId] = useState(DEFAULT_THREAD_ID);
@@ -253,6 +256,12 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           </Button>
         ) : null}
       </header>
+
+      {vaultMode === "local" ? (
+        <p className="shrink-0 border-b border-border bg-[var(--paper)]/60 px-3 py-2 text-[11px] leading-snug text-[var(--text-faint)]">
+          {LOCAL_VAULT_AGENT_NOTICE}
+        </p>
+      ) : null}
 
       {isHistoryOpen ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-2">

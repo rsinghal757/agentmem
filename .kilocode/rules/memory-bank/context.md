@@ -4,7 +4,7 @@
 
 - Documentation-only PR: `docs/roadmap/` (master plan through progress) and `docs/adr/` (001–012) per bot-store master spec; targets evolving AgentMem into local-first 0xMem.
 - Baseline on agent VM: `typecheck`/`lint`/`bun test` pass; `bun run build` blocked without valid Clerk publishable key at static prerender.
-- Next code PR after PR 03: local vault persistence (roadmap PR 04).
+- PR 04 (local vault) in flight on branch `cursor/local-vault-persistence-ffed` targeting `dev`.
 
 ## Current State
 
@@ -18,6 +18,8 @@ The master product and engineering specification is in [docs/roadmap/00-master-p
 
 ## Recently Completed
 - [x] **0xMem PR 03 — Chat, identity & inference abstractions**: `ChatStorage` with `DatabaseChatStorage` / `InMemoryChatStorage` + contract tests; chat API routes use `getChatStorage()`. `IdentityProvider` with `ClerkIdentityProvider` + `getIdentityProvider()`; `requireUserId()` unchanged for routes. `InferenceProvider` registry with OpenRouter default and Chutes stub; `createAgent` uses `getInferenceRegistry()`.
+
+- [x] **0xMem PR 04 — Local vault persistence**: `IndexedDbVaultStorage` implements `VaultStorage` with Markdown+YAML canonical blobs in IndexedDB (`src/lib/vault/indexeddb-storage.ts`), shared list-path helpers, and contract tests via `fake-indexeddb`. Client `vault-client` routes list/read/write/search/graph/recent through hosted `/api/vault/*` or local storage based on opt-in `localStorage` mode (`VaultModeProvider`, top-bar indicator, one-way hosted import). Server routes unchanged for default hosted users; `search`/`graph` no longer default-import `getVaultStorage()` so client bundles stay postgres-free.
 
 - [x] **0xMem PR 02 — Vault storage DI**: Split PostgreSQL vault into `DatabaseVaultStorage`, added `InMemoryVaultStorage` and shared `describeVaultStorageContract` suite; consumers (`search`, `graph`, `tools`, API routes, system prompt) depend on `VaultStorage` via `getVaultStorage()`. Fixed silent DB no-ops (`VaultPersistenceUnavailableError`), search regex injection (`countTermOccurrences`), `/api/vault/recent` 503 when DB missing, `force-dynamic` for Clerk build without keys, `bun test` script + CI workflow.
 

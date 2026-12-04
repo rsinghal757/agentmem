@@ -1,9 +1,6 @@
 import type { VaultStorage } from "@/types/vault";
 import { normalizeVaultPath } from "./paths";
-
-function storageKey(userId: string, path: string): string {
-  return `${userId}\0${normalizeVaultPath(path)}`;
-}
+import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 
 /** In-memory vault storage for unit tests and local adapters. */
 export class InMemoryVaultStorage implements VaultStorage {
@@ -15,15 +12,15 @@ export class InMemoryVaultStorage implements VaultStorage {
   }
 
   async read(userId: string, filePath: string): Promise<string | null> {
-    return this.notes.get(storageKey(userId, filePath)) ?? null;
+    return this.notes.get(vaultStorageKey(userId, filePath)) ?? null;
   }
 
   async write(userId: string, filePath: string, content: string): Promise<void> {
-    this.notes.set(storageKey(userId, filePath), content);
+    this.notes.set(vaultStorageKey(userId, filePath), content);
   }
 
   async delete(userId: string, filePath: string): Promise<void> {
-    this.notes.delete(storageKey(userId, filePath));
+    this.notes.delete(vaultStorageKey(userId, filePath));
   }
 
   async list(
@@ -31,43 +28,17 @@ export class InMemoryVaultStorage implements VaultStorage {
     directory: string,
     recursive: boolean,
   ): Promise<string[]> {
-    const normalizedDirectory = directory ? normalizeVaultPath(directory) : "";
-    const directoryPrefix = normalizedDirectory.replace(/\.md$/, "").replace(/\/$/, "");
-
     const prefix = `${userId}\0`;
-    let paths: string[] = [];
+    const paths: string[] = [];
     for (const key of this.notes.keys()) {
       if (!key.startsWith(prefix)) continue;
-      const path = key.slice(prefix.length);
-      paths.push(path);
+      paths.push(key.slice(prefix.length));
     }
 
-    if (directoryPrefix) {
-      const dirPrefix = `${directoryPrefix}/`;
-      paths = paths.filter((p) => p.startsWith(dirPrefix));
-    }
-
-    if (!recursive) {
-      const dirSet = new Set<string>();
-      paths = paths
-        .map((p) => {
-          const relative = directoryPrefix ? p.slice(directoryPrefix.length + 1) : p;
-          const firstPart = relative.split("/")[0];
-          return directoryPrefix ? `${directoryPrefix}/${firstPart}` : firstPart;
-        })
-        .filter((p) => {
-          if (!dirSet.has(p)) {
-            dirSet.add(p);
-            return true;
-          }
-          return false;
-        });
-    }
-
-    return paths.sort();
+    return filterVaultListedPaths(paths, directory, recursive).sort();
   }
 
   async exists(userId: string, filePath: string): Promise<boolean> {
-    return this.notes.has(storageKey(userId, filePath));
+    return this.notes.has(vaultStorageKey(userId, filePath));
   }
 }

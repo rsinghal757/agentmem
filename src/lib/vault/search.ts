@@ -1,5 +1,4 @@
 import type { VaultSearchResult, VaultStorage } from "@/types/vault";
-import { getVaultStorage } from "./storage";
 import { parseFrontmatter, extractBody } from "./markdown";
 
 /**
@@ -12,7 +11,7 @@ export async function vaultSearch(
   query: string,
   mode: "fulltext" | "semantic" = "fulltext",
   limit: number = 5,
-  storage: VaultStorage = getVaultStorage(),
+  storage: VaultStorage,
 ): Promise<VaultSearchResult[]> {
   // For local dev, both modes use fulltext search
   // In production, semantic mode would use OpenAI embeddings + pgvector

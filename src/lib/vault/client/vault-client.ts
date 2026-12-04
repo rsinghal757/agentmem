@@ -1,0 +1,197 @@
+import type { VaultGraph, VaultSearchResult } from "@/types/vault";
+import {
+  countWords,
+  extractWikilinks,
+  parseFrontmatter,
+} from "@/lib/vault/markdown";
+import { normalizeVaultPath } from "@/lib/vault/paths";
+import { buildVaultGraph } from "@/lib/vault/graph";
+import { vaultSearch } from "@/lib/vault/search";
+import type { VaultPersistenceMode } from "./mode";
+import { getClientVaultStorage } from "./local-storage";
+import { listRecentVaultNotes } from "./recent-notes";
+import type { RecentNote } from "./recent-notes";
+
+export type VaultFileListResponse = { files: string[]; count: number };
+export type VaultFileReadResponse = {
+  path: string;
+  content: string;
+  frontmatter: ReturnType<typeof parseFrontmatter>;
+  wikilinks: string[];
+  wordCount: number;
+};
+export type VaultWriteResponse = { success: true; path: string };
+
+async function hostedList(
+  directory: string,
+  recursive: boolean,
+): Promise<VaultFileListResponse> {
+  const params = new URLSearchParams({
+    path: directory,
+    recursive: String(recursive),
+  });
+  const response = await fetch(`/api/vault/files?${params}`);
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error((data as { error?: string }).error || "Failed to list vault files");
+  }
+  return response.json();
+}
+
+async function hostedRead(path: string): Promise<VaultFileReadResponse> {
+  const response = await fetch("/api/vault/files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error((data as { error?: string }).error || "Failed to read vault file");
+  }
+  return response.json();
+}
+
+async function localRead(
+  userId: string,
+  path: string,
+): Promise<VaultFileReadResponse> {
+  const normalizedPath = normalizeVaultPath(path);
+  const storage = getClientVaultStorage();
+  const content = await storage.read(userId, normalizedPath);
+  if (!content) {
+    throw new Error("File not found");
+  }
+  return {
+    path: normalizedPath,
+    content,
+    frontmatter: parseFrontmatter(content),
+    wikilinks: extractWikilinks(content),
+    wordCount: countWords(content),
+  };
+}
+
+export async function vaultClientListFiles(
+  mode: VaultPersistenceMode,
+  userId: string,
+  directory: string,
+  recursive: boolean,
+): Promise<VaultFileListResponse> {
+  if (mode === "hosted") {
+    return hostedList(directory, recursive);
+  }
+  const files = await getClientVaultStorage().list(userId, directory, recursive);
+  return { files, count: files.length };
+}
+
+export async function vaultClientReadFile(
+  mode: VaultPersistenceMode,
+  userId: string,
+  path: string,
+): Promise<VaultFileReadResponse> {
+  if (mode === "hosted") {
+    return hostedRead(path);
+  }
+  return localRead(userId, path);
+}
+
+export async function vaultClientWriteFile(
+  mode: VaultPersistenceMode,
+  userId: string,
+  path: string,
+  content: string,
+): Promise<VaultWriteResponse> {
+  const normalizedPath = normalizeVaultPath(path);
+  if (mode === "hosted") {
+    const response = await fetch("/api/vault/files", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: normalizedPath, content }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error((data as { error?: string }).error || "Failed to write vault file");
+    }
+    return response.json();
+  }
+  await getClientVaultStorage().write(userId, normalizedPath, content);
+  return { success: true, path: normalizedPath };
+}
+
+export async function vaultClientDeleteFile(
+  mode: VaultPersistenceMode,
+  userId: string,
+  path: string,
+): Promise<void> {
+  const normalizedPath = normalizeVaultPath(path);
+  if (mode === "hosted") {
+    const response = await fetch("/api/vault/files", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: normalizedPath }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error((data as { error?: string }).error || "Failed to delete vault file");
+    }
+    return;
+  }
+  await getClientVaultStorage().delete(userId, normalizedPath);
+}
+
+export async function vaultClientSearch(
+  mode: VaultPersistenceMode,
+  userId: string,
+  query: string,
+  searchMode: "fulltext" | "semantic",
+  limit: number,
+): Promise<{ results: VaultSearchResult[]; count: number }> {
+  if (mode === "hosted") {
+    const params = new URLSearchParams({
+      q: query,
+      mode: searchMode,
+      limit: String(limit),
+    });
+    const response = await fetch(`/api/vault/search?${params}`);
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error((data as { error?: string }).error || "Search failed");
+    }
+    const payload = await response.json();
+    return payload;
+  }
+  const storage = getClientVaultStorage();
+  const results = await vaultSearch(userId, query, searchMode, limit, storage);
+  return { results, count: results.length };
+}
+
+export async function vaultClientGraph(
+  mode: VaultPersistenceMode,
+  userId: string,
+): Promise<VaultGraph> {
+  if (mode === "hosted") {
+    const response = await fetch("/api/vault/graph");
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error((data as { error?: string }).error || "Failed to load graph");
+    }
+    return response.json();
+  }
+  return buildVaultGraph(userId, getClientVaultStorage());
+}
+
+export async function vaultClientRecentNotes(
+  mode: VaultPersistenceMode,
+  userId: string,
+  limit: number,
+): Promise<{ notes: RecentNote[] }> {
+  if (mode === "hosted") {
+    const response = await fetch(`/api/vault/recent?limit=${limit}`);
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error((data as { error?: string }).error || "Failed to list recent notes");
+    }
+    return response.json();
+  }
+  const notes = await listRecentVaultNotes(userId, getClientVaultStorage(), limit);
+  return { notes };
+}

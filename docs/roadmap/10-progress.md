@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-04 (PR 03 abstractions; rebased on `main` including #58 docs)
+**Last updated**: 2026-12-04 (PR 03 on `dev`; PR 04 rebased onto `dev`)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -13,8 +13,8 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | Phase | Status | Notes |
 |-------|--------|-------|
 | 0 Research & architecture | **Done** | Merged #58 |
-| 1 Modular foundations | **In progress** | PR 02 merged (#59); PR 03 in review (#61) |
-| 2 Local-first workspace | Not started | |
+| 1 Modular foundations | **In progress** | PR 02 merged (#59); PR 03 merged to `dev` (#61) |
+| 2 Local-first workspace | **In progress** | PR 04 draft (#60) — IndexedDB vault behind `NEXT_PUBLIC_ENABLE_LOCAL_VAULT` |
 | 3 Nostr sync | Not started | |
 | 4 Chutes inference | Researching | API catalog verified |
 | 5 Local agent | Not started | |
@@ -72,16 +72,14 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 
 ## Next actions
 
-1. Review Phase 0 PR; approve or amend ADRs marked **Proposed**.
-2. Land **PR 03**: chat, identity, inference abstractions (#61).
-3. Start **PR 04**: local vault persistence (IndexedDB).
+1. Land **PR 04** on `dev`: local vault persistence (IndexedDB, feature-flagged).
+2. Continue roadmap PR 05+ per `00b-implementation-plan.md`.
 
 ## Open PRs
 
 | Branch | Title | Status |
 |--------|-------|--------|
-| `cursor/chat-identity-inference-abstractions-9df0` | 0xMem PR 03: chat, identity & inference abstractions | **#61** draft |
-| (see #60) | Local vault in IndexedDB (PR 04 draft) | **#60** draft (parallel) |
+| `cursor/local-vault-persistence-ffed` | feat(vault): local IndexedDB persistence (PR 04) | **#60** draft → `dev` |
 
 ## Research notes (verified / unverified)
 
