@@ -1,0 +1,367 @@
+import { vaultNoteRevisions, vaultNotes } from "@/db/schema";
+
+type NoteRow = {
+  id: number;
+  userId: string;
+  noteId: string;
+  path: string;
+  content: string;
+  currentRevisionId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+type RevRow = {
+  revisionId: string;
+  userId: string;
+  noteId: string;
+  parentRevisionIds: string;
+  operation: string;
+  content: string;
+  path: string;
+  schemaVersion: number;
+  meta: string | null;
+  createdAt: Date;
+};
+
+function cloneNotes(notes: NoteRow[]): NoteRow[] {
+  return notes.map((n) => ({ ...n }));
+}
+
+function cloneRevisions(revisions: RevRow[]): RevRow[] {
+  return revisions.map((r) => ({ ...r }));
+}
+
+function collectEqFilters(clause: unknown, out: Map<string, unknown>): void {
+  if (!clause || typeof clause !== "object") return;
+  if ("queryChunks" in clause) {
+    const chunks = (clause as { queryChunks: unknown[] }).queryChunks;
+    for (let i = 0; i < chunks.length; i += 1) {
+      const chunk = chunks[i];
+      if (chunk && typeof chunk === "object" && "name" in chunk) {
+        const col = (chunk as { name: string }).name;
+        for (let j = i + 1; j < chunks.length; j += 1) {
+          const next = chunks[j];
+          if (
+            next &&
+            typeof next === "object" &&
+            "value" in next &&
+            (typeof (next as { value: unknown }).value === "string" ||
+              typeof (next as { value: unknown }).value === "number")
+          ) {
+            out.set(col, (next as { value: string | number }).value);
+            break;
+          }
+        }
+      }
+      collectEqFilters(chunk, out);
+    }
+  }
+}
+
+function matchRow(
+  row: Record<string, unknown>,
+  clause: unknown,
+  columnToField: Record<string, string>,
+): boolean {
+  const filters = new Map<string, unknown>();
+  collectEqFilters(clause, filters);
+  if (filters.size === 0) return true;
+  for (const [col, val] of filters) {
+    const field = columnToField[col];
+    if (field && row[field] !== val) return false;
+  }
+  return true;
+}
+
+const NOTE_COLUMNS: Record<string, string> = {
+  user_id: "userId",
+  path: "path",
+  note_id: "noteId",
+  id: "id",
+};
+
+const REVISION_COLUMNS: Record<string, string> = {
+  user_id: "userId",
+  note_id: "noteId",
+  revision_id: "revisionId",
+};
+
+export function createMockVaultDb(options?: {
+  failVaultNotesUpsertOnRestore?: boolean;
+  vanishRowOnUpdate?: boolean;
+  onLockEvent?: (event: "advisory" | "for_update") => void;
+}) {
+  let notes: NoteRow[] = [];
+  let revisions: RevRow[] = [];
+  let nextRowId = 1;
+
+  let txnNotes: NoteRow[] | null = null;
+  let txnRevisions: RevRow[] | null = null;
+  let vanishHeadUpdatesRemaining = options?.vanishRowOnUpdate ? 1 : 0;
+  let sharedNoteAdvisoryTail = Promise.resolve();
+
+  function matchNoteWhere(row: NoteRow, clause: unknown): boolean {
+    return matchRow(row, clause, NOTE_COLUMNS);
+  }
+
+  function matchRevisionWhere(row: RevRow, clause: unknown): boolean {
+    return matchRow(row, clause, REVISION_COLUMNS);
+  }
+
+  function buildSelect(useStaging: boolean) {
+    const sourceNotes = () => (useStaging ? txnNotes! : notes);
+    const sourceRevisions = () => (useStaging ? txnRevisions! : revisions);
+
+    return {
+      from(table: typeof vaultNotes | typeof vaultNoteRevisions) {
+        return {
+          where(clause: unknown) {
+            return {
+              limit() {
+                const rows =
+                  table === vaultNotes
+                    ? sourceNotes().filter((r) => matchNoteWhere(r, clause))
+                    : sourceRevisions().filter((r) => matchRevisionWhere(r, clause));
+                return Object.assign(Promise.resolve(rows), {
+                  for: async () => {
+                    if (table === vaultNotes) options?.onLockEvent?.("for_update");
+                    return rows;
+                  },
+                });
+              },
+              orderBy() {
+                const rows = sourceRevisions().filter((r) =>
+                  matchRevisionWhere(r, clause),
+                );
+                return Promise.resolve(
+                  [...rows].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()),
+                );
+              },
+            };
+          },
+        };
+      },
+    };
+  }
+
+  function buildTx() {
+    const advisoryReleases: Array<() => void> = [];
+
+    const tx = {
+      async execute(query: unknown) {
+        options?.onLockEvent?.("advisory");
+        const text = String(query);
+        if (!text.includes("pg_advisory_xact_lock")) return;
+        if (!text.includes("vault:note:")) return;
+        const prev = sharedNoteAdvisoryTail;
+        let release!: () => void;
+        sharedNoteAdvisoryTail = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await prev;
+        txnRevisions = cloneRevisions(revisions);
+        txnNotes = cloneNotes(notes);
+        advisoryReleases.push(release);
+      },
+      releaseAdvisoryLocks() {
+        for (const release of advisoryReleases) release();
+        advisoryReleases.length = 0;
+      },
+      select: () => buildSelect(true),
+      insert(table: typeof vaultNotes | typeof vaultNoteRevisions) {
+        return {
+          values(payload: Record<string, unknown>) {
+            if (table === vaultNoteRevisions) {
+              const row: RevRow = {
+                revisionId: payload.revisionId as string,
+                userId: payload.userId as string,
+                noteId: payload.noteId as string,
+                parentRevisionIds: payload.parentRevisionIds as string,
+                operation: payload.operation as string,
+                content: payload.content as string,
+                path: payload.path as string,
+                schemaVersion: (payload.schemaVersion as number) ?? 1,
+                meta: (payload.meta as string | null) ?? null,
+                createdAt: (payload.createdAt as Date) ?? new Date(),
+              };
+              const duplicate = txnRevisions!.find(
+                (existing) =>
+                  existing.userId === row.userId &&
+                  existing.noteId === row.noteId &&
+                  existing.parentRevisionIds === row.parentRevisionIds,
+              );
+              if (duplicate) {
+                throw new Error(
+                  "duplicate key value violates unique constraint vault_note_revisions_note_parent_unique",
+                );
+              }
+              txnRevisions!.push(row);
+              return Promise.resolve();
+            }
+
+            return {
+              onConflictDoUpdate(config: {
+                set: Record<string, unknown>;
+              }) {
+                if (options?.failVaultNotesUpsertOnRestore) {
+                  throw new Error("simulated vault_notes failure");
+                }
+                const userId = payload.userId as string;
+                const path = payload.path as string;
+                const existing = txnNotes!.find(
+                  (n) => n.userId === userId && n.path === path,
+                );
+                const applyReturning = (row: NoteRow) => ({
+                  returning: async () => [row],
+                });
+
+                if (existing) {
+                  Object.assign(existing, config.set);
+                  return applyReturning(existing);
+                }
+
+                const row: NoteRow = {
+                  id: nextRowId++,
+                  userId,
+                  noteId: payload.noteId as string,
+                  path,
+                  content: payload.content as string,
+                  currentRevisionId: (payload.currentRevisionId as string | null) ?? null,
+                  createdAt: (payload.createdAt as Date) ?? new Date(),
+                  updatedAt: (payload.updatedAt as Date) ?? new Date(),
+                };
+                txnNotes!.push(row);
+                return applyReturning(row);
+              },
+              returning: async () => {
+                const userId = payload.userId as string;
+                const path = payload.path as string;
+                const conflict = txnNotes!.find(
+                  (n) => n.userId === userId && n.path === path,
+                );
+                if (conflict) {
+                  Object.assign(conflict, {
+                    content: payload.content,
+                    updatedAt: payload.updatedAt ?? new Date(),
+                  });
+                  return [conflict];
+                }
+                const row: NoteRow = {
+                  id: nextRowId++,
+                  userId,
+                  noteId: payload.noteId as string,
+                  path,
+                  content: payload.content as string,
+                  currentRevisionId: (payload.currentRevisionId as string | null) ?? null,
+                  createdAt: (payload.createdAt as Date) ?? new Date(),
+                  updatedAt: (payload.updatedAt as Date) ?? new Date(),
+                };
+                txnNotes!.push(row);
+                return [row];
+              },
+            };
+          },
+        };
+      },
+      update() {
+        return {
+          set(values: Record<string, unknown>) {
+            return {
+              where(clause: unknown) {
+                if (vanishHeadUpdatesRemaining > 0) {
+                  vanishHeadUpdatesRemaining -= 1;
+                  return { returning: async () => [] as NoteRow[] };
+                }
+                const updated: NoteRow[] = [];
+                for (const row of txnNotes!) {
+                  if (matchNoteWhere(row, clause)) {
+                    if (values.content !== undefined) row.content = values.content as string;
+                    if (values.currentRevisionId !== undefined) {
+                      row.currentRevisionId = values.currentRevisionId as string;
+                    }
+                    if (values.path !== undefined) row.path = values.path as string;
+                    if (values.updatedAt !== undefined) {
+                      row.updatedAt = values.updatedAt as Date;
+                    }
+                    updated.push(row);
+                  }
+                }
+                return { returning: async () => updated };
+              },
+            };
+          },
+        };
+      },
+      delete(table: typeof vaultNotes) {
+        return {
+          where(clause: unknown) {
+            const removed =
+              table === vaultNotes
+                ? txnNotes!.filter((row) => matchNoteWhere(row, clause))
+                : [];
+            if (table === vaultNotes) {
+              txnNotes = txnNotes!.filter((row) => !matchNoteWhere(row, clause));
+            }
+            return { returning: async () => removed };
+          },
+        };
+      },
+    };
+    return tx;
+  }
+
+  const db = {
+    select(fields?: unknown) {
+      if (fields && typeof fields === "object" && "content" in (fields as object)) {
+        return {
+          from() {
+            return {
+              where(clause: unknown) {
+                return {
+                  limit() {
+                    return Promise.resolve(
+                      notes
+                        .filter((r) => matchNoteWhere(r, clause))
+                        .map((r) => ({ content: r.content })),
+                    );
+                  },
+                };
+              },
+            };
+          },
+        };
+      }
+      return buildSelect(false);
+    },
+    async transaction<T>(fn: (tx: ReturnType<typeof buildTx>) => Promise<T>): Promise<T> {
+      txnNotes = cloneNotes(notes);
+      txnRevisions = cloneRevisions(revisions);
+      vanishHeadUpdatesRemaining = options?.vanishRowOnUpdate ? 1 : 0;
+      const tx = buildTx();
+      try {
+        const result = await fn(tx);
+        notes = txnNotes;
+        revisions = txnRevisions;
+        return result;
+      } finally {
+        tx.releaseAdvisoryLocks();
+        txnNotes = null;
+        txnRevisions = null;
+      }
+    },
+  };
+
+  function seedNote(row: Omit<NoteRow, "id">) {
+    notes.push({ ...row, id: nextRowId++ });
+  }
+
+  function seedRevision(row: Omit<RevRow, "createdAt"> & { createdAt?: Date }) {
+    revisions.push({
+      ...row,
+      createdAt: row.createdAt ?? new Date(),
+    });
+  }
+
+  return { db, readNotes: () => notes, readRevisions: () => revisions, seedNote, seedRevision };
+}
