@@ -1,7 +1,7 @@
 import { describe, expect, test, beforeEach } from "bun:test";
+import { randomUUID } from "crypto";
 import type { RevisionCapableVaultStorage } from "@/types/vault";
 import { validateLinearRevisionChain } from "./note-revision-engine";
-import { VAULT_CONTRACT_USER } from "./storage-contract";
 
 export function describeRevisionVaultStorageContract(
   implementationName: string,
@@ -10,9 +10,10 @@ export function describeRevisionVaultStorageContract(
 ): void {
   describe(`${implementationName} revision + stable identity contract`, () => {
     let storage: RevisionCapableVaultStorage;
-    const userId = VAULT_CONTRACT_USER;
+    let userId: string;
 
     beforeEach(async () => {
+      userId = `revision-contract-${randomUUID()}`;
       storage = createStorage();
       await options?.beforeEachSetup?.(storage);
     });

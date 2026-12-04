@@ -8,17 +8,26 @@ import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 import {
   buildHeadForCreate,
   createNoteRevision,
-  newNoteId,
   resolveRestoreContent,
   revisionParentIds,
   findHeadRevision,
   sortRevisionsChronologically,
 } from "./note-revision-engine";
+import {
+  VAULT_IDB_REVISIONS_STORE,
+  VAULT_SEARCH_IDB_STORE,
+  backfillNoteIdentityFromLegacyNotes,
+  ensureRevisionsStore,
+  ensureSearchDocsStore,
+  ensureVaultNotesStore,
+  revisionRecordKey,
+} from "./indexeddb-vault-schema";
 
 export const VAULT_IDB_NAME = "agentmem-vault";
-export const VAULT_IDB_VERSION = 2;
+/** v2 = PR 15 search_docs (#65); v3 = PR 06 revisions + noteId backfill. */
+export const VAULT_IDB_VERSION = 3;
 export const VAULT_IDB_STORE = "notes";
-export const VAULT_IDB_REVISIONS_STORE = "revisions";
+export { VAULT_IDB_REVISIONS_STORE, VAULT_SEARCH_IDB_STORE };
 
 export interface VaultNoteRecord {
   key: string;
@@ -54,10 +63,6 @@ function idbTransactionDone(transaction: IDBTransaction): Promise<void> {
     transaction.onabort = () =>
       reject(transaction.error ?? new Error("IndexedDB transaction aborted"));
   });
-}
-
-function revisionRecordKey(userId: string, revisionId: string): string {
-  return `${userId}\0rev\0${revisionId}`;
 }
 
 function headFromRecord(record: VaultNoteRecord): NoteHead {
@@ -112,75 +117,16 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     if (!this.dbPromise) {
       this.dbPromise = new Promise((resolve, reject) => {
         const request = this.factory.open(VAULT_IDB_NAME, VAULT_IDB_VERSION);
-        request.onupgradeneeded = () => {
+        request.onupgradeneeded = (event) => {
           const db = request.result;
-          if (!db.objectStoreNames.contains(VAULT_IDB_STORE)) {
-            const store = db.createObjectStore(VAULT_IDB_STORE, { keyPath: "key" });
-            store.createIndex("by_user", "userId", { unique: false });
-            store.createIndex("by_user_updated", ["userId", "updatedAt"], {
-              unique: false,
-            });
-            store.createIndex("by_user_note_id", ["userId", "noteId"], {
-              unique: true,
-            });
-          } else {
-            const tx = request.transaction;
-            if (!tx) return;
-            const store = tx.objectStore(VAULT_IDB_STORE);
-            if (!store.indexNames.contains("by_user_note_id")) {
-              store.createIndex("by_user_note_id", ["userId", "noteId"], {
-                unique: true,
-              });
+          const tx = request.transaction;
+          ensureVaultNotesStore(db, tx);
+          ensureSearchDocsStore(db);
+          if (event.oldVersion < 3) {
+            ensureRevisionsStore(db);
+            if (tx) {
+              backfillNoteIdentityFromLegacyNotes(tx);
             }
-          }
-
-          if (!db.objectStoreNames.contains(VAULT_IDB_REVISIONS_STORE)) {
-            const revStore = db.createObjectStore(VAULT_IDB_REVISIONS_STORE, {
-              keyPath: "key",
-            });
-            revStore.createIndex("by_user", "userId", { unique: false });
-            revStore.createIndex("by_user_note", ["userId", "noteId"], {
-              unique: false,
-            });
-            revStore.createIndex("by_revision_id", "revisionId", { unique: true });
-          }
-
-          const upgradeTx = request.transaction;
-          if (upgradeTx && db.objectStoreNames.contains(VAULT_IDB_STORE)) {
-            const noteStore = upgradeTx.objectStore(VAULT_IDB_STORE);
-            const revisionStore = upgradeTx.objectStore(VAULT_IDB_REVISIONS_STORE);
-            const cursorReq = noteStore.openCursor();
-            cursorReq.onsuccess = () => {
-              const cursor = cursorReq.result;
-              if (!cursor) return;
-              const legacy = cursor.value as VaultNoteRecord & {
-                noteId?: string;
-                currentRevisionId?: string | null;
-                createdAt?: number;
-              };
-              const now = legacy.updatedAt ?? Date.now();
-              if (!legacy.noteId) {
-                const noteId = newNoteId();
-                const revision = createNoteRevision({
-                  noteId,
-                  path: legacy.path,
-                  markdown: legacy.content,
-                  operation: "create",
-                  parentRevisionIds: [],
-                  timestamp: now,
-                });
-                legacy.noteId = noteId;
-                legacy.currentRevisionId = revision.revisionId;
-                legacy.createdAt = now;
-                revisionStore.put({
-                  ...revision,
-                  key: revisionRecordKey(legacy.userId, revision.revisionId),
-                  userId: legacy.userId,
-                });
-                cursor.update(legacy);
-              }
-              cursor.continue();
-            };
           }
         };
         request.onsuccess = () => resolve(request.result);

@@ -136,14 +136,16 @@ export function TopBar({
         </SignedIn>
         <ThemeToggle />
 
-        <Link
-          href="/settings/inference"
-          className="sq-control focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
-          aria-label="Inference settings"
-          title="Inference settings"
-        >
-          <Settings className="h-4 w-4" strokeWidth={1.5} />
-        </Link>
+        <SignedIn>
+          <Link
+            href="/settings"
+            aria-label="Settings"
+            title="Settings"
+            className="sq-control focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-transparent text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
+          >
+            <Settings className="h-4 w-4" strokeWidth={1.5} />
+          </Link>
+        </SignedIn>
 
         <Button
           type="button"
