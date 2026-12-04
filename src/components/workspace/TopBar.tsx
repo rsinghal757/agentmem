@@ -135,7 +135,7 @@ export function TopBar({
 
         <Link
           href="/settings/inference"
-          className="sq-control focus-ring hidden h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)] sm:inline-flex"
+          className="sq-control focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
           aria-label="Inference settings"
           title="Inference settings"
         >

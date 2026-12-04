@@ -13,6 +13,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { useVaultMode } from "@/components/workspace/VaultModeProvider";
+import { pickListedModelId } from "@/lib/inference/model-selection";
 import type { InferenceCatalogue, InferenceCatalogueProvider } from "@/types/inference";
 
 type SavedPreferences = {
@@ -71,7 +72,17 @@ export function InferenceSettingsPanel() {
       setCatalogue(catalogueJson);
       setSaved(prefsJson);
       setProviderId(prefsJson.providerId);
-      setModelId(prefsJson.modelId || prefsJson.defaultModelId || "");
+      const providerEntry = catalogueJson.providers.find(
+        (p) => p.id === prefsJson.providerId,
+      );
+      setModelId(
+        pickListedModelId(
+          providerEntry?.models ?? [],
+          prefsJson.modelId,
+          prefsJson.defaultModelId,
+          providerEntry?.defaultModelId,
+        ),
+      );
       setConsentChecked(Boolean(prefsJson.providerConsents[prefsJson.providerId]));
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Load failed");
@@ -93,9 +104,13 @@ export function InferenceSettingsPanel() {
       return;
     }
     if (!models.some((m) => m.id === modelId)) {
-      const fallback =
-        activeProvider.defaultModelId ?? models[0]?.id ?? "";
-      setModelId(fallback);
+      setModelId(
+        pickListedModelId(
+          models,
+          modelId,
+          activeProvider.defaultModelId,
+        ),
+      );
     }
   }, [activeProvider, models, modelId]);
 
@@ -105,7 +120,10 @@ export function InferenceSettingsPanel() {
     const nextProvider = catalogue?.providers.find((p) => p.id === nextId);
     if (nextProvider) {
       setModelId(
-        nextProvider.defaultModelId ?? nextProvider.models[0]?.id ?? "",
+        pickListedModelId(
+          nextProvider.models,
+          nextProvider.defaultModelId,
+        ),
       );
     }
     const consented = Boolean(saved?.providerConsents[nextId]);

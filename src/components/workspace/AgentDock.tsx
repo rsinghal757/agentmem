@@ -11,6 +11,7 @@ import {
   FileText,
   History,
   Loader2,
+  Settings,
   SquarePen,
   Trash2,
   X,
@@ -27,6 +28,12 @@ import {
   type PersistedHistoryMessageRow,
   type PersistedMessageSnapshot,
 } from "@/lib/chat/history-mapping";
+import {
+  inferenceGateFromResponse,
+  inferenceGateFromStatusPayload,
+  type InferenceGatePayload,
+} from "@/lib/inference/chat-consent";
+import { InferenceConsentPrompt } from "@/components/workspace/InferenceConsentPrompt";
 
 type ThreadSummary = {
   id: string;
@@ -49,10 +56,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   const [isLoadingHistory, setIsLoadingHistory] = useState(true);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [input, setInput] = useState("");
-  const [inferenceGate, setInferenceGate] = useState<{
-    message: string;
-    settingsUrl: string;
-  } | null>(null);
+  const [inferenceGate, setInferenceGate] = useState<InferenceGatePayload | null>(
+    null,
+  );
+  const setInferenceGateRef = useRef(setInferenceGate);
+  setInferenceGateRef.current = setInferenceGate;
 
   const transport = useMemo(
     () =>
@@ -61,26 +69,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         body: () => ({ threadId: activeThreadId, vaultMode }),
         fetch: (async (url, init) => {
           const response = await fetch(url, init);
-          if (!response.ok) {
-            try {
-              const data = (await response.clone().json()) as {
-                error?: string;
-                message?: string;
-                settingsUrl?: string;
-              };
-              if (data.error === "CONSENT_REQUIRED") {
-                setInferenceGate({
-                  message:
-                    data.message ??
-                    "Confirm in inference settings before the agent can send note context to a remote provider.",
-                  settingsUrl: data.settingsUrl ?? "/settings/inference",
-                });
-              }
-            } catch {
-              /* ignore parse errors */
-            }
-          } else {
-            setInferenceGate(null);
+          const gate = await inferenceGateFromResponse(response);
+          if (gate) {
+            setInferenceGateRef.current(gate);
+          } else if (response.ok) {
+            setInferenceGateRef.current(null);
           }
           return response;
         }) as typeof fetch,
@@ -88,7 +81,9 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     [activeThreadId, vaultMode],
   );
 
-  const { messages, setMessages, sendMessage, status } = useChat({ transport });
+  const { messages, setMessages, sendMessage, status, error } = useChat({
+    transport,
+  });
 
   const streamRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -175,18 +170,30 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             setInferenceGate(null);
             return;
           }
-          if (data.error === "CONSENT_REQUIRED") {
-            setInferenceGate({
-              message:
-                data.message ??
-                "Confirm in inference settings before the agent can send note context to a remote provider.",
-              settingsUrl: data.settingsUrl ?? "/settings/inference",
-            });
+          const gate = inferenceGateFromStatusPayload(data);
+          if (gate) {
+            setInferenceGate(gate);
           }
         },
       )
       .catch(() => {});
   }, [vaultMode]);
+
+  useEffect(() => {
+    if (!error) {
+      return;
+    }
+    const params = new URLSearchParams({ vaultMode });
+    fetch(`/api/inference/status?${params}`)
+      .then((res) => res.json())
+      .then((data) => {
+        const gate = inferenceGateFromStatusPayload(data);
+        if (gate) {
+          setInferenceGate(gate);
+        }
+      })
+      .catch(() => {});
+  }, [error, vaultMode]);
 
   useEffect(() => {
     void Promise.resolve().then(() => {
@@ -281,6 +288,15 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           </div>
         </div>
 
+        <Link
+          href="/settings/inference"
+          className="sq-control focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
+          aria-label="Inference settings"
+          title="Inference settings"
+        >
+          <Settings className="h-4 w-4" strokeWidth={1.5} />
+        </Link>
+
         <Button
           type="button"
           variant="ghost"
@@ -323,18 +339,6 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         <p className="shrink-0 border-b border-border bg-[var(--paper)]/60 px-3 py-2 text-[11px] leading-snug text-[var(--text-faint)]">
           {LOCAL_VAULT_AGENT_NOTICE}
         </p>
-      ) : null}
-
-      {inferenceGate ? (
-        <div className="shrink-0 border-b border-border bg-[var(--brand-tint)]/40 px-3 py-2 text-[11px] leading-snug text-[var(--text-muted)]">
-          {inferenceGate.message}{" "}
-          <Link
-            href={inferenceGate.settingsUrl}
-            className="font-medium text-[var(--brand-deep)] underline-offset-2 hover:underline"
-          >
-            Open inference settings
-          </Link>
-        </div>
       ) : null}
 
       {isHistoryOpen ? (
@@ -386,6 +390,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         </div>
       ) : (
         <div ref={streamRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+          {inferenceGate ? (
+            <div className="pb-2">
+              <InferenceConsentPrompt gate={inferenceGate} />
+            </div>
+          ) : null}
           {isLoadingHistory ? (
             <div className="flex h-full items-center justify-center">
               <Loader2 className="h-4 w-4 animate-spin text-[var(--text-faint)]" />
@@ -438,6 +447,12 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             <Trash2 className="h-3 w-3" strokeWidth={1.5} />
             Clear this conversation
           </button>
+        ) : null}
+
+        {inferenceGate ? (
+          <div className="mb-2">
+            <InferenceConsentPrompt gate={inferenceGate} />
+          </div>
         ) : null}
 
         <div className="sq-card border border-border bg-card p-2 transition-[border-color] duration-500 hover:border-[color-mix(in_oklab,var(--brand),transparent_60%)] focus-within:border-[var(--brand)]">

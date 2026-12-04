@@ -10,7 +10,8 @@ import {
   parseChutesModelsResponse,
   type ChutesModelsApiResponse,
 } from "./chutes-models";
-import { CHUTES_PRIVACY, modelPrivacyFromProvider } from "./privacy-metadata";
+import { chutesCatalogueFallbackModel } from "./chutes-fallback-model";
+import { CHUTES_PRIVACY } from "./privacy-metadata";
 
 export type ChutesModelFetcher = (url: string) => Promise<ChutesModelsApiResponse>;
 
@@ -75,15 +76,7 @@ export class ChutesInferenceProvider implements InferenceProvider {
       if (cachedModels) {
         return cachedModels;
       }
-      return [
-        {
-          id: this.getDefaultModelId(),
-          name: this.getDefaultModelId(),
-          tools: true,
-          confidentialCompute: true,
-          privacy: modelPrivacyFromProvider(CHUTES_PRIVACY, true),
-        },
-      ];
+      return [chutesCatalogueFallbackModel(this.getDefaultModelId())];
     }
   }
 
