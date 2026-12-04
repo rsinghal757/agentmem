@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-04 (PR 05 in progress; PR 12 merged #62 → `dev`; PR 04 merged #60 → `dev` at `3bc088ce`)
+**Last updated**: 2026-12-04 (PR 05 merged #64 → `dev` at `9928d05`; PR 07 Nostr identity on `dev` via #63; PR 12 merged #62 → `dev`)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -14,8 +14,8 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |-------|--------|-------|
 | 0 Research & architecture | **Done** | Merged #58 |
 | 1 Modular foundations | **In progress** | PR 02 merged (#59); PR 03 merged to `dev` (#61) |
-| 2 Local-first workspace | **In progress** | PR 04 merged (#60); PR 05 — offline shell + Markdown ZIP import/export |
-| 3 Nostr sync | Not started | |
+| 2 Local-first workspace | **In progress** | PR 04 merged (#60); PR 05 merged (#64) — offline shell + Markdown ZIP import/export; local IndexedDB vault behind `NEXT_PUBLIC_ENABLE_LOCAL_VAULT` |
+| 3 Nostr sync | **In progress** | PR 07 — signer abstraction, optional Clerk linking (PR #63) |
 | 4 Chutes inference | **In progress** | PR 12 merged (#62) — Chutes provider, catalogue, consent, settings UI; migration `0003_user_inference_settings` |
 | 5 Local agent | Not started | |
 | 6 Product & migration | Not started | |
@@ -72,14 +72,14 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 
 ## Next actions
 
-1. Land **PR 05** on `dev`: PWA offline shell, Obsidian ZIP export/import, offline indicator.
+1. Land **PR 07** on `dev`: Nostr identity & signer integration (#63).
 2. Continue roadmap PR 06+ per `00b-implementation-plan.md`.
 
 ## Open PRs
 
 | Branch | Title | Status |
 |--------|-------|--------|
-| `cursor/offline-markdown-portability-7cf8` | feat(vault): offline workspace & Markdown portability (PR 05) | In progress → `dev` |
+| `cursor/nostr-identity-signer-4249` | feat(identity): Nostr identity & signer integration (PR 07) | Open → `dev` |
 
 ## Research notes (verified / unverified)
 
@@ -88,7 +88,7 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 | Chutes `GET /v1/models` | Verified reachable |
 | NIP-78 draft text | Read from nips/master |
 | AI SDK client tools (`onToolCall`) | Documented |
-| nostr-tools NIP-44 completeness | **Unverified** — audit in PR 07 |
+| nostr-tools NIP-44 completeness | **Verified in PR 07** — contract tests use `nostr-tools/nip44` v2 round-trip |
 | Blossom integration | **Unverified** |
 | Yjs need | Deferred unless collaborative editing required |
 | Browser Chutes CORS | **Unverified** |

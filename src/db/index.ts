@@ -5,6 +5,7 @@ import postgres from "postgres";
 import * as schema from "./schema";
 import { resolveMigrationsFolder } from "./migrations-folder";
 import { ensureUserInferenceSettingsTable } from "./user-inference-settings-table";
+import { ensureNostrIdentityTables } from "./nostr-identity-tables";
 
 const connectionString = process.env.DATABASE_URL;
 const shouldAutoMigrate = process.env.AUTO_DB_MIGRATE !== "false";
@@ -135,6 +136,7 @@ async function ensureSchemaTables(
   `);
 
   await ensureUserInferenceSettingsTable(database);
+  await ensureNostrIdentityTables(database);
 }
 
 async function ensureMigrations(
@@ -149,6 +151,7 @@ async function ensureMigrations(
       .then(async () => {
         console.log("[DB] Auto-migrations complete");
         await ensureUserInferenceSettingsTable(database);
+        await ensureNostrIdentityTables(database);
       })
       .catch(async (error) => {
         const message =
