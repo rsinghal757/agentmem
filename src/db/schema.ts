@@ -22,6 +22,8 @@ export const vaultNotes = pgTable(
     noteType: text("note_type"),
     wikilinks: text("wikilinks"),
     wordCount: integer("word_count").default(0),
+    searchBody: text("search_body"),
+    embeddingJson: text("embedding_json"),
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow(),
   },

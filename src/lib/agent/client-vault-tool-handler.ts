@@ -9,6 +9,7 @@ import {
   isVaultToolMutation,
   vaultToolAffectedPaths,
 } from "@/lib/vault/vault-tool-affected-paths";
+import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
 
 type AddToolOutput = {
   (options: {
@@ -79,11 +80,13 @@ export function createClientVaultToolOnToolCall({
 
     try {
       const storage = getClientVaultStorage();
+      const retrieval = readVaultRetrievalSettings();
       const output = await executeVaultTool(
         toolName,
         userId,
         storage,
         toolCall.input,
+        { embeddingsEnabled: retrieval.localEmbeddingsEnabled },
       );
 
       if (isVaultToolMutation(toolName)) {

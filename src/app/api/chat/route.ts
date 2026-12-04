@@ -20,8 +20,13 @@ import {
 } from "@/lib/agent/agent-step-response";
 
 export async function POST(request: Request) {
-  const { messages, vaultMode, localVaultContext, priorAgentSteps } =
-    await request.json();
+  const {
+    messages,
+    vaultMode,
+    localVaultContext,
+    priorAgentSteps,
+    localEmbeddingsEnabled,
+  } = await request.json();
   const localVaultMode = vaultMode === "local";
   const userId = await requireUserId();
 
@@ -69,6 +74,7 @@ export async function POST(request: Request) {
         localVaultMode,
         localVaultCoreContext,
         priorAgentSteps: parsedPriorSteps,
+        localEmbeddingsEnabled: Boolean(localEmbeddingsEnabled),
       }),
       uiMessages: messages,
       headers: agentMaxStepsResponseHeaders(),

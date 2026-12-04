@@ -41,6 +41,13 @@
       "idx": 5,
       "version": "7",
       "when": 1773273068548,
+      "tag": "0005_vault_search_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1773274068548,
       "tag": "0006_note_identity_and_revisions",
       "breakpoints": true
     }

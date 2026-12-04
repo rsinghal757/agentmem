@@ -4,6 +4,10 @@ import type {
   RevisionCapableVaultStorage,
   RevisionOperation,
 } from "@/types/vault";
+import { PostgresVaultSearchIndex } from "@/lib/vault/retrieval/postgres-search-index";
+import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
+import { deriveVaultNoteFields } from "@/lib/vault/retrieval/vault-derived-fields";
+import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { getDb } from "@/db";
 import { vaultNoteRevisions, vaultNotes } from "@/db/schema";
 import { and, asc, eq } from "drizzle-orm";
@@ -28,6 +32,8 @@ import {
   acquireVaultMutationAdvisoryLocks,
   sortedUnique,
 } from "./vault-postgres-locks";
+
+export { ensureVaultNotesSearchIndexSchema } from "./database-search-schema";
 
 type DbResolver = typeof getDb;
 type DbClient = NonNullable<Awaited<ReturnType<DbResolver>>>;
@@ -70,7 +76,17 @@ function rowToHead(row: typeof vaultNotes.$inferSelect): NoteHead {
 
 /** PostgreSQL-backed vault storage with stable note ids and revision history. */
 export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
+  private readonly searchIndex = new PostgresVaultSearchIndex();
+
   constructor(private readonly resolveDb: DbResolver = getDb) {}
+
+  getSearchIndex(): VaultSearchIndex {
+    return this.searchIndex;
+  }
+
+  private searchDerivedColumns(content: string, embeddingsEnabled = false) {
+    return deriveVaultNoteFields(content, { embeddingsEnabled });
+  }
 
   private async requireDb() {
     const db = await this.resolveDb();
@@ -197,12 +213,20 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
             operation: "update",
             parentRevisionIds: revisionParentIds(head),
           });
+          const derived = this.searchDerivedColumns(content);
           const updated = await tx
             .update(vaultNotes)
             .set({
               content,
               currentRevisionId: revision.revisionId,
               updatedAt: new Date(),
+              title: derived.title,
+              tags: derived.tags,
+              noteType: derived.noteType,
+              wikilinks: derived.wikilinks,
+              wordCount: derived.wordCount,
+              searchBody: derived.searchBody,
+              embeddingJson: derived.embeddingJson,
             })
             .where(eq(vaultNotes.id, existing.id))
             .returning();
@@ -223,6 +247,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         noteIds: [proposedNoteId],
       });
 
+      const createDerived = this.searchDerivedColumns(content);
       const upserted = await tx
         .insert(vaultNotes)
         .values({
@@ -231,6 +256,13 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
           currentRevisionId: null,
           path: normalizedPath,
           content,
+          title: createDerived.title,
+          tags: createDerived.tags,
+          noteType: createDerived.noteType,
+          wikilinks: createDerived.wikilinks,
+          wordCount: createDerived.wordCount,
+          searchBody: createDerived.searchBody,
+          embeddingJson: createDerived.embeddingJson,
           createdAt: new Date(now),
           updatedAt: new Date(now),
         })
@@ -238,6 +270,13 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
           target: [vaultNotes.userId, vaultNotes.path],
           set: {
             content,
+            title: createDerived.title,
+            tags: createDerived.tags,
+            noteType: createDerived.noteType,
+            wikilinks: createDerived.wikilinks,
+            wordCount: createDerived.wordCount,
+            searchBody: createDerived.searchBody,
+            embeddingJson: createDerived.embeddingJson,
             updatedAt: new Date(now),
           },
         })
@@ -332,12 +371,20 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         parentRevisionIds: revisionParentIds(head),
         meta: { fromPath: from },
       });
+      const moveDerived = this.searchDerivedColumns(existing.content);
       const updated = await tx
         .update(vaultNotes)
         .set({
           path: to,
           currentRevisionId: revision.revisionId,
           updatedAt: new Date(),
+          title: moveDerived.title,
+          tags: moveDerived.tags,
+          noteType: moveDerived.noteType,
+          wikilinks: moveDerived.wikilinks,
+          wordCount: moveDerived.wordCount,
+          searchBody: moveDerived.searchBody,
+          embeddingJson: moveDerived.embeddingJson,
         })
         .where(eq(vaultNotes.id, existing.id))
         .returning();
@@ -449,6 +496,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         meta: { restoredFromRevisionId: revisionId },
       });
 
+      const restoreDerived = this.searchDerivedColumns(content);
       const headWritten = await tx
         .insert(vaultNotes)
         .values({
@@ -457,6 +505,13 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
           currentRevisionId: restoreEntry.revisionId,
           path: normalizedPath,
           content,
+          title: restoreDerived.title,
+          tags: restoreDerived.tags,
+          noteType: restoreDerived.noteType,
+          wikilinks: restoreDerived.wikilinks,
+          wordCount: restoreDerived.wordCount,
+          searchBody: restoreDerived.searchBody,
+          embeddingJson: restoreDerived.embeddingJson,
           createdAt: new Date(parentHead?.createdAt ?? now),
           updatedAt: new Date(now),
         })
@@ -467,6 +522,13 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
             content,
             currentRevisionId: restoreEntry.revisionId,
             updatedAt: new Date(now),
+            title: restoreDerived.title,
+            tags: restoreDerived.tags,
+            noteType: restoreDerived.noteType,
+            wikilinks: restoreDerived.wikilinks,
+            wordCount: restoreDerived.wordCount,
+            searchBody: restoreDerived.searchBody,
+            embeddingJson: restoreDerived.embeddingJson,
           },
         })
         .returning();
@@ -529,6 +591,52 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     }
 
     return paths;
+  }
+
+  async listWithUpdatedAt(userId: string): Promise<{ path: string; updatedAt: number }[]> {
+    const db = await this.requireDb();
+    const rows = await db
+      .select({
+        path: vaultNotes.path,
+        updatedAt: vaultNotes.updatedAt,
+      })
+      .from(vaultNotes)
+      .where(eq(vaultNotes.userId, userId));
+
+    return rows.map((row) => ({
+      path: normalizeVaultPath(row.path),
+      updatedAt: row.updatedAt ? row.updatedAt.getTime() : Date.now(),
+    }));
+  }
+
+  async refreshSearchDerivedFields(
+    userId: string,
+    options: { embeddingsEnabled?: boolean } = {},
+  ): Promise<number> {
+    const db = await this.requireDb();
+    const paths = (await this.list(userId, "", true)).filter((path) => path.endsWith(".md"));
+    let updated = 0;
+
+    for (const path of paths) {
+      const content = await this.read(userId, path);
+      if (isVaultNoteContentMissing(content)) continue;
+      const derived = deriveVaultNoteFields(content, options);
+      await db
+        .update(vaultNotes)
+        .set({
+          title: derived.title,
+          tags: derived.tags,
+          noteType: derived.noteType,
+          wikilinks: derived.wikilinks,
+          wordCount: derived.wordCount,
+          searchBody: derived.searchBody,
+          embeddingJson: derived.embeddingJson,
+        })
+        .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, path)));
+      updated += 1;
+    }
+
+    return updated;
   }
 
   async exists(userId: string, filePath: string): Promise<boolean> {

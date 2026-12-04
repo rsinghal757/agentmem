@@ -21,6 +21,8 @@ export interface CreateAgentOptions {
   localVaultCoreContext?: string;
   /** Steps already consumed in this user turn (client continuations). */
   priorAgentSteps?: number;
+  /** Client vault retrieval preference for semantic search in hosted tool runs. */
+  localEmbeddingsEnabled?: boolean;
 }
 
 /** Create a vault-aware agent scoped to one authenticated user. */
@@ -46,6 +48,7 @@ export function createAgent(userId: string, options?: CreateAgentOptions) {
     model,
     tools: createVaultTools(userId, {
       execution: localVaultMode ? "client" : "server",
+      embeddingsEnabled: options?.localEmbeddingsEnabled,
     }),
     stopWhen: stepCountIs(stopAfterSteps),
     prepareCall: async (callOptions) => ({

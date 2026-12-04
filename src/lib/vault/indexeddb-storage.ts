@@ -3,6 +3,10 @@ import type {
   NoteRevision,
   RevisionCapableVaultStorage,
 } from "@/types/vault";
+import { IndexedDbVaultSearchIndex } from "@/lib/vault/retrieval/indexeddb-search-index";
+import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
+import { upsertSearchDocument } from "@/lib/vault/retrieval/index-sync";
+import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
 import { normalizeVaultPath } from "./paths";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 import {
@@ -15,20 +19,22 @@ import {
   resolveParentHeadForRestore,
 } from "./note-revision-engine";
 import {
+  VAULT_IDB_NAME,
   VAULT_IDB_REVISIONS_STORE,
+  VAULT_IDB_STORE,
+  VAULT_IDB_VERSION,
   VAULT_SEARCH_IDB_STORE,
-  backfillNoteIdentityFromLegacyNotes,
-  ensureRevisionsStore,
-  ensureSearchDocsStore,
-  ensureVaultNotesStore,
   revisionRecordKey,
+  runVaultIdbUpgrade,
 } from "./indexeddb-vault-schema";
 
-export const VAULT_IDB_NAME = "agentmem-vault";
-/** v2 = PR 15 search_docs (#65); v3 = PR 06 revisions + noteId backfill. */
-export const VAULT_IDB_VERSION = 3;
-export const VAULT_IDB_STORE = "notes";
-export { VAULT_IDB_REVISIONS_STORE, VAULT_SEARCH_IDB_STORE };
+export {
+  VAULT_IDB_NAME,
+  VAULT_IDB_REVISIONS_STORE,
+  VAULT_IDB_STORE,
+  VAULT_IDB_VERSION,
+  VAULT_SEARCH_IDB_STORE,
+} from "./indexeddb-vault-schema";
 
 export interface VaultNoteRecord {
   key: string;
@@ -78,14 +84,36 @@ function headFromRecord(record: VaultNoteRecord): NoteHead {
   };
 }
 
+async function syncSearchAfterMutation(
+  searchIndex: IndexedDbVaultSearchIndex,
+  userId: string,
+  path: string,
+  content: string,
+  updatedAt: number,
+): Promise<void> {
+  const retrieval = readVaultRetrievalSettings();
+  await upsertSearchDocument(searchIndex, userId, path, content, {
+    updatedAt,
+    embeddingsEnabled: retrieval.localEmbeddingsEnabled,
+  });
+}
+
 /** Browser IndexedDB implementation of {@link RevisionCapableVaultStorage}. */
 export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
   private dbPromise: Promise<IDBDatabase> | null = null;
+  private readonly searchIndex: IndexedDbVaultSearchIndex;
 
   constructor(
     private readonly factory: IdbFactoryLike =
       globalThis.indexedDB as IdbFactoryLike,
-  ) {}
+    private readonly dbName: string = VAULT_IDB_NAME,
+  ) {
+    this.searchIndex = new IndexedDbVaultSearchIndex(() => this.openDatabase());
+  }
+
+  getSearchIndex(): VaultSearchIndex {
+    return this.searchIndex;
+  }
 
   async clearUserNotes(userId: string): Promise<void> {
     const db = await this.openDatabase();
@@ -104,6 +132,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       revisionStore.delete(revision.key);
     }
     await idbTransactionDone(tx);
+    await this.searchIndex.removeAllForUser(userId);
   }
 
   async clear(): Promise<void> {
@@ -112,23 +141,16 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     tx.objectStore(VAULT_IDB_STORE).clear();
     tx.objectStore(VAULT_IDB_REVISIONS_STORE).clear();
     await idbTransactionDone(tx);
+    await this.searchIndex.clear();
   }
 
   private openDatabase(): Promise<IDBDatabase> {
     if (!this.dbPromise) {
       this.dbPromise = new Promise((resolve, reject) => {
-        const request = this.factory.open(VAULT_IDB_NAME, VAULT_IDB_VERSION);
+        const request = this.factory.open(this.dbName, VAULT_IDB_VERSION);
         request.onupgradeneeded = (event) => {
           const db = request.result;
-          const tx = request.transaction;
-          ensureVaultNotesStore(db, tx);
-          ensureSearchDocsStore(db);
-          if (event.oldVersion < 3) {
-            ensureRevisionsStore(db);
-            if (tx) {
-              backfillNoteIdentityFromLegacyNotes(tx);
-            }
-          }
+          runVaultIdbUpgrade(db, request.transaction, event.oldVersion);
         };
         request.onsuccess = () => resolve(request.result);
         request.onerror = () =>
@@ -264,6 +286,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       notes.put(updated);
       await this.putRevision(userId, revision, { notes, revisions });
       await idbTransactionDone(tx);
+      await syncSearchAfterMutation(this.searchIndex, userId, normalizedPath, content, now);
       return;
     }
 
@@ -297,6 +320,8 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     notes.put(record);
     await this.putRevision(userId, revision, { notes, revisions });
     await idbTransactionDone(tx);
+
+    await syncSearchAfterMutation(this.searchIndex, userId, normalizedPath, content, now);
   }
 
   async delete(userId: string, filePath: string): Promise<void> {
@@ -323,6 +348,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     notes.delete(vaultStorageKey(userId, normalizedPath));
     await this.putRevision(userId, revision, { notes, revisions });
     await idbTransactionDone(tx);
+    await this.searchIndex.remove(userId, normalizedPath);
   }
 
   async moveNote(
@@ -370,6 +396,8 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     notes.put(moved);
     await this.putRevision(userId, revision, { notes, revisions });
     await idbTransactionDone(tx);
+    await this.searchIndex.remove(userId, from);
+    await syncSearchAfterMutation(this.searchIndex, userId, to, moved.content, now);
     return headFromRecord(moved);
   }
 
@@ -450,6 +478,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     notes.put(record);
     await this.putRevision(userId, restoreEntry, { notes, revisions });
     await idbTransactionDone(tx);
+    await syncSearchAfterMutation(this.searchIndex, userId, normalizedPath, content, now);
     return headFromRecord(record);
   }
 

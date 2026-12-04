@@ -1,4 +1,6 @@
+import { buildSearchDocument } from "@/lib/vault/retrieval/search-document";
 import { createNoteRevision, newNoteId } from "./note-revision-engine";
+import { vaultStorageKey } from "./storage-keys";
 
 type LegacyNoteRow = {
   userId: string;
@@ -8,12 +10,33 @@ type LegacyNoteRow = {
   noteId?: string;
   currentRevisionId?: string | null;
   createdAt?: number;
+  deleted?: boolean;
 };
 
 /** Reserved for PR 15 (#65) local search index — created defensively if missing. */
 export const VAULT_SEARCH_IDB_STORE = "search_docs";
 
 export const VAULT_IDB_REVISIONS_STORE = "revisions";
+
+export const VAULT_IDB_META_STORE = "meta";
+
+export const VAULT_IDB_NAME = "agentmem-vault";
+
+/** v4 = search + meta (PR 15) on top of v3 revisions + note ids (PR 06). */
+export const VAULT_IDB_VERSION = 4;
+
+export const VAULT_IDB_STORE = "notes";
+
+function ensureIndex(
+  store: IDBObjectStore,
+  name: string,
+  keyPath: string | string[],
+  options?: IDBIndexParameters,
+): void {
+  if (!store.indexNames.contains(name)) {
+    store.createIndex(name, keyPath, options);
+  }
+}
 
 export function revisionRecordKey(userId: string, revisionId: string): string {
   return `${userId}\0rev\0${revisionId}`;
@@ -45,11 +68,28 @@ export function ensureVaultNotesStore(
 }
 
 /** Idempotent — safe when PR 15 (#65) already created `search_docs` at IDB v2. */
-export function ensureSearchDocsStore(db: IDBDatabase): void {
+export function ensureSearchDocsStore(db: IDBDatabase, transaction: IDBTransaction | null): void {
   if (!db.objectStoreNames.contains(VAULT_SEARCH_IDB_STORE)) {
     const store = db.createObjectStore(VAULT_SEARCH_IDB_STORE, { keyPath: "key" });
-    store.createIndex("by_user", "userId", { unique: false });
+    ensureIndex(store, "by_user", "userId", { unique: false });
+    return;
   }
+
+  if (!transaction) return;
+  const store = transaction.objectStore(VAULT_SEARCH_IDB_STORE);
+  ensureIndex(store, "by_user", "userId", { unique: false });
+}
+
+export function ensureMetaStore(db: IDBDatabase, transaction: IDBTransaction | null): void {
+  if (!db.objectStoreNames.contains(VAULT_IDB_META_STORE)) {
+    const store = db.createObjectStore(VAULT_IDB_META_STORE, { keyPath: "key" });
+    ensureIndex(store, "by_user", "userId", { unique: false });
+    return;
+  }
+
+  if (!transaction) return;
+  const store = transaction.objectStore(VAULT_IDB_META_STORE);
+  ensureIndex(store, "by_user", "userId", { unique: false });
 }
 
 export function ensureRevisionsStore(db: IDBDatabase): void {
@@ -99,4 +139,69 @@ export function backfillNoteIdentityFromLegacyNotes(
     }
     cursor.continue();
   };
+}
+
+/** Seed `search_docs` from markdown notes (idempotent puts by storage key). */
+export function backfillSearchDocsFromNotes(
+  transaction: IDBTransaction,
+  onError?: (error: unknown) => void,
+): void {
+  if (!transaction.db.objectStoreNames.contains(VAULT_IDB_STORE)) return;
+  if (!transaction.db.objectStoreNames.contains(VAULT_SEARCH_IDB_STORE)) return;
+
+  const noteStore = transaction.objectStore(VAULT_IDB_STORE);
+  const searchStore = transaction.objectStore(VAULT_SEARCH_IDB_STORE);
+  const cursorReq = noteStore.openCursor();
+
+  cursorReq.onsuccess = () => {
+    const cursor = cursorReq.result;
+    if (!cursor) return;
+    try {
+      const note = cursor.value as LegacyNoteRow;
+      if (note.deleted) {
+        cursor.continue();
+        return;
+      }
+      if (!note.path?.endsWith(".md")) {
+        cursor.continue();
+        return;
+      }
+      const doc = buildSearchDocument(note.userId, note.path, note.content, {
+        updatedAt: note.updatedAt ?? Date.now(),
+        embeddingsEnabled: false,
+      });
+      if (doc) {
+        searchStore.put({
+          ...doc,
+          key: vaultStorageKey(note.userId, note.path),
+        });
+      }
+      cursor.continue();
+    } catch (error) {
+      onError?.(error);
+      cursor.continue();
+    }
+  };
+
+  cursorReq.onerror = () => {
+    onError?.(cursorReq.error ?? new Error("search index backfill cursor failed"));
+  };
+}
+
+/** Single upgrade entry for every prior IDB version (0, 1, 2, v3 without search stores). */
+export function runVaultIdbUpgrade(
+  db: IDBDatabase,
+  transaction: IDBTransaction | null,
+  oldVersion: number,
+): void {
+  ensureVaultNotesStore(db, transaction);
+  ensureRevisionsStore(db);
+  if (oldVersion < 3 && transaction) {
+    backfillNoteIdentityFromLegacyNotes(transaction);
+  }
+  ensureSearchDocsStore(db, transaction);
+  ensureMetaStore(db, transaction);
+  if (oldVersion < VAULT_IDB_VERSION && transaction) {
+    backfillSearchDocsFromNotes(transaction);
+  }
 }

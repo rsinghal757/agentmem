@@ -1,26 +1,50 @@
 import type { VaultSearchResult, VaultStorage } from "@/types/vault";
 import { parseFrontmatter, extractBody } from "./markdown";
+import { ensureVaultSearchIndexReady } from "./retrieval/search-index-backfill";
+import { searchIndexedVaultDocuments } from "./retrieval/search-from-index";
+import { queryTermsFromSearchQuery } from "./retrieval/tokenize";
+import type { VaultSearchMode, VaultSearchOptions } from "./retrieval/types";
+import { getSearchIndexFromStorage } from "./retrieval/index-sync";
+
+export type { VaultSearchMode };
 
 /**
- * Search the vault by keyword (fulltext) or semantic similarity.
- * For local dev, semantic search falls back to fulltext.
- * In production, this would use pgvector embeddings.
+ * Search the vault using an incremental index when available, otherwise full scan.
+ * Semantic and hybrid modes use locally generated embeddings (no remote calls).
  */
 export async function vaultSearch(
   userId: string,
   query: string,
-  mode: "fulltext" | "semantic" = "fulltext",
+  mode: VaultSearchMode = "fulltext",
   limit: number = 5,
   storage: VaultStorage,
+  options: VaultSearchOptions = {},
 ): Promise<VaultSearchResult[]> {
-  // For local dev, both modes use fulltext search
-  // In production, semantic mode would use OpenAI embeddings + pgvector
-  if (mode === "semantic") {
-    // TODO: Implement semantic search with embeddings in production
-    return fulltextSearch(userId, query, limit, storage);
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+
+  const index = options.index ?? getSearchIndexFromStorage(storage);
+  if (index) {
+    const wantsEmbeddings =
+      options.embeddingsEnabled && (mode === "semantic" || mode === "hybrid");
+
+    await ensureVaultSearchIndexReady(userId, storage, index, { wantsEmbeddings });
+
+    const docs = await index.listForUser(userId);
+
+    return searchIndexedVaultDocuments(docs, trimmed, {
+      ...options,
+      mode,
+      limit,
+      embeddingsEnabled: wantsEmbeddings,
+    });
   }
 
-  return fulltextSearch(userId, query, limit, storage);
+  if (mode === "semantic" || mode === "hybrid") {
+    return fulltextSearch(userId, trimmed, limit, storage);
+  }
+
+  return fulltextSearch(userId, trimmed, limit, storage);
 }
 
 /** Count non-overlapping occurrences of `term` in `text` (case-insensitive). */
@@ -37,7 +61,7 @@ export function countTermOccurrences(text: string, term: string): number {
   return count;
 }
 
-/** Full-text search across all vault files */
+/** Full-text search across all vault files (legacy scan path). */
 async function fulltextSearch(
   userId: string,
   query: string,
@@ -48,7 +72,7 @@ async function fulltextSearch(
   const mdFiles = allFiles.filter((f) => f.endsWith(".md"));
   const results: VaultSearchResult[] = [];
   const queryLower = query.toLowerCase();
-  const queryTerms = queryLower.split(/\s+/).filter((t) => t.length > 0);
+  const queryTerms = queryTermsFromSearchQuery(query);
 
   for (const filePath of mdFiles) {
     const content = await storage.read(userId, filePath);
@@ -58,26 +82,25 @@ async function fulltextSearch(
     const body = extractBody(content);
     const contentLower = content.toLowerCase();
 
-    // Score based on matches
     let score = 0;
 
-    // Title match (highest weight)
     if (frontmatter?.title?.toLowerCase().includes(queryLower)) {
       score += 10;
     }
 
-    // Tag match
     if (frontmatter?.tags?.some((tag) => tag.toLowerCase().includes(queryLower))) {
       score += 5;
     }
 
-    // Body match - count term occurrences (no RegExp from raw user input)
     for (const term of queryTerms) {
       score += countTermOccurrences(contentLower, term);
     }
 
+    if (score === 0 && queryLower && contentLower.includes(queryLower)) {
+      score += countTermOccurrences(contentLower, queryLower) || 1;
+    }
+
     if (score > 0) {
-      // Extract a snippet around the first match
       const snippet = extractSnippet(body, queryTerms[0] || query);
 
       results.push({
@@ -86,12 +109,11 @@ async function fulltextSearch(
         tags: frontmatter?.tags || [],
         type: frontmatter?.type || null,
         snippet,
-        similarity: score / 20, // normalize to 0-1 range roughly
+        similarity: score / 20,
       });
     }
   }
 
-  // Sort by score descending
   results.sort((a, b) => (b.similarity || 0) - (a.similarity || 0));
 
   return results.slice(0, limit);

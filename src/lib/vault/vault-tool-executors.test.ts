@@ -1,9 +1,11 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { InMemoryVaultStorage } from "./memory-storage";
+import * as vaultSearchModule from "./search";
 import {
   executeVaultDelete,
   executeVaultLink,
   executeVaultRead,
+  executeVaultSearch,
   executeVaultTool,
   executeVaultWrite,
   parseVaultToolInvocation,
@@ -115,6 +117,31 @@ type: concept
         content: "hi",
       }),
     ).rejects.toThrow();
+  });
+
+  it("threads embeddingsEnabled into vaultSearch for semantic agent search", async () => {
+    const storage = new InMemoryVaultStorage();
+    const spy = spyOn(vaultSearchModule, "vaultSearch").mockResolvedValue([]);
+
+  try {
+      await executeVaultSearch(
+        USER,
+        storage,
+        { query: "graph", mode: "semantic", limit: 3 },
+        { embeddingsEnabled: true },
+      );
+
+      expect(spy).toHaveBeenCalledWith(
+        USER,
+        "graph",
+        "semantic",
+        3,
+        storage,
+        { embeddingsEnabled: true },
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("requires a non-empty user id", async () => {

@@ -3,6 +3,9 @@ import type {
   NoteRevision,
   RevisionCapableVaultStorage,
 } from "@/types/vault";
+import { MemoryVaultSearchIndex } from "@/lib/vault/retrieval/memory-search-index";
+import { upsertSearchDocument } from "@/lib/vault/retrieval/index-sync";
+import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { normalizeVaultPath } from "./paths";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 import {
@@ -47,11 +50,17 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
   private readonly notesByPath = new Map<string, StoredNote>();
   private readonly notesById = new Map<string, StoredNote>();
   private readonly revisionsByNote = new Map<string, NoteRevision[]>();
+  private readonly searchIndex = new MemoryVaultSearchIndex();
+
+  getSearchIndex(): VaultSearchIndex {
+    return this.searchIndex;
+  }
 
   clear(): void {
     this.notesByPath.clear();
     this.notesById.clear();
     this.revisionsByNote.clear();
+    this.searchIndex.clear();
   }
 
   private getStoredAtPath(userId: string, filePath: string): StoredNote | undefined {
@@ -133,6 +142,10 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
       existing.currentRevisionId = revision.revisionId;
       existing.updatedAt = now;
       this.putStored(existing);
+      await upsertSearchDocument(this.searchIndex, userId, normalizedPath, content, {
+        embeddingsEnabled: false,
+        updatedAt: now,
+      });
       return;
     }
 
@@ -167,6 +180,10 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
 
     this.appendRevision(userId, createRevision);
     this.putStored(note);
+    await upsertSearchDocument(this.searchIndex, userId, normalizedPath, content, {
+      embeddingsEnabled: false,
+      updatedAt: now,
+    });
   }
 
   async delete(userId: string, filePath: string): Promise<void> {
@@ -189,6 +206,7 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     existing.updatedAt = now;
     this.notesByPath.delete(vaultStorageKey(userId, normalizedPath));
     this.notesById.delete(noteIdentityKey(userId, existing.noteId));
+    await this.searchIndex.remove(userId, normalizedPath);
   }
 
   async moveNote(
@@ -222,6 +240,11 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     existing.currentRevisionId = revision.revisionId;
     existing.updatedAt = now;
     this.putStored(existing);
+    await this.searchIndex.remove(userId, from);
+    await upsertSearchDocument(this.searchIndex, userId, to, existing.content, {
+      embeddingsEnabled: false,
+      updatedAt: now,
+    });
     return headFromStored(existing);
   }
 
@@ -269,6 +292,10 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
       note.currentRevisionId = restoreRevisionEntry.revisionId;
       note.updatedAt = now;
       this.putStored(note);
+      await upsertSearchDocument(this.searchIndex, userId, normalizedPath, content, {
+        embeddingsEnabled: false,
+        updatedAt: now,
+      });
       return headFromStored(note);
     }
 
@@ -290,7 +317,21 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
       deleted: false,
     };
     this.putStored(stored);
+    await upsertSearchDocument(this.searchIndex, userId, normalizedPath, content, {
+      embeddingsEnabled: false,
+      updatedAt: now,
+    });
     return head;
+  }
+
+  async listWithUpdatedAt(userId: string): Promise<{ path: string; updatedAt: number }[]> {
+    const rows: { path: string; updatedAt: number }[] = [];
+    for (const note of this.notesByPath.values()) {
+      if (note.userId === userId && !note.deleted) {
+        rows.push({ path: note.path, updatedAt: note.updatedAt });
+      }
+    }
+    return rows;
   }
 
   async list(
