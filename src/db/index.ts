@@ -131,6 +131,19 @@ async function ensureSchemaTables(
     CREATE UNIQUE INDEX IF NOT EXISTS vault_notes_user_path_unique
     ON vault_notes (user_id, path);
   `);
+
+  await database.execute(sql`
+    CREATE TABLE IF NOT EXISTS nostr_identity_links (
+      clerk_user_id text PRIMARY KEY NOT NULL,
+      pubkey_hex text NOT NULL,
+      linked_at timestamp DEFAULT now()
+    );
+  `);
+
+  await database.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS nostr_identity_links_pubkey_unique
+    ON nostr_identity_links (pubkey_hex);
+  `);
 }
 
 async function ensureMigrations(

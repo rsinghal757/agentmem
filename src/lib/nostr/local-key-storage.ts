@@ -1,0 +1,77 @@
+import { decode, nsecEncode } from "nostr-tools/nip19";
+import { bytesToHex, hexToBytes } from "nostr-tools/utils";
+
+export const LOCAL_NOSTR_KEY_STORAGE_KEY = "0xmem.nostr.local-secret";
+
+export type LocalNostrKeyRecord = {
+  /** Hex-encoded private key — never transmitted to servers. */
+  secretHex: string;
+  createdAt: string;
+  /** User acknowledged loss-of-key warning. */
+  acknowledgedRisk: boolean;
+};
+
+export function parseImportedNsec(input: string): Uint8Array {
+  const trimmed = input.trim();
+  if (trimmed.startsWith("nsec")) {
+    const decoded = decode(trimmed);
+    if (decoded.type !== "nsec") {
+      throw new Error("Expected nsec bech32 key");
+    }
+    return decoded.data;
+  }
+  if (/^[0-9a-f]{64}$/i.test(trimmed)) {
+    return hexToBytes(trimmed);
+  }
+  throw new Error("Import must be nsec1… or 64-char hex");
+}
+
+export function encodeSecretForExport(secretKey: Uint8Array): string {
+  return nsecEncode(secretKey);
+}
+
+export type LocalKeyStorageDriver = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+};
+
+export function readLocalNostrKeyRecord(
+  driver: LocalKeyStorageDriver,
+): LocalNostrKeyRecord | null {
+  const raw = driver.getItem(LOCAL_NOSTR_KEY_STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as LocalNostrKeyRecord;
+    if (
+      typeof parsed.secretHex !== "string" ||
+      !/^[0-9a-f]{64}$/i.test(parsed.secretHex) ||
+      parsed.acknowledgedRisk !== true
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLocalNostrKeyRecord(
+  driver: LocalKeyStorageDriver,
+  secretKey: Uint8Array,
+  acknowledgedRisk: boolean,
+): void {
+  if (!acknowledgedRisk) {
+    throw new Error("Risk acknowledgement required before storing a local key");
+  }
+  const record: LocalNostrKeyRecord = {
+    secretHex: bytesToHex(secretKey),
+    createdAt: new Date().toISOString(),
+    acknowledgedRisk: true,
+  };
+  driver.setItem(LOCAL_NOSTR_KEY_STORAGE_KEY, JSON.stringify(record));
+}
+
+export function clearLocalNostrKeyRecord(driver: LocalKeyStorageDriver): void {
+  driver.removeItem(LOCAL_NOSTR_KEY_STORAGE_KEY);
+}

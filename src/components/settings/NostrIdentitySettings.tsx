@@ -1,0 +1,377 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { npubEncode } from "nostr-tools/nip19";
+import { AlertTriangle, KeyRound, Link2, PlugZap, Unplug } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Nip07NostrSigner } from "@/lib/nostr/signers/nip07-signer";
+import { LocalKeyNostrSigner } from "@/lib/nostr/signers/local-key-signer";
+import { Nip46NostrSigner } from "@/lib/nostr/signers/nip46-signer";
+import { getNostrSigner, setNostrSigner } from "@/lib/nostr/signer";
+import type { NostrSigner } from "@/types/nostr-signer";
+import { parseImportedNsec } from "@/lib/nostr/local-key-storage";
+import { generateSecretKey } from "nostr-tools/pure";
+
+type LinkStatus =
+  | { linked: false }
+  | { linked: true; pubkeyHex: string; linkedAt: string };
+
+function truncateNpub(npub: string) {
+  if (npub.length <= 20) return npub;
+  return `${npub.slice(0, 12)}…${npub.slice(-8)}`;
+}
+
+export function NostrIdentitySettings() {
+  const [activeSigner, setActiveSigner] = useState<NostrSigner | null>(null);
+  const [npub, setNpub] = useState<string | null>(null);
+  const [linkStatus, setLinkStatus] = useState<LinkStatus>({ linked: false });
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [importNsec, setImportNsec] = useState("");
+  const [ackRisk, setAckRisk] = useState(false);
+  const [bunkerUrl, setBunkerUrl] = useState("");
+  const [nip07Available, setNip07Available] = useState(false);
+
+  const refreshLinkStatus = useCallback(async () => {
+    const response = await fetch("/api/identity/nostr/status");
+    if (!response.ok) return;
+    const data = (await response.json()) as LinkStatus;
+    setLinkStatus(data);
+  }, []);
+
+  const syncActiveSigner = useCallback(async (signer: NostrSigner | null) => {
+    setActiveSigner(signer);
+    setNostrSigner(signer);
+    if (!signer) {
+      setNpub(null);
+      return;
+    }
+    const pubkey = await signer.getPublicKey();
+    setNpub(npubEncode(pubkey));
+  }, []);
+
+  useEffect(() => {
+    setNip07Available(Nip07NostrSigner.isAvailable());
+    void (async () => {
+      const existing = getNostrSigner();
+      if (existing) {
+        await syncActiveSigner(existing);
+        return;
+      }
+      const local = new LocalKeyNostrSigner();
+      if (await local.loadFromStorage()) {
+        await syncActiveSigner(local);
+      }
+    })();
+    void refreshLinkStatus();
+  }, [refreshLinkStatus, syncActiveSigner]);
+
+  async function connectNip07() {
+    setError(null);
+    setBusy("nip07");
+    try {
+      const signer = new Nip07NostrSigner();
+      await signer.getPublicKey();
+      await syncActiveSigner(signer);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Failed to connect extension");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function connectLocalGenerated() {
+    if (!ackRisk) {
+      setError("Acknowledge key-loss risk before storing a local key");
+      return;
+    }
+    setError(null);
+    setBusy("local-generate");
+    try {
+      const signer = LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
+        persist: true,
+        acknowledgedRisk: true,
+      });
+      await syncActiveSigner(signer);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Failed to create local key");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function connectLocalImport() {
+    if (!ackRisk) {
+      setError("Acknowledge key-loss risk before storing a local key");
+      return;
+    }
+    setError(null);
+    setBusy("local-import");
+    try {
+      const secret = parseImportedNsec(importNsec);
+      const signer = LocalKeyNostrSigner.fromSecretKey(secret, {
+        persist: true,
+        acknowledgedRisk: true,
+      });
+      await syncActiveSigner(signer);
+      setImportNsec("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Invalid nsec");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function connectNip46() {
+    if (!bunkerUrl.trim()) {
+      setError("Enter a bunker URL");
+      return;
+    }
+    setError(null);
+    setBusy("nip46");
+    try {
+      const signer = await Nip46NostrSigner.connect(bunkerUrl, {
+        onauth: (url) => {
+          window.open(url, "_blank", "noopener,noreferrer");
+        },
+      });
+      await syncActiveSigner(signer);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Bunker connection failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function disconnectSigner() {
+    setError(null);
+    setBusy("disconnect");
+    try {
+      await activeSigner?.disconnect();
+      await syncActiveSigner(null);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function linkToClerkAccount() {
+    if (!activeSigner) {
+      setError("Connect a signer first");
+      return;
+    }
+    setError(null);
+    setBusy("link");
+    try {
+      const challengeResponse = await fetch("/api/identity/nostr/challenge", {
+        method: "POST",
+      });
+      if (!challengeResponse.ok) {
+        throw new Error("Could not start link challenge");
+      }
+      const challenge = (await challengeResponse.json()) as {
+        eventTemplate: Parameters<typeof activeSigner.signEvent>[0];
+      };
+      const signed = await activeSigner.signEvent(challenge.eventTemplate);
+      const linkResponse = await fetch("/api/identity/nostr/link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event: signed }),
+      });
+      if (!linkResponse.ok) {
+        const payload = (await linkResponse.json()) as { error?: string };
+        throw new Error(payload.error ?? "Link failed");
+      }
+      await refreshLinkStatus();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Link failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function unlinkClerkAccount() {
+    setError(null);
+    setBusy("unlink");
+    try {
+      await fetch("/api/identity/nostr/disconnect", { method: "POST" });
+      await refreshLinkStatus();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <KeyRound className="h-5 w-5" strokeWidth={1.5} />
+            Nostr signer
+          </CardTitle>
+          <CardDescription>
+            Your signing key stays on this device or in your extension. It is never uploaded to
+            0xMem servers.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {npub ? (
+            <div className="rounded-lg border border-border bg-[var(--surface-muted)] px-3 py-2 text-[13px]">
+              <p className="text-[var(--text-faint)]">Connected npub</p>
+              <p className="mt-1 font-mono text-[12px] text-[var(--text-strong)]">{truncateNpub(npub)}</p>
+              <p className="mt-1 font-mono text-[11px] text-[var(--text-faint)] break-all">{npub}</p>
+            </div>
+          ) : (
+            <p className="text-[13px] text-[var(--text-muted)]">No signer connected.</p>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!nip07Available || busy != null}
+              onClick={() => void connectNip07()}
+            >
+              <PlugZap className="mr-1.5 h-4 w-4" />
+              {busy === "nip07" ? "Connecting…" : "NIP-07 extension"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy != null}
+              onClick={() => void connectNip46()}
+            >
+              {busy === "nip46" ? "Connecting…" : "NIP-46 bunker"}
+            </Button>
+            {npub ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy != null}
+                onClick={() => void disconnectSigner()}
+              >
+                <Unplug className="mr-1.5 h-4 w-4" />
+                Disconnect signer
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="space-y-2 rounded-lg border border-dashed border-border p-3">
+            <p className="text-[13px] font-medium text-[var(--text-strong)]">Local key (advanced)</p>
+            <label className="flex items-start gap-2 text-[12px] text-[var(--text-muted)]">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={ackRisk}
+                onChange={(event) => setAckRisk(event.target.checked)}
+              />
+              <span>
+                I understand anyone with this browser profile can sign as me, and losing this device
+                without a backup means losing this identity.
+              </span>
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={busy != null}
+                onClick={() => void connectLocalGenerated()}
+              >
+                {busy === "local-generate" ? "Creating…" : "Generate local key"}
+              </Button>
+            </div>
+            <Input
+              value={importNsec}
+              onChange={(event) => setImportNsec(event.target.value)}
+              placeholder="nsec1… or hex private key"
+              className="font-mono text-[12px]"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={busy != null || !importNsec.trim()}
+              onClick={() => void connectLocalImport()}
+            >
+              {busy === "local-import" ? "Importing…" : "Import nsec"}
+            </Button>
+          </div>
+
+          <Input
+            value={bunkerUrl}
+            onChange={(event) => setBunkerUrl(event.target.value)}
+            placeholder="bunker://… or name@domain.com"
+            className="font-mono text-[12px]"
+          />
+
+          <LocalKeyRiskNote />
+          {error ? <p className="text-[13px] text-red-600">{error}</p> : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <Link2 className="h-5 w-5" strokeWidth={1.5} />
+            Link to Clerk account (optional)
+          </CardTitle>
+          <CardDescription>
+            Hosted login stays your default. Linking lets sync features associate your npub with this
+            account using a signed, expiring challenge.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {linkStatus.linked ? (
+            <p className="text-[13px] text-[var(--text-muted)]">
+              Linked npub:{" "}
+              <span className="font-mono text-[12px]">
+                {truncateNpub(npubEncode(linkStatus.pubkeyHex))}
+              </span>
+            </p>
+          ) : (
+            <p className="text-[13px] text-[var(--text-muted)]">No npub linked to this Clerk user.</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy != null || !activeSigner}
+              onClick={() => void linkToClerkAccount()}
+            >
+              {busy === "link" ? "Signing…" : "Sign link challenge"}
+            </Button>
+            {linkStatus.linked ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy != null}
+                onClick={() => void unlinkClerkAccount()}
+              >
+                Unlink npub
+              </Button>
+            ) : null}
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function LocalKeyRiskNote() {
+  return (
+    <div className="flex gap-2 rounded-md border border-amber-200/80 bg-amber-50/80 px-3 py-2 text-[12px] text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-100">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.5} />
+      <p>
+        Local keys live only in this browser. Clear site data or use a new device without exporting
+        your nsec and you cannot recover this npub. Prefer a NIP-07 extension or NIP-46 bunker when
+        possible.
+      </p>
+    </div>
+  );
+}

@@ -73,3 +73,16 @@ export type ChatMessageInsert = typeof chatMessages.$inferInsert;
 export type ChatMessageSelect = typeof chatMessages.$inferSelect;
 export type ChatThreadInsert = typeof chatThreads.$inferInsert;
 export type ChatThreadSelect = typeof chatThreads.$inferSelect;
+
+/** Optional link between a hosted Clerk user and a Nostr signing pubkey. */
+export const nostrIdentityLinks = pgTable(
+  "nostr_identity_links",
+  {
+    clerkUserId: text("clerk_user_id").primaryKey(),
+    pubkeyHex: text("pubkey_hex").notNull(),
+    linkedAt: timestamp("linked_at").defaultNow(),
+  },
+  (table) => [unique("nostr_identity_links_pubkey_unique").on(table.pubkeyHex)],
+);
+
+export type NostrIdentityLinkRow = typeof nostrIdentityLinks.$inferSelect;

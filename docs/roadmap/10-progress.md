@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-04 (PR 03 on `dev`; PR 04 rebased onto `dev`)
+**Last updated**: 2026-12-04 (PR 07 Nostr identity on `dev`)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -15,7 +15,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | 0 Research & architecture | **Done** | Merged #58 |
 | 1 Modular foundations | **In progress** | PR 02 merged (#59); PR 03 merged to `dev` (#61) |
 | 2 Local-first workspace | **In progress** | PR 04 draft (#60) — IndexedDB vault behind `NEXT_PUBLIC_ENABLE_LOCAL_VAULT` |
-| 3 Nostr sync | Not started | |
+| 3 Nostr sync | **In progress** | PR 07 — signer abstraction, optional Clerk linking (draft PR) |
 | 4 Chutes inference | Researching | API catalog verified |
 | 5 Local agent | Not started | |
 | 6 Product & migration | Not started | |
@@ -88,7 +88,7 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 | Chutes `GET /v1/models` | Verified reachable |
 | NIP-78 draft text | Read from nips/master |
 | AI SDK client tools (`onToolCall`) | Documented |
-| nostr-tools NIP-44 completeness | **Unverified** — audit in PR 07 |
+| nostr-tools NIP-44 completeness | **Verified in PR 07** — contract tests use `nostr-tools/nip44` v2 round-trip |
 | Blossom integration | **Unverified** |
 | Yjs need | Deferred unless collaborative editing required |
 | Browser Chutes CORS | **Unverified** |
