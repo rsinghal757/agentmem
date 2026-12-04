@@ -42,6 +42,18 @@ export class IndexedDbVaultStorage implements VaultStorage {
       globalThis.indexedDB as IdbFactoryLike,
   ) {}
 
+  /** Remove every note for one vault user (sign-out / account switch). */
+  async clearUserNotes(userId: string): Promise<void> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_STORE, "readwrite");
+    const store = tx.objectStore(VAULT_IDB_STORE);
+    const records = (await idbRequest(store.index("by_user").getAll(userId))) as VaultNoteRecord[];
+    for (const record of records) {
+      store.delete(record.key);
+    }
+    await idbTransactionDone(tx);
+  }
+
   /** Remove every note in the object store (tests and dev reset). */
   async clear(): Promise<void> {
     const db = await this.openDatabase();

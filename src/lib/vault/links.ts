@@ -70,13 +70,19 @@ export function resolveVaultLinkTarget(
   return null;
 }
 
+export type VaultNoteHrefBuilder = (path: string) => string;
+
 /** Rewrite `[[wikilinks]]` into markdown links pointing at vault routes. */
-export function markdownWithWikiLinks(content: string, allPaths: string[] = []) {
+export function markdownWithWikiLinks(
+  content: string,
+  allPaths: string[] = [],
+  hrefForNote: VaultNoteHrefBuilder = buildVaultHref,
+) {
   return content.replace(/\[\[([^\]]+)\]\]/g, (_, raw) => {
     const [target, display] = String(raw).split("|");
     const trimmedTarget = target.trim();
     const text = (display || target).trim();
     const resolvedPath = resolveVaultLinkTarget(trimmedTarget, allPaths) || trimmedTarget;
-    return `[${text}](${buildVaultHref(resolvedPath)})`;
+    return `[${text}](${hrefForNote(resolvedPath)})`;
   });
 }

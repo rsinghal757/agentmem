@@ -11,7 +11,7 @@ import {
   shouldShowOfflineMobileRail,
 } from "@/lib/pwa/offline-shell-layout";
 import { buildNoteEditorInstanceKey } from "@/lib/vault/client/note-editor-key";
-import { activeVaultPathFromOfflineSearch } from "@/lib/vault/links";
+import { activeVaultPathFromOfflineSearch, buildOfflineVaultHref } from "@/lib/vault/links";
 import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
 import { useVaultMode } from "@/lib/vault/client/vault-mode-context";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
@@ -113,6 +113,8 @@ function OfflineWorkspaceBody() {
             <NoteDocument
               key={buildNoteEditorInstanceKey(vaultCacheKey, notePath)}
               path={notePath}
+              hrefForNote={buildOfflineVaultHref}
+              homeHref="/offline"
             />
           ) : (
             <div className="hidden flex-1 flex-col items-center justify-center px-6 text-center lg:flex">

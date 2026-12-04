@@ -1,6 +1,7 @@
 "use client";
 
 import { ClerkProvider } from "@clerk/nextjs";
+import { OfflineVaultUserLifecycle } from "@/components/workspace/OfflineVaultUserLifecycle";
 
 /**
  * Wraps children with Clerk only when a publishable key exists so `next build`
@@ -13,5 +14,10 @@ export function ClerkRootProvider({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
   }
 
-  return <ClerkProvider publishableKey={publishableKey}>{children}</ClerkProvider>;
+  return (
+    <ClerkProvider publishableKey={publishableKey}>
+      <OfflineVaultUserLifecycle />
+      {children}
+    </ClerkProvider>
+  );
 }

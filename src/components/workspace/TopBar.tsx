@@ -170,7 +170,7 @@ export function TopBar({
 
         <div className="ml-1 flex items-center">
           <SignedIn>
-            <UserButton />
+            <UserButton afterSignOutUrl="/" />
           </SignedIn>
           <SignedOut>
             <SignInButton>
