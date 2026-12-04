@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-04 (PR 05 in progress; PR 12 merged #62 → `dev`; PR 04 merged #60 → `dev` at `3bc088ce`)
+**Last updated**: 2026-12-04 (PR 13 local agent tools → `dev` PR open; PR 05 merged #64 → `dev`; PR 12 merged #62)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -14,10 +14,10 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |-------|--------|-------|
 | 0 Research & architecture | **Done** | Merged #58 |
 | 1 Modular foundations | **In progress** | PR 02 merged (#59); PR 03 merged to `dev` (#61) |
-| 2 Local-first workspace | **In progress** | PR 04 merged (#60); PR 05 — offline shell + Markdown ZIP import/export |
+| 2 Local-first workspace | **In progress** | PR 04–05 merged (#60, #64); offline shell + Markdown ZIP import/export |
 | 3 Nostr sync | Not started | |
 | 4 Chutes inference | **In progress** | PR 12 merged (#62) — Chutes provider, catalogue, consent, settings UI; migration `0003_user_inference_settings` |
-| 5 Local agent | Not started | |
+| 5 Local agent | **In progress** | PR 13 — client-side vault tool execution (AI SDK `onToolCall`) |
 | 6 Product & migration | Not started | |
 | 7–8 Post-MVP | Not started | |
 
@@ -29,7 +29,7 @@ Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 |---------|------|----------------|
 | `bun run typecheck` | 0 | Clean |
 | `bun run lint` | 0 | Clean |
-| `bun test` | 0 | 60+ tests (vault/chat contracts, identity, inference registry + Chutes/consent) |
+| `bun test` | 0 | 175 tests (vault tool executors, chat contracts, identity, inference, PWA) |
 | `bun run build` | 0 | Pass after PR #59 Clerk layout split (`force-dynamic` / client providers) |
 
 Build without Clerk keys was fixed in PR #59; CI supplies test keys via workflow.
@@ -72,14 +72,14 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 
 ## Next actions
 
-1. Land **PR 05** on `dev`: PWA offline shell, Obsidian ZIP export/import, offline indicator.
-2. Continue roadmap PR 06+ per `00b-implementation-plan.md`.
+1. Land **PR 13** on `dev`: local agent vault tools (`13-local-agent-tool-execution.md`).
+2. Continue PR 06+ / PR 14 permissions per `00b-implementation-plan.md`.
 
 ## Open PRs
 
 | Branch | Title | Status |
 |--------|-------|--------|
-| `cursor/offline-markdown-portability-7cf8` | feat(vault): offline workspace & Markdown portability (PR 05) | In progress → `dev` |
+| `cursor/local-agent-tool-execution-1ea3` | 0xMem PR 13: Local agent tool execution | Open → `dev` |
 
 ## Research notes (verified / unverified)
 

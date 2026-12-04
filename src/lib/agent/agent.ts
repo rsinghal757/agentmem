@@ -7,6 +7,10 @@ const MAX_STEPS = parseInt(process.env.MAX_VAULT_STEPS || "15", 10);
 export interface CreateAgentOptions {
   providerId?: string;
   modelId?: string;
+  /** When true, vault tools are client-executed (no server Postgres access). */
+  localVaultMode?: boolean;
+  /** `_core.md` body supplied by the browser when `localVaultMode` is true. */
+  localVaultCoreContext?: string;
 }
 
 /** Create a vault-aware agent scoped to one authenticated user. */
@@ -18,15 +22,23 @@ export function createAgent(userId: string, options?: CreateAgentOptions) {
       : provider.getDefaultModelId();
   const model = provider.createLanguageModel(modelId);
 
+  const localVaultMode = options?.localVaultMode === true;
+
   return new ToolLoopAgent({
     id: "vault-agent",
     model,
-    tools: createVaultTools(userId),
+    tools: createVaultTools(userId, {
+      execution: localVaultMode ? "client" : "server",
+    }),
     stopWhen: stepCountIs(MAX_STEPS),
     prepareCall: async (callOptions) => ({
       ...callOptions,
       model,
-      instructions: await buildVaultSystemPrompt(userId),
+      instructions: localVaultMode
+        ? await buildVaultSystemPrompt(userId, undefined, {
+            coreContextOverride: options?.localVaultCoreContext ?? "",
+          })
+        : await buildVaultSystemPrompt(userId),
     }),
   });
 }

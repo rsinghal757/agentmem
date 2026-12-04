@@ -1,7 +1,7 @@
 "use client";
 
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport } from "ai";
+import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls } from "ai";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -34,6 +34,8 @@ import {
   type InferenceGatePayload,
 } from "@/lib/inference/chat-consent";
 import { InferenceConsentPrompt } from "@/components/workspace/InferenceConsentPrompt";
+import { createClientVaultToolOnToolCall } from "@/lib/agent/client-vault-tool-handler";
+import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 
 type ThreadSummary = {
   id: string;
@@ -49,7 +51,7 @@ const OPENERS = [
 ];
 
 export function AgentDock({ onClose }: { onClose?: () => void }) {
-  const { mode: vaultMode } = useVaultMode();
+  const { mode: vaultMode, userId, vaultCacheKey } = useVaultMode();
   const pathname = usePathname();
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [activeThreadId, setActiveThreadId] = useState(DEFAULT_THREAD_ID);
@@ -66,7 +68,15 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     () =>
       new DefaultChatTransport({
         api: "/api/chat",
-        body: () => ({ threadId: activeThreadId, vaultMode }),
+        body: async () => {
+          const base = { threadId: activeThreadId, vaultMode };
+          if (vaultMode !== "local" || !userId) {
+            return base;
+          }
+          const coreContext =
+            (await getClientVaultStorage().read(userId, "_core.md")) || "";
+          return { ...base, localVaultContext: coreContext };
+        },
         fetch: (async (url, init) => {
           const response = await fetch(url, init);
           const gate = await inferenceGateFromResponse(response);
@@ -78,12 +88,53 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           return response;
         }) as typeof fetch,
       }),
-    [activeThreadId, vaultMode],
+    [activeThreadId, vaultMode, userId],
   );
 
-  const { messages, setMessages, sendMessage, status, error } = useChat({
-    transport,
-  });
+  const addToolOutputRef = useRef<
+    | ((
+        options:
+          | {
+              state?: "output-available";
+              tool: string;
+              toolCallId: string;
+              output: unknown;
+            }
+          | {
+              state: "output-error";
+              tool: string;
+              toolCallId: string;
+              errorText: string;
+            },
+      ) => void)
+    | null
+  >(null);
+
+  const onLocalVaultToolCall = useMemo(
+    () =>
+      vaultMode === "local"
+        ? createClientVaultToolOnToolCall({
+            userId,
+            vaultCacheKey,
+            addToolOutput: (...args) => {
+              void addToolOutputRef.current?.(...args);
+            },
+          })
+        : undefined,
+    [vaultMode, userId, vaultCacheKey],
+  );
+
+  const { messages, setMessages, sendMessage, status, error, addToolOutput } =
+    useChat({
+      transport,
+      onToolCall: onLocalVaultToolCall,
+      sendAutomaticallyWhen:
+        vaultMode === "local"
+          ? lastAssistantMessageIsCompleteWithToolCalls
+          : undefined,
+    });
+
+  addToolOutputRef.current = addToolOutput;
 
   const streamRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);

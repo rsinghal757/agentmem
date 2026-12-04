@@ -1,0 +1,51 @@
+import { z } from "zod/v4";
+
+export const vaultReadInputSchema = z.object({
+  path: z.string().describe('Relative path like "concepts/typescript.md"'),
+});
+
+export const vaultWriteInputSchema = z.object({
+  path: z.string().describe('Where to save, e.g. "concepts/typescript.md"'),
+  content: z
+    .string()
+    .describe("Full markdown content including YAML frontmatter"),
+  reason: z.string().describe("Why this note is being created/updated"),
+});
+
+export const vaultSearchInputSchema = z.object({
+  query: z.string().describe("Search query"),
+  mode: z
+    .enum(["fulltext", "semantic"])
+    .default("fulltext")
+    .describe("Search mode: fulltext or semantic"),
+  limit: z.number().default(5).describe("Maximum number of results"),
+});
+
+export const vaultListInputSchema = z.object({
+  directory: z
+    .string()
+    .default("")
+    .describe('Directory to list, e.g. "concepts/" or "" for root'),
+  recursive: z
+    .boolean()
+    .default(false)
+    .describe("Whether to list recursively"),
+});
+
+export const vaultLinkInputSchema = z.object({
+  fromPath: z.string().describe("Source note path"),
+  toPath: z.string().describe("Target note path"),
+  context: z.string().describe("Sentence describing the relationship"),
+});
+
+export const vaultDeleteInputSchema = z.object({
+  path: z.string().describe("Path of the note to delete"),
+  reason: z.string().describe("Why this note is being deleted"),
+});
+
+export type VaultReadInput = z.infer<typeof vaultReadInputSchema>;
+export type VaultWriteInput = z.infer<typeof vaultWriteInputSchema>;
+export type VaultSearchInput = z.infer<typeof vaultSearchInputSchema>;
+export type VaultListInput = z.infer<typeof vaultListInputSchema>;
+export type VaultLinkInput = z.infer<typeof vaultLinkInputSchema>;
+export type VaultDeleteInput = z.infer<typeof vaultDeleteInputSchema>;

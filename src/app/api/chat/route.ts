@@ -10,7 +10,7 @@ import {
 } from "@/lib/inference/resolve";
 
 export async function POST(request: Request) {
-  const { messages, vaultMode } = await request.json();
+  const { messages, vaultMode, localVaultContext } = await request.json();
   const localVaultMode = vaultMode === "local";
   const userId = await requireUserId();
 
@@ -26,10 +26,17 @@ export async function POST(request: Request) {
       { localVaultMode },
     );
 
+    const localVaultCoreContext =
+      localVaultMode && typeof localVaultContext === "string"
+        ? localVaultContext
+        : undefined;
+
     return createAgentUIStreamResponse({
       agent: createAgent(userId, {
         providerId: resolved.providerId,
         modelId: resolved.modelId,
+        localVaultMode,
+        localVaultCoreContext,
       }),
       uiMessages: messages,
     });

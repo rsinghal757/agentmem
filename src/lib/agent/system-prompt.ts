@@ -1,12 +1,21 @@
 import type { VaultStorage } from "@/types/vault";
 import { getVaultStorage } from "../vault/storage";
 
+export interface BuildVaultSystemPromptOptions {
+  /** When set, skips storage reads (local vault sends _core.md from the browser). */
+  coreContextOverride?: string;
+}
+
 /** Build agent instructions using the user's own markdown vault as context. */
 export async function buildVaultSystemPrompt(
   userId: string,
   storage: VaultStorage = getVaultStorage(),
+  options?: BuildVaultSystemPromptOptions,
 ): Promise<string> {
-  const coreContext = (await storage.read(userId, "_core.md")) || "";
+  const coreContext =
+    options?.coreContextOverride !== undefined
+      ? options.coreContextOverride
+      : (await storage.read(userId, "_core.md")) || "";
   const today = new Date().toISOString().split("T")[0];
   const timestamp = new Date().toISOString();
 
