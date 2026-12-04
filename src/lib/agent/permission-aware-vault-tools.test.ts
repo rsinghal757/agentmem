@@ -136,4 +136,25 @@ describe("runVaultToolWithPermissions scoped outputs", () => {
       expect(isPathInScope(path)).toBe(true);
     }
   });
+
+  it("agent vault tool surface excludes PR 06 revision/move mutations (user API only)", () => {
+    const revisionLikeNames = [
+      "vault_restore_revision",
+      "vault_list_revisions",
+      "vault_move",
+      "restoreRevision",
+      "moveNote",
+    ];
+    for (const name of revisionLikeNames) {
+      expect(VAULT_TOOL_NAMES.includes(name as VaultToolName)).toBe(false);
+    }
+    expect(VAULT_TOOL_NAMES).toEqual([
+      "vault_read",
+      "vault_write",
+      "vault_search",
+      "vault_list",
+      "vault_link",
+      "vault_delete",
+    ]);
+  });
 });
