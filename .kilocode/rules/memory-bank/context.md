@@ -4,8 +4,8 @@
 
 - Documentation-only PR: `docs/roadmap/` (master plan through progress) and `docs/adr/` (001–012) per bot-store master spec; targets evolving AgentMem into local-first 0xMem.
 - Baseline on agent VM: `typecheck`/`lint`/`bun test` pass; `bun run build` blocked without valid Clerk publishable key at static prerender.
-- PR 07 (Nostr identity & signer) in flight on `cursor/nostr-identity-signer-4249` targeting `dev`; merged `dev` at `9928d05` (PR 05); local-key storage reconciliation + `0004_nostr_identity` after dev's `0003_user_inference_settings`.
-- PR 04 (local vault) in flight on branch `cursor/local-vault-persistence-ffed` targeting `dev`.
+- **0xMem PR 07** merged to `dev` (#63, `cde80e84`): Nostr signer abstraction, optional Clerk link, migration `0004_nostr_identity`.
+- **0xMem PR 15** (intelligent local retrieval) on `cursor/intelligent-local-retrieval-f8a5` → `dev` (#65, head `05fefc0`): true merge of `dev` through PR #66 (`3d9ea1a2`); Drizzle journal `0005` + `0006`; IDB v4 unified upgrade (revisions + search/meta backfill); hosted search derived fields inside revision transactions; Codex review threads resolved.
 
 ## Current State
 
@@ -23,11 +23,13 @@ The master product and engineering specification is in [docs/roadmap/00-master-p
 - [x] **0xMem PR 03 — Chat, identity & inference abstractions**: `ChatStorage` with `DatabaseChatStorage` / `InMemoryChatStorage` + contract tests; chat API routes use `getChatStorage()`. `IdentityProvider` with `ClerkIdentityProvider` + `getIdentityProvider()`; `requireUserId()` unchanged for routes. `InferenceProvider` registry with OpenRouter default and Chutes stub; `createAgent` uses `getInferenceRegistry()`.
 - [x] **0xMem PR 12 — Chutes inference integration (branch `cursor/chutes-inference-integration-5420`)**: `ChutesInferenceProvider` via `@ai-sdk/openai` + `CHUTES_API_KEY`; privacy catalogue; per-user consent in `user_inference_settings`; `/settings/inference` UI; chat gating via `resolveInferenceForUser`.
 
-- [x] **0xMem PR 06 — Stable note IDs & revision history** (merged #66 → `dev` at `3d9ea1a2`): UUID `noteId` on hosted (`0006_note_identity_and_revisions`) and local (IndexedDB v3 + `revisions` store); `moveNote`, `listRevisions`, `restoreRevision`; graph stable ids; `/api/vault/revisions`.
+- [x] **0xMem PR 06 — Stable note IDs & revision history** (merged #66 → `dev`, `3d9ea1a2`): UUID `noteId`, Postgres `0006_note_identity_and_revisions`, local IDB v3+ revisions; PR 15 raises vault IDB to **v4** (`search_docs` + `meta`). `moveNote`, `listRevisions`, `restoreRevision`; graph stable ids; `/api/vault/revisions`.
+
+- [x] **0xMem PR 15 — Intelligent local retrieval** (merged #65 → `dev`, `6338a81e`): `0005_vault_search_index`, indexed/semantic `vaultSearch`, `localEmbeddingsEnabled` on chat transport.
 
 - [x] **0xMem PR 13 — Local agent tool execution** (merged #67 → `dev`): shared `vault-tool-executors`, client-side `onToolCall` in `AgentDock` when vault mode is local; `createAgent` uses client tool definitions; `_core.md` from browser via `localVaultContext`.
 
-- [x] **0xMem PR 14 — Permissions & edit transparency** (`cursor/agent-permissions-pr14-4375`): `src/lib/agent/permissions/*`, approval UI, configurable `_core` disclosure, IndexedDB audit log + undo in `/settings/agent`, migration `0008_user_agent_settings` (journal idx 6 after 0006). Live settings + read-scope core gating + empty overwrite approvals.
+- [x] **0xMem PR 14 — Permissions & edit transparency** (`cursor/agent-permissions-pr14-4375`): `src/lib/agent/permissions/*`, approval UI, configurable `_core` disclosure, separate IDB audit DB `agentmem-agent-audit`, migration `0008_user_agent_settings` (journal idx **7** after dev's 0006). Permission-scoped indexed search + live settings + read-scope core gating.
 - [x] **0xMem PR 05 — Offline workspace & Markdown portability** (merged #64): service worker (`public/sw.js`) precaches `/offline` HTML plus build-extracted `/_next/static` chunks (`extract-offline-precache.ts`); offline navigations with `?note=` match the shell via `ignoreSearch`; mobile offline rail via drawer/stacked list; sign-out clears caches and reprecaches shell+chunks; Obsidian ZIP export/import and UI in `VaultModeIndicator`.
 
 - [x] **0xMem PR 04 — Local vault persistence**: `IndexedDbVaultStorage` implements `VaultStorage` with Markdown+YAML canonical blobs in IndexedDB (`src/lib/vault/indexeddb-storage.ts`), shared list-path helpers, and contract tests via `fake-indexeddb`. Client `vault-client` routes list/read/write/search/graph/recent through hosted `/api/vault/*` or local storage based on opt-in `localStorage` mode (`VaultModeProvider`, top-bar indicator, one-way hosted import). Server routes unchanged for default hosted users; `search`/`graph` no longer default-import `getVaultStorage()` so client bundles stay postgres-free.

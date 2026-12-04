@@ -31,6 +31,8 @@ export interface CreateAgentOptions {
   priorAgentSteps?: number;
   permissionPolicy?: AgentPermissionPolicy;
   contextDisclosure?: AgentContextDisclosure;
+  /** Client vault retrieval preference for semantic search in hosted tool runs. */
+  localEmbeddingsEnabled?: boolean;
 }
 
 /** Create a vault-aware agent scoped to one authenticated user. */
@@ -62,6 +64,7 @@ export function createAgent(userId: string, options?: CreateAgentOptions) {
       execution: localVaultMode ? "client" : "server",
       permissionPolicy,
       contextDisclosure,
+      embeddingsEnabled: options?.localEmbeddingsEnabled,
     }),
     stopWhen: stepCountIs(stopAfterSteps),
     prepareCall: async (callOptions) => ({

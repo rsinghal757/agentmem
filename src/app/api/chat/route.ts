@@ -23,8 +23,14 @@ import { getAgentSettingsStorage } from "@/lib/agent/permissions/database-storag
 import { resolveCoreContextForAgent } from "@/lib/agent/context-disclosure";
 
 export async function POST(request: Request) {
-  const { messages, vaultMode, localVaultContext, priorAgentSteps, agentSettings } =
-    await request.json();
+  const {
+    messages,
+    vaultMode,
+    localVaultContext,
+    priorAgentSteps,
+    agentSettings,
+    localEmbeddingsEnabled,
+  } = await request.json();
   const localVaultMode = vaultMode === "local";
   const userId = await requireUserId();
 
@@ -84,6 +90,7 @@ export async function POST(request: Request) {
         priorAgentSteps: parsedPriorSteps,
         permissionPolicy: agentSettingsResolved.policy,
         contextDisclosure: agentSettingsResolved.contextDisclosure,
+        localEmbeddingsEnabled: Boolean(localEmbeddingsEnabled),
       }),
       uiMessages: messages,
       headers: agentMaxStepsResponseHeaders(),

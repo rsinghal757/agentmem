@@ -1,6 +1,8 @@
 import { describe, expect, test, beforeEach } from "bun:test";
 import { randomUUID } from "crypto";
 import { indexedDB } from "fake-indexeddb";
+
+const TEST_IDB_NAME = `agentmem-vault-test-${randomUUID()}`;
 import { describeVaultStorageContract, VAULT_CONTRACT_USER } from "./storage-contract";
 import { describeRevisionVaultStorageContract } from "./revision-storage-contract";
 import { IndexedDbVaultStorage } from "./indexeddb-storage";
@@ -8,7 +10,7 @@ import { VaultRestorePathConflictError } from "./errors";
 
 describeVaultStorageContract(
   "IndexedDB",
-  () => new IndexedDbVaultStorage(indexedDB),
+  () => new IndexedDbVaultStorage(indexedDB, TEST_IDB_NAME),
   {
     beforeEachSetup: async (storage) => {
       if (storage instanceof IndexedDbVaultStorage) {
@@ -20,7 +22,7 @@ describeVaultStorageContract(
 
 describeRevisionVaultStorageContract(
   "IndexedDB",
-  () => new IndexedDbVaultStorage(indexedDB),
+  () => new IndexedDbVaultStorage(indexedDB, TEST_IDB_NAME),
   {
     beforeEachSetup: async (storage) => {
       if (storage instanceof IndexedDbVaultStorage) {
@@ -34,7 +36,7 @@ describe("IndexedDbVaultStorage metadata", () => {
   let storage: IndexedDbVaultStorage;
 
   beforeEach(async () => {
-    storage = new IndexedDbVaultStorage(indexedDB);
+    storage = new IndexedDbVaultStorage(indexedDB, TEST_IDB_NAME);
     await storage.clear();
   });
 

@@ -125,6 +125,10 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
               settingsForRequest.policy,
             ).text;
           }
+          const { readVaultRetrievalSettings } = await import(
+            "@/lib/vault/retrieval/settings"
+          );
+          const retrieval = readVaultRetrievalSettings();
           return {
             body: buildChatTransportRequestBody({
               outgoingMessages,
@@ -132,6 +136,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
               vaultMode: modeForRequest,
               localVaultContext,
               agentSettings: settingsForRequest,
+              localEmbeddingsEnabled: retrieval.localEmbeddingsEnabled,
               baseBody: body,
             }),
           };

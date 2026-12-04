@@ -26,6 +26,7 @@ import { recordAgentEditAudit } from "./record-agent-edit";
 import { trackNotePathUsage } from "./context-disclosure";
 import { vaultWriteInputSchema } from "@/lib/vault/vault-tool-schemas";
 import { normalizeVaultPath } from "@/lib/vault/paths";
+import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
 
 type AddToolOutput = {
   (options: {
@@ -200,6 +201,7 @@ export function createClientVaultToolOnToolCall({
         toolName === "vault_write"
           ? await captureWriteSnapshot(userId, toolCall.input)
           : null;
+      const retrieval = readVaultRetrievalSettings();
 
       const output = await runVaultToolWithPermissions({
         toolName,
@@ -209,6 +211,7 @@ export function createClientVaultToolOnToolCall({
         policy: permissionPolicy,
         disclosure: contextDisclosure,
         approved,
+        embeddingsEnabled: retrieval.localEmbeddingsEnabled,
       });
 
       if (isVaultToolMutation(toolName)) {

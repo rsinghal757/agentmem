@@ -27,6 +27,8 @@ export interface CreateVaultToolsOptions {
   execution?: VaultToolExecutionMode;
   permissionPolicy?: AgentPermissionPolicy;
   contextDisclosure?: AgentContextDisclosure;
+  /** User preference for local/semantic vault search (hosted agent tools). */
+  embeddingsEnabled?: boolean;
 }
 
 function needsApprovalFactory(
@@ -88,6 +90,7 @@ function serverVaultTools(
   storage: VaultStorage,
   policy: AgentPermissionPolicy,
   disclosure: AgentContextDisclosure,
+  embeddingsEnabled: boolean,
 ) {
   const run = async (
     toolName: Parameters<typeof runVaultToolWithPermissions>[0]["toolName"],
@@ -102,6 +105,7 @@ function serverVaultTools(
       policy,
       disclosure,
       approved,
+      embeddingsEnabled,
     });
 
   return {
@@ -238,5 +242,11 @@ export function createVaultTools(
     return clientVaultToolDefinitions(policy);
   }
   const storage = options.storage ?? getVaultStorage();
-  return serverVaultTools(userId, storage, policy, disclosure);
+  return serverVaultTools(
+    userId,
+    storage,
+    policy,
+    disclosure,
+    Boolean(options.embeddingsEnabled),
+  );
 }

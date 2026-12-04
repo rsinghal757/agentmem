@@ -36,6 +36,7 @@ export async function runVaultToolWithPermissions(options: {
   policy: AgentPermissionPolicy;
   disclosure: AgentContextDisclosure;
   approved?: boolean;
+  embeddingsEnabled?: boolean;
 }): Promise<unknown> {
   const existingContent =
     options.toolName === "vault_write"
@@ -78,10 +79,15 @@ export async function runVaultToolWithPermissions(options: {
         Math.max(requestedLimit * 12, requestedLimit + 40),
         250,
       );
-      const raw = await executeVaultSearch(options.userId, options.storage, {
-        ...searchInput,
-        limit: overfetchLimit,
-      });
+      const raw = await executeVaultSearch(
+        options.userId,
+        options.storage,
+        {
+          ...searchInput,
+          limit: overfetchLimit,
+        },
+        { embeddingsEnabled: options.embeddingsEnabled === true },
+      );
       return sanitizeSearchOutput(
         raw,
         options.policy,

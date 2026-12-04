@@ -137,6 +137,37 @@ describe("runVaultToolWithPermissions scoped outputs", () => {
     }
   });
 
+  it("indexed semantic search omits out-of-scope paths before limiting", async () => {
+    const searchUser = `${userId}-semantic-scope`;
+    const storageWithIndex = new InMemoryVaultStorage();
+  await storageWithIndex.write(
+      searchUser,
+      "projects/private/top-secret.md",
+      "---\ntitle: retrievalkw classified dossier\n---\n# classified\nretrievalkw secret contents must not leak\n",
+    );
+    await storageWithIndex.write(
+      searchUser,
+      "projects/public/visible.md",
+      "---\ntitle: retrievalkw public note\n---\n# public\nretrievalkw visible contents\n",
+    );
+
+    const output = (await runVaultToolWithPermissions({
+      toolName: "vault_search",
+      userId: searchUser,
+      storage: storageWithIndex,
+      input: { query: "retrievalkw", mode: "semantic", limit: 1 },
+      policy: scopedPolicy,
+      disclosure,
+      embeddingsEnabled: true,
+    })) as { results: { path: string; snippet?: string }[] };
+
+    expect(output.results).toHaveLength(1);
+    expect(output.results[0]?.path).toBe("projects/public/visible.md");
+    const serialized = JSON.stringify(output.results);
+    expect(serialized).not.toContain("top-secret");
+    expect(serialized).not.toContain("must not leak");
+  });
+
   it("search applies limit after scope and disclosure filtering", async () => {
     const searchUser = `${userId}-search-limit`;
     const outOfScope = Array.from({ length: 12 }, (_, index) => {
