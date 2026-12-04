@@ -1,4 +1,4 @@
-import { NoteDocument } from "@/components/vault/NoteDocument";
+import { NoteDocumentPageClient } from "@/components/vault/NoteDocumentPageClient";
 
 interface NotePageProps {
   params: Promise<{ path: string[] }>;
@@ -9,5 +9,5 @@ export default async function NotePage({ params }: NotePageProps) {
   const fullPath = path.join("/");
   const notePath = fullPath.endsWith(".md") ? fullPath : `${fullPath}.md`;
 
-  return <NoteDocument key={notePath} path={notePath} />;
+  return <NoteDocumentPageClient path={notePath} />;
 }

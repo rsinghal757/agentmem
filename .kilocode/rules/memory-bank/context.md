@@ -4,7 +4,7 @@
 
 - Documentation-only PR: `docs/roadmap/` (master plan through progress) and `docs/adr/` (001–012) per bot-store master spec; targets evolving AgentMem into local-first 0xMem.
 - Baseline on agent VM: `typecheck`/`lint`/`bun test` pass; `bun run build` blocked without valid Clerk publishable key at static prerender.
-- Next code PR after PR 03: local vault persistence (roadmap PR 04).
+- PR 04 (local vault) in flight on branch `cursor/local-vault-persistence-ffed` targeting `dev`.
 
 ## Current State
 

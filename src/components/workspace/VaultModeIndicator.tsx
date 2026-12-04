@@ -3,7 +3,10 @@
 import { useState } from "react";
 import { Database, HardDrive, Loader2 } from "lucide-react";
 import { useVaultMode } from "@/components/workspace/VaultModeProvider";
-import { importHostedVaultIntoLocal } from "@/lib/vault/client/import-from-hosted";
+import {
+  formatImportHostedResult,
+  importHostedVaultIntoLocal,
+} from "@/lib/vault/client/import-from-hosted";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import {
   LOCAL_VAULT_AGENT_NOTICE,
@@ -28,10 +31,7 @@ export function VaultModeIndicator() {
         userId,
         getClientVaultStorage(),
       );
-      setImportMessage(
-        `Copied ${result.imported} note${result.imported === 1 ? "" : "s"} into this browser` +
-          (result.skipped ? ` (${result.skipped} skipped).` : "."),
-      );
+      setImportMessage(formatImportHostedResult(result));
     } catch (error) {
       setImportMessage(
         error instanceof Error ? error.message : "Import failed.",
@@ -42,8 +42,7 @@ export function VaultModeIndicator() {
   }
 
   function chooseMode(next: VaultPersistenceMode) {
-    setMode(next);
-    setImportMessage(null);
+    void setMode(next).then(() => setImportMessage(null));
   }
 
   const Icon = mode === "local" ? HardDrive : Database;
