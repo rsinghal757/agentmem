@@ -6,6 +6,24 @@ import {
 } from "./note-envelope";
 import type { UnlockedVaultSession } from "./vault-session";
 
+export async function readRawVaultBlob(
+  storage: VaultStorage,
+  userId: string,
+  path: string,
+): Promise<string | null> {
+  const rawReader = storage as VaultStorage & {
+    getUnderlyingStorage?: () => VaultStorage;
+  };
+  const underlying = rawReader.getUnderlyingStorage?.() ?? storage;
+  const inner = underlying as VaultStorage & {
+    readCiphertext?: (uid: string, p: string) => Promise<string | null>;
+  };
+  if (typeof inner.readCiphertext === "function") {
+    return inner.readCiphertext(userId, path);
+  }
+  return underlying.read(userId, path);
+}
+
 export async function reencryptAllEnvelopesForNewKey(params: {
   storage: VaultStorage;
   userId: string;
@@ -16,7 +34,7 @@ export async function reencryptAllEnvelopesForNewKey(params: {
 }): Promise<number> {
   let count = 0;
   for (const path of params.paths) {
-    const raw = await params.storage.read(params.userId, path);
+    const raw = await readRawVaultBlob(params.storage, params.userId, path);
     if (!raw || !isEncryptedNoteEnvelope(raw)) continue;
     const plaintext = await decryptNoteContent({
       vaultKey: params.oldVaultKey,

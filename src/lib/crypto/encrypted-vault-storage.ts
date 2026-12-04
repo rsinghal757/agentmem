@@ -1,6 +1,7 @@
 import type { VaultStorage } from "@/types/vault";
 import {
   decryptNoteContent,
+  decryptNoteContentWithKeyRing,
   encryptNoteContent,
   isEncryptedNoteEnvelope,
 } from "./note-envelope";
@@ -31,9 +32,8 @@ export class EncryptedVaultStorage implements VaultStorage {
     if (!session) {
       throw new VaultLockedError("Unlock vault encryption to read encrypted notes");
     }
-    return decryptNoteContent({
-      vaultKey: session.vaultKey,
-      expectedKeyId: session.keyId,
+    return decryptNoteContentWithKeyRing({
+      keyRing: session.decryptKeyRing,
       userId,
       path: filePath,
       envelope: raw,

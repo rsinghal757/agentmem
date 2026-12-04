@@ -1,5 +1,5 @@
 import {
-  decryptNoteContent,
+  decryptNoteContentWithKeyRing,
   encryptNoteContent,
   isEncryptedNoteEnvelope,
 } from "./note-envelope";
@@ -39,8 +39,8 @@ export async function decryptHostedVaultBody(params: {
   if (!isEncryptedNoteEnvelope(params.content)) {
     return params.content;
   }
-  return decryptNoteContent({
-    vaultKey: params.session.vaultKey,
+  return decryptNoteContentWithKeyRing({
+    keyRing: params.session.decryptKeyRing,
     userId: params.userId,
     path: params.path,
     envelope: params.content,

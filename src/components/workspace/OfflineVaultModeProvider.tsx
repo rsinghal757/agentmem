@@ -10,6 +10,7 @@ import {
   VaultModeContext,
   type VaultModeContextValue,
 } from "@/lib/vault/client/vault-mode-context";
+import { useVaultLockEpoch } from "@/lib/vault/client/use-vault-lock-epoch";
 
 /**
  * Offline shell: always local vault, user id from last signed-in session (no network).
@@ -23,13 +24,17 @@ export function OfflineVaultModeProvider({ children }: { children: ReactNode }) 
     }
   }, []);
 
+  const lockEpoch = useVaultLockEpoch();
+  const vaultCacheKey = `local:${userId ?? "signed-out"}:lk${lockEpoch}`;
+
   const value = useMemo<VaultModeContextValue>(
     () => ({
       mode: "local",
       userId,
-      vaultCacheKey: `local:${userId ?? "signed-out"}`,
+      vaultCacheKey,
+      vaultLockEpoch: lockEpoch,
     }),
-    [userId],
+    [userId, vaultCacheKey, lockEpoch],
   );
 
   return (

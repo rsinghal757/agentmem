@@ -12,6 +12,17 @@ import {
   writeVaultEncryptionEnabled,
   writeWrappedVaultKey,
 } from "./vault-key-storage";
+import { notifyVaultSessionLocked } from "./vault-session-lock";
+import type { VaultKeyRingEntry } from "./note-envelope";
+import {
+  clearPendingWrappedVaultKey,
+  clearVaultRotationArtifacts,
+  clearVaultRotationState,
+  readPendingWrappedVaultKey,
+  readVaultRotationState,
+  writePendingWrappedVaultKey,
+  writeVaultRotationState,
+} from "./vault-rotation-storage";
 
 export class VaultLockedError extends Error {
   constructor(message = "Vault encryption session is locked") {
@@ -21,9 +32,12 @@ export class VaultLockedError extends Error {
 }
 
 export type UnlockedVaultSession = {
+  /** Active write key. */
   vaultKey: Uint8Array;
   vaultId: string;
   keyId: string;
+  /** All keys that may decrypt existing envelopes (rotation / pending). */
+  decryptKeyRing: VaultKeyRingEntry[];
 };
 
 /** In-memory vault key session (never persisted unwrapped). */
@@ -47,6 +61,11 @@ export class VaultKeySession {
     return readWrappedVaultKey(this.driver);
   }
 
+  hasPendingKeyRotation(): boolean {
+    if (!this.driver) return false;
+    return readVaultRotationState(this.driver) != null;
+  }
+
   isUnlocked(): boolean {
     return this.unlocked != null;
   }
@@ -62,11 +81,18 @@ export class VaultKeySession {
     return this.unlocked;
   }
 
-  lock(): void {
-    if (this.unlocked) {
-      this.unlocked.vaultKey.fill(0);
+  private zeroUnlocked(): void {
+    if (!this.unlocked) return;
+    this.unlocked.vaultKey.fill(0);
+    for (const entry of this.unlocked.decryptKeyRing) {
+      entry.vaultKey.fill(0);
     }
     this.unlocked = null;
+  }
+
+  lock(): void {
+    this.zeroUnlocked();
+    notifyVaultSessionLocked();
   }
 
   async enableEncryption(params: {
@@ -87,28 +113,78 @@ export class VaultKeySession {
     });
     writeWrappedVaultKey(this.driver, record);
     writeVaultEncryptionEnabled(this.driver, true);
+    clearVaultRotationArtifacts(this.driver);
+    this.zeroUnlocked();
     this.unlocked = {
       vaultKey: material.vaultKey,
       vaultId: material.vaultId,
       keyId: material.keyId,
+      decryptKeyRing: [{ keyId: material.keyId, vaultKey: material.vaultKey }],
     };
   }
 
-  async unlock(passphrase: string): Promise<void> {
+  private async tryUnwrap(
+    record: WrappedVaultKeyRecordV1,
+    passphrase: string,
+  ): Promise<Uint8Array | null> {
+    try {
+      return await unwrapVaultKey(record, passphrase);
+    } catch {
+      return null;
+    }
+  }
+
+  private async buildUnlockedFromPassphrase(
+    passphrase: string,
+    options?: { rotationPassphrase?: string },
+  ): Promise<UnlockedVaultSession> {
     if (!this.driver) {
       throw new Error("vault_storage_unavailable");
     }
-    const record = readWrappedVaultKey(this.driver);
-    if (!record) {
+    const activeRecord = readWrappedVaultKey(this.driver);
+    if (!activeRecord) {
       throw new Error("vault_wrap_missing");
     }
-    const vaultKey = await unwrapVaultKey(record, passphrase);
-    this.lock();
-    this.unlocked = {
-      vaultKey,
-      vaultId: record.vaultId,
-      keyId: record.keyId,
+    const ring: VaultKeyRingEntry[] = [];
+    const activeKey = await this.tryUnwrap(activeRecord, passphrase);
+    if (activeKey) {
+      ring.push({ keyId: activeRecord.keyId, vaultKey: activeKey });
+    }
+
+    const pendingWrap = readPendingWrappedVaultKey(this.driver);
+    const rotation = readVaultRotationState(this.driver);
+    let pendingKey: Uint8Array | null = null;
+    if (pendingWrap && rotation) {
+      const pendingPassphrase = options?.rotationPassphrase ?? passphrase;
+      pendingKey = await this.tryUnwrap(pendingWrap, pendingPassphrase);
+      if (pendingKey) {
+        ring.push({ keyId: rotation.newKeyId, vaultKey: pendingKey });
+      }
+    }
+
+    if (ring.length === 0) {
+      throw new Error("vault_passphrase_incorrect");
+    }
+
+    const writeEntry =
+      rotation && pendingKey
+        ? ring.find((e) => e.keyId === rotation.newKeyId) ?? ring[0]!
+        : ring[0]!;
+
+    return {
+      vaultKey: writeEntry.vaultKey,
+      vaultId: activeRecord.vaultId,
+      keyId: writeEntry.keyId,
+      decryptKeyRing: ring,
     };
+  }
+
+  async unlock(
+    passphrase: string,
+    options?: { rotationPassphrase?: string },
+  ): Promise<void> {
+    this.zeroUnlocked();
+    this.unlocked = await this.buildUnlockedFromPassphrase(passphrase, options);
   }
 
   async changePassphrase(params: {
@@ -118,6 +194,9 @@ export class VaultKeySession {
   }): Promise<void> {
     if (!this.driver) {
       throw new Error("vault_storage_unavailable");
+    }
+    if (this.hasPendingKeyRotation()) {
+      throw new Error("vault_rotation_in_progress");
     }
     const record = readWrappedVaultKey(this.driver);
     if (!record) {
@@ -135,8 +214,8 @@ export class VaultKeySession {
   }
 
   /**
-   * Generates a fresh vault key; caller must re-encrypt existing note envelopes with
-   * {@link reencryptAllEnvelopesForNewKey} then zero `previousVaultKey`.
+   * Begins key rotation: active wrap stays until {@link completeVaultKeyRotation}.
+   * Pending wrap and rotation state are persisted for crash recovery.
    */
   async rotateVaultKey(params: {
     currentPassphrase: string;
@@ -151,29 +230,65 @@ export class VaultKeySession {
     if (!this.driver) {
       throw new Error("vault_storage_unavailable");
     }
-    const record = readWrappedVaultKey(this.driver);
-    if (!record) {
+    const activeRecord = readWrappedVaultKey(this.driver);
+    if (!activeRecord) {
       throw new Error("vault_wrap_missing");
     }
-    const previousKeyId = record.keyId;
-    const previousVaultKey = await unwrapVaultKey(record, params.currentPassphrase);
+    const previousKeyId = activeRecord.keyId;
+    const previousVaultKey = await unwrapVaultKey(activeRecord, params.currentPassphrase);
     const material = generateVaultKeyMaterial();
-    material.vaultId = record.vaultId;
-    const newRecord = await wrapVaultKey(material.vaultKey, params.newPassphrase, {
+    material.vaultId = activeRecord.vaultId;
+    const pendingWrap = await wrapVaultKey(material.vaultKey, params.newPassphrase, {
       vaultId: material.vaultId,
       keyId: material.keyId,
       acknowledgedLockout: params.acknowledgedLockout,
     });
-    writeWrappedVaultKey(this.driver, newRecord);
-    this.lock();
-    await this.unlock(params.newPassphrase);
-    const newSession = this.requireUnlocked();
+    writePendingWrappedVaultKey(this.driver, pendingWrap);
+    writeVaultRotationState(this.driver, {
+      version: 1,
+      previousKeyId,
+      newKeyId: material.keyId,
+      startedAt: new Date().toISOString(),
+    });
+    const pendingKey = await unwrapVaultKey(pendingWrap, params.newPassphrase);
+    material.vaultKey.fill(0);
+    this.zeroUnlocked();
+    const newSession: UnlockedVaultSession = {
+      vaultKey: pendingKey,
+      vaultId: activeRecord.vaultId,
+      keyId: material.keyId,
+      decryptKeyRing: [
+        { keyId: previousKeyId, vaultKey: previousVaultKey },
+        { keyId: material.keyId, vaultKey: pendingKey },
+      ],
+    };
+    this.unlocked = newSession;
     return {
       previousKeyId,
-      newKeyId: newRecord.keyId,
+      newKeyId: material.keyId,
       previousVaultKey,
       newSession,
     };
+  }
+
+  /** Promote pending wrap after all envelopes use {@link newKeyId}. */
+  async completeVaultKeyRotation(passphrase: string): Promise<void> {
+    if (!this.driver) {
+      throw new Error("vault_storage_unavailable");
+    }
+    const pendingWrap = readPendingWrappedVaultKey(this.driver);
+    if (!pendingWrap) {
+      return;
+    }
+    writeWrappedVaultKey(this.driver, pendingWrap);
+    clearVaultRotationArtifacts(this.driver);
+    await this.unlock(passphrase);
+  }
+
+  /** Abort rotation and keep the prior active wrap. */
+  cancelVaultKeyRotation(): void {
+    if (!this.driver) return;
+    clearVaultRotationArtifacts(this.driver);
   }
 
   /** Disables encryption flag only — does not delete wrapped key or re-encrypt notes. */
@@ -186,6 +301,7 @@ export class VaultKeySession {
   clearAllLocalKeyMaterial(): void {
     if (!this.driver) return;
     clearWrappedVaultKey(this.driver);
+    clearVaultRotationArtifacts(this.driver);
     writeVaultEncryptionEnabled(this.driver, false);
     this.lock();
   }

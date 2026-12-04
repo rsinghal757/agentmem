@@ -5,17 +5,23 @@ import { generateVaultKeyMaterial } from "./vault-key";
 import { VaultKeySession, resetVaultKeySessionForTests } from "./vault-session";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { reencryptAllEnvelopesForNewKey } from "./note-migration";
+import { readWrappedVaultKey } from "./vault-key-storage";
+import { readVaultRotationState } from "./vault-rotation-storage";
 
 describe("EncryptedVaultStorage", () => {
   const userId = "enc-user";
-  let driver: Map<string, string>;
+  let ls: {
+    getItem: (k: string) => string | null;
+    setItem: (k: string, v: string) => void;
+    removeItem: (k: string) => void;
+  };
   let session: VaultKeySession;
   let inner: IndexedDbVaultStorage;
   let storage: EncryptedVaultStorage;
 
   beforeEach(async () => {
-    driver = new Map();
-    const ls = {
+    const driver = new Map<string, string>();
+    ls = {
       getItem: (k: string) => driver.get(k) ?? null,
       setItem: (k: string, v: string) => void driver.set(k, v),
       removeItem: (k: string) => void driver.delete(k),
@@ -56,12 +62,16 @@ describe("EncryptedVaultStorage", () => {
 
   test("key rotation reencrypts envelopes", async () => {
     await session.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
+    const activeBefore = readWrappedVaultKey(ls)!;
     await storage.write(userId, "note.md", "rotate-me");
     const rotation = await session.rotateVaultKey({
       currentPassphrase: "pw",
       newPassphrase: "pw2",
       acknowledgedLockout: true,
     });
+    const activeMid = readWrappedVaultKey(ls)!;
+    expect(activeMid.keyId).toBe(activeBefore.keyId);
+    expect(session.hasPendingKeyRotation()).toBe(true);
     const count = await reencryptAllEnvelopesForNewKey({
       storage: inner,
       userId,
@@ -72,8 +82,54 @@ describe("EncryptedVaultStorage", () => {
     });
     rotation.previousVaultKey.fill(0);
     expect(count).toBe(1);
+    await session.completeVaultKeyRotation("pw2");
+    expect(session.hasPendingKeyRotation()).toBe(false);
+    expect(readWrappedVaultKey(ls)!.keyId).toBe(rotation.newKeyId);
     await session.lock();
     await session.unlock("pw2");
     expect(await storage.read(userId, "note.md")).toBe("rotate-me");
+  });
+
+  test("mid-rotation crash keeps notes readable and can finish rotation", async () => {
+    await session.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
+    await storage.write(userId, "note.md", "still-readable");
+    const rotation = await session.rotateVaultKey({
+      currentPassphrase: "pw",
+      newPassphrase: "pw2",
+      acknowledgedLockout: true,
+    });
+    rotation.previousVaultKey.fill(0);
+    session.lock();
+
+    const resumed = new VaultKeySession(ls);
+    resetVaultKeySessionForTests(resumed);
+    await resumed.unlock("pw", { rotationPassphrase: "pw2" });
+    const resumedStorage = new EncryptedVaultStorage(inner, {
+      encryptionEnabled: () => resumed.isEncryptionEnabled(),
+      getUnlockedSession: () => resumed.getUnlocked(),
+    });
+    expect(await resumedStorage.read(userId, "note.md")).toBe("still-readable");
+    expect(resumed.hasPendingKeyRotation()).toBe(true);
+
+    const rotationState = readVaultRotationState(ls)!;
+    const unlocked = resumed.requireUnlocked();
+    const oldRingEntry = unlocked.decryptKeyRing.find(
+      (e) => e.keyId === rotationState.previousKeyId,
+    );
+    expect(oldRingEntry).toBeDefined();
+
+    const count = await reencryptAllEnvelopesForNewKey({
+      storage: inner,
+      userId,
+      paths: ["note.md"],
+      oldVaultKey: oldRingEntry!.vaultKey,
+      oldKeyId: rotationState.previousKeyId,
+      newSession: unlocked,
+    });
+    expect(count).toBe(1);
+    await resumed.completeVaultKeyRotation("pw2");
+    resumed.lock();
+    await resumed.unlock("pw2");
+    expect(await resumedStorage.read(userId, "note.md")).toBe("still-readable");
   });
 });

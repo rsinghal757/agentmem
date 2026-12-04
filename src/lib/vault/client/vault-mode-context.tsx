@@ -8,6 +8,7 @@ export type VaultModeContextValue = {
   setMode?: (mode: VaultPersistenceMode) => Promise<void>;
   userId: string | null;
   vaultCacheKey: string;
+  vaultLockEpoch: number;
 };
 
 export const VaultModeContext = createContext<VaultModeContextValue | null>(null);

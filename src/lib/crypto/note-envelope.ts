@@ -60,6 +60,31 @@ export async function encryptNoteContent(params: {
   return serializeEnvelope(inner);
 }
 
+export type VaultKeyRingEntry = { keyId: string; vaultKey: Uint8Array };
+
+export async function decryptNoteContentWithKeyRing(params: {
+  keyRing: VaultKeyRingEntry[];
+  userId: string;
+  path: string;
+  envelope: string;
+}): Promise<string> {
+  const envelopeKeyId = peekEnvelopeKeyId(params.envelope);
+  if (!envelopeKeyId) {
+    throw new Error("not_encrypted_envelope");
+  }
+  const entry =
+    params.keyRing.find((k) => k.keyId === envelopeKeyId) ?? params.keyRing[0];
+  if (!entry) {
+    throw new Error("vault_key_ring_empty");
+  }
+  return decryptNoteContent({
+    vaultKey: entry.vaultKey,
+    userId: params.userId,
+    path: params.path,
+    envelope: params.envelope,
+  });
+}
+
 export async function decryptNoteContent(params: {
   vaultKey: Uint8Array;
   expectedKeyId?: string;
