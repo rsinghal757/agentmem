@@ -1,7 +1,7 @@
 "use client";
 
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls } from "ai";
+import { DefaultChatTransport, type UIMessage } from "ai";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -19,7 +19,13 @@ import {
 import { Message } from "@/components/chat/Message";
 import { Button } from "@/components/ui/button";
 import { useVaultMode } from "@/components/workspace/VaultModeProvider";
-import { LOCAL_VAULT_AGENT_NOTICE } from "@/lib/vault/client/mode";
+import {
+  LOCAL_VAULT_AGENT_NOTICE,
+  type VaultPersistenceMode,
+} from "@/lib/vault/client/mode";
+import { setAgentChatStreamActive } from "@/lib/agent/agent-chat-stream-lock";
+import { countAgentStepsSinceLastUserMessage } from "@/lib/agent/agent-step-budget";
+import { shouldAutoSubmitLocalToolContinuation } from "@/lib/agent/local-tool-continuation";
 import { cn, DEFAULT_THREAD_ID } from "@/lib/utils";
 import {
   collectUnsavedHistoryMessages,
@@ -64,13 +70,25 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   const setInferenceGateRef = useRef(setInferenceGate);
   setInferenceGateRef.current = setInferenceGate;
 
+  const messagesRef = useRef<UIMessage[]>([]);
+  const activeChatVaultModeRef = useRef<VaultPersistenceMode>("hosted");
+
   const transport = useMemo(
     () =>
       new DefaultChatTransport({
         api: "/api/chat",
         body: async () => {
-          const base = { threadId: activeThreadId, vaultMode };
-          if (vaultMode !== "local" || !userId) {
+          const modeForRequest = vaultMode;
+          activeChatVaultModeRef.current = modeForRequest;
+          const priorAgentSteps = countAgentStepsSinceLastUserMessage(
+            messagesRef.current,
+          );
+          const base = {
+            threadId: activeThreadId,
+            vaultMode: modeForRequest,
+            priorAgentSteps,
+          };
+          if (modeForRequest !== "local" || !userId) {
             return base;
           }
           const coreContext =
@@ -112,29 +130,39 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
 
   const onLocalVaultToolCall = useMemo(
     () =>
-      vaultMode === "local"
-        ? createClientVaultToolOnToolCall({
-            userId,
-            vaultCacheKey,
-            addToolOutput: (...args) => {
-              void addToolOutputRef.current?.(...args);
-            },
-          })
-        : undefined,
-    [vaultMode, userId, vaultCacheKey],
+      createClientVaultToolOnToolCall({
+        userId,
+        vaultCacheKey,
+        getRequestVaultMode: () => activeChatVaultModeRef.current,
+        addToolOutput: (...args) => {
+          void addToolOutputRef.current?.(...args);
+        },
+      }),
+    [userId, vaultCacheKey],
+  );
+
+  const sendAutomaticallyWhen = useCallback(
+    ({ messages: chatMessages }: { messages: UIMessage[] }) =>
+      shouldAutoSubmitLocalToolContinuation(
+        activeChatVaultModeRef.current,
+        chatMessages,
+      ),
+    [],
   );
 
   const { messages, setMessages, sendMessage, status, error, addToolOutput } =
     useChat({
       transport,
       onToolCall: onLocalVaultToolCall,
-      sendAutomaticallyWhen:
-        vaultMode === "local"
-          ? lastAssistantMessageIsCompleteWithToolCalls
-          : undefined,
+      sendAutomaticallyWhen,
     });
 
   addToolOutputRef.current = addToolOutput;
+  messagesRef.current = messages;
+
+  useEffect(() => {
+    setAgentChatStreamActive(status === "streaming" || status === "submitted");
+  }, [status]);
 
   const streamRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);

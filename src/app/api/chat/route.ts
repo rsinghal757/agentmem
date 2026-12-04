@@ -8,14 +8,34 @@ import {
   InferenceResolveError,
   resolveInferenceForUser,
 } from "@/lib/inference/resolve";
+import {
+  getMaxAgentStepsPerTurn,
+  isPriorAgentStepsOverBudget,
+  parsePriorAgentSteps,
+} from "@/lib/agent/agent-step-budget";
 
 export async function POST(request: Request) {
-  const { messages, vaultMode, localVaultContext } = await request.json();
+  const { messages, vaultMode, localVaultContext, priorAgentSteps } =
+    await request.json();
   const localVaultMode = vaultMode === "local";
   const userId = await requireUserId();
 
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const parsedPriorSteps = parsePriorAgentSteps(priorAgentSteps);
+
+  if (isPriorAgentStepsOverBudget(parsedPriorSteps)) {
+    return NextResponse.json(
+      {
+        error: "AGENT_STEP_BUDGET_EXCEEDED",
+        message: `Agent step limit (${getMaxAgentStepsPerTurn()}) reached for this turn.`,
+        maxSteps: getMaxAgentStepsPerTurn(),
+        priorAgentSteps: parsedPriorSteps,
+      },
+      { status: 429 },
+    );
   }
 
   try {
@@ -37,6 +57,7 @@ export async function POST(request: Request) {
         modelId: resolved.modelId,
         localVaultMode,
         localVaultCoreContext,
+        priorAgentSteps: parsedPriorSteps,
       }),
       uiMessages: messages,
     });

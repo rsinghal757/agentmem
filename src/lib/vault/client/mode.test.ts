@@ -67,4 +67,5 @@ describe("vault persistence mode", () => {
     expect(vaultModeLabel("hosted")).toBe("Hosted vault");
     expect(vaultModeLabel("local")).toBe("Local vault");
   });
+
 });

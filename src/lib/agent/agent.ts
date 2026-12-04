@@ -3,7 +3,15 @@ import { createVaultTools } from "../vault/tools";
 import { getInferenceRegistry } from "../inference/registry";
 import { buildVaultSystemPrompt } from "./system-prompt";
 
-const MAX_STEPS = parseInt(process.env.MAX_VAULT_STEPS || "15", 10);
+import {
+  getMaxAgentStepsPerTurn,
+  remainingAgentStepsForTurn,
+} from "./agent-step-budget";
+
+export function getMaxVaultAgentSteps(): number {
+  return getMaxAgentStepsPerTurn();
+}
+
 export interface CreateAgentOptions {
   providerId?: string;
   modelId?: string;
@@ -11,6 +19,8 @@ export interface CreateAgentOptions {
   localVaultMode?: boolean;
   /** `_core.md` body supplied by the browser when `localVaultMode` is true. */
   localVaultCoreContext?: string;
+  /** Steps already consumed in this user turn (client continuations). */
+  priorAgentSteps?: number;
 }
 
 /** Create a vault-aware agent scoped to one authenticated user. */
@@ -23,6 +33,13 @@ export function createAgent(userId: string, options?: CreateAgentOptions) {
   const model = provider.createLanguageModel(modelId);
 
   const localVaultMode = options?.localVaultMode === true;
+  const priorSteps =
+    typeof options?.priorAgentSteps === "number" &&
+    Number.isFinite(options.priorAgentSteps)
+      ? Math.max(0, Math.floor(options.priorAgentSteps))
+      : 0;
+  const stepsRemaining = remainingAgentStepsForTurn(priorSteps);
+  const stopAfterSteps = stepsRemaining > 0 ? stepsRemaining : 1;
 
   return new ToolLoopAgent({
     id: "vault-agent",
@@ -30,7 +47,7 @@ export function createAgent(userId: string, options?: CreateAgentOptions) {
     tools: createVaultTools(userId, {
       execution: localVaultMode ? "client" : "server",
     }),
-    stopWhen: stepCountIs(MAX_STEPS),
+    stopWhen: stepCountIs(stopAfterSteps),
     prepareCall: async (callOptions) => ({
       ...callOptions,
       model,

@@ -1,9 +1,14 @@
 "use client";
 
 import type { ChatOnToolCallCallback } from "ai";
-import { executeVaultTool, isVaultToolName, vaultToolMutatesStorage } from "./local-tools";
+import { executeVaultTool, isVaultToolName } from "./local-tools";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
-import { revalidateVaultListCaches } from "@/lib/vault/client/revalidate-vault-swr";
+import { revalidateVaultCachesForPaths } from "@/lib/vault/client/revalidate-vault-swr";
+import type { VaultPersistenceMode } from "@/lib/vault/client/mode";
+import {
+  isVaultToolMutation,
+  vaultToolAffectedPaths,
+} from "@/lib/vault/vault-tool-affected-paths";
 
 type AddToolOutput = {
   (options: {
@@ -26,6 +31,14 @@ export interface ClientVaultToolHandlerOptions {
   userId: string | null;
   vaultCacheKey: string;
   addToolOutput: AddToolOutput;
+  /** Vault mode for the in-flight chat request (not the live UI toggle). */
+  getRequestVaultMode: () => VaultPersistenceMode | null;
+}
+
+function toolCallIsProviderExecuted(
+  toolCall: { providerExecuted?: boolean },
+): boolean {
+  return toolCall.providerExecuted === true;
 }
 
 /** Runs vault tool calls against IndexedDB when the model streams client-side tools. */
@@ -33,6 +46,7 @@ export function createClientVaultToolOnToolCall({
   userId,
   vaultCacheKey,
   addToolOutput,
+  getRequestVaultMode,
 }: ClientVaultToolHandlerOptions): ChatOnToolCallCallback {
   return async ({ toolCall }) => {
     if (toolCall.dynamic) {
@@ -40,6 +54,14 @@ export function createClientVaultToolOnToolCall({
     }
 
     if (!isVaultToolName(toolCall.toolName)) {
+      return;
+    }
+
+    if (getRequestVaultMode() !== "local") {
+      return;
+    }
+
+    if (toolCallIsProviderExecuted(toolCall)) {
       return;
     }
 
@@ -64,8 +86,13 @@ export function createClientVaultToolOnToolCall({
         toolCall.input,
       );
 
-      if (vaultToolMutatesStorage(toolName)) {
-        void revalidateVaultListCaches(vaultCacheKey);
+      if (isVaultToolMutation(toolName)) {
+        const affectedPaths = vaultToolAffectedPaths(
+          toolName,
+          toolCall.input,
+          output,
+        );
+        void revalidateVaultCachesForPaths(vaultCacheKey, affectedPaths);
       }
 
       addToolOutput({

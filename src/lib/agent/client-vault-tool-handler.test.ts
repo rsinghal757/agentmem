@@ -16,6 +16,7 @@ describe("createClientVaultToolOnToolCall", () => {
     const handler = createClientVaultToolOnToolCall({
       userId,
       vaultCacheKey: "local:test",
+      getRequestVaultMode: () => "local",
       addToolOutput: (opts) => {
         outputs.push(opts);
       },
@@ -46,6 +47,7 @@ describe("createClientVaultToolOnToolCall", () => {
     const handler = createClientVaultToolOnToolCall({
       userId: null,
       vaultCacheKey: "local:test",
+      getRequestVaultMode: () => "local",
       addToolOutput: (opts) => {
         outputs.push(opts);
       },
@@ -65,5 +67,56 @@ describe("createClientVaultToolOnToolCall", () => {
         errorText: expect.stringContaining("Sign in"),
       }),
     );
+  });
+
+  it("does not execute when the in-flight request started in hosted mode", async () => {
+    const storage = new InMemoryVaultStorage();
+    setClientVaultStorage(storage as unknown as IndexedDbVaultStorage);
+    const userId = "hosted-turn";
+    await storage.write(userId, "secret.md", "LOCAL ONLY");
+
+    const outputs: unknown[] = [];
+    const handler = createClientVaultToolOnToolCall({
+      userId,
+      vaultCacheKey: "local:test",
+      getRequestVaultMode: () => "hosted",
+      addToolOutput: (opts) => {
+        outputs.push(opts);
+      },
+    });
+
+    await handler({
+      toolCall: {
+        toolCallId: "call-hosted",
+        toolName: "vault_read",
+        input: { path: "secret.md" },
+      },
+    } as Parameters<typeof handler>[0]);
+
+    expect(outputs).toHaveLength(0);
+    setClientVaultStorage(null);
+  });
+
+  it("skips provider-executed tool calls", async () => {
+    const outputs: unknown[] = [];
+    const handler = createClientVaultToolOnToolCall({
+      userId: "u1",
+      vaultCacheKey: "local:test",
+      getRequestVaultMode: () => "local",
+      addToolOutput: (opts) => {
+        outputs.push(opts);
+      },
+    });
+
+    await handler({
+      toolCall: {
+        toolCallId: "call-srv",
+        toolName: "vault_write",
+        providerExecuted: true,
+        input: { path: "x.md", content: "#", reason: "r" },
+      },
+    } as Parameters<typeof handler>[0]);
+
+    expect(outputs).toHaveLength(0);
   });
 });
