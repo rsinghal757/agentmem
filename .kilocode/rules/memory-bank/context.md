@@ -4,6 +4,7 @@
 
 - Documentation-only PR: `docs/roadmap/` (master plan through progress) and `docs/adr/` (001–012) per bot-store master spec; targets evolving AgentMem into local-first 0xMem.
 - Baseline on agent VM: `typecheck`/`lint`/`bun test` pass; `bun run build` blocked without valid Clerk publishable key at static prerender.
+- PR 07 (Nostr identity & signer) in flight on `cursor/nostr-identity-signer-4249` targeting `dev`; merged `dev` at `9928d05` (PR 05); local-key storage reconciliation + `0004_nostr_identity` after dev's `0003_user_inference_settings`.
 - PR 04 (local vault) in flight on branch `cursor/local-vault-persistence-ffed` targeting `dev`.
 
 ## Current State
@@ -17,6 +18,8 @@ The project has been transformed from a minimal Next.js starter into a full Obsi
 The master product and engineering specification is in [docs/roadmap/00-master-plan.md](../../../docs/roadmap/00-master-plan.md) (repository-root path). This is a proposed roadmap, not implemented functionality. Begin with Phase 0 research, architecture and ADRs; preserve the current GizzNote UI and hosted deployment while evaluating local-first storage, Nostr encrypted replication, Chutes/Bittensor inference and local agent tools. Follow the master plan's approval boundaries and acceptance criteria. No implementation or runtime changes are included in this documentation update.
 
 ## Recently Completed
+- [x] **0xMem PR 07 — Nostr identity & signer integration**: `NostrSigner` contract (memory/local/NIP-07/NIP-46), `NostrIdentityProvider`, optional Clerk link via NIP-98-style kind 27235 challenges, settings UI at `/settings`, additive `nostr_identity_links` table, `nostr-tools` dependency.
+
 - [x] **0xMem PR 03 — Chat, identity & inference abstractions**: `ChatStorage` with `DatabaseChatStorage` / `InMemoryChatStorage` + contract tests; chat API routes use `getChatStorage()`. `IdentityProvider` with `ClerkIdentityProvider` + `getIdentityProvider()`; `requireUserId()` unchanged for routes. `InferenceProvider` registry with OpenRouter default and Chutes stub; `createAgent` uses `getInferenceRegistry()`.
 - [x] **0xMem PR 12 — Chutes inference integration (branch `cursor/chutes-inference-integration-5420`)**: `ChutesInferenceProvider` via `@ai-sdk/openai` + `CHUTES_API_KEY`; privacy catalogue; per-user consent in `user_inference_settings`; `/settings/inference` UI; chat gating via `resolveInferenceForUser`.
 

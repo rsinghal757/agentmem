@@ -29,6 +29,13 @@
       "when": 1773271068548,
       "tag": "0003_user_inference_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1773272068548,
+      "tag": "0004_nostr_identity",
+      "breakpoints": true
     }
   ]
 }

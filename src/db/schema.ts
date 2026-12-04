@@ -81,3 +81,27 @@ export const userInferenceSettings = pgTable("user_inference_settings", {
   providerConsents: text("provider_consents").notNull().default("{}"),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
+
+/** Optional link between a hosted Clerk user and a Nostr signing pubkey. */
+export const nostrIdentityLinks = pgTable(
+  "nostr_identity_links",
+  {
+    clerkUserId: text("clerk_user_id").primaryKey(),
+    pubkeyHex: text("pubkey_hex").notNull(),
+    linkedAt: timestamp("linked_at").defaultNow(),
+  },
+  (table) => [unique("nostr_identity_links_pubkey_unique").on(table.pubkeyHex)],
+);
+
+export type NostrIdentityLinkRow = typeof nostrIdentityLinks.$inferSelect;
+
+/** Short-lived signed-link challenges (nonce is the primary key). */
+export const nostrLinkChallenges = pgTable("nostr_link_challenges", {
+  nonce: text("nonce").primaryKey(),
+  clerkUserId: text("clerk_user_id").notNull(),
+  issuedAt: timestamp("issued_at").notNull().defaultNow(),
+  expiresAt: timestamp("expires_at").notNull(),
+  consumedAt: timestamp("consumed_at"),
+});
+
+export type NostrLinkChallengeRow = typeof nostrLinkChallenges.$inferSelect;
