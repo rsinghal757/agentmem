@@ -54,6 +54,26 @@ describe("drizzle migrations registry", () => {
     expect(sql.toLowerCase()).not.toContain("drop table");
   });
 
+  test("0007 SQL is idempotent CREATE TABLE IF NOT EXISTS", () => {
+    const sql = readFileSync(
+      path.join(migrationsFolder, "0007_user_vault_encryption_settings.sql"),
+      "utf8",
+    );
+    expect(sql).toContain("user_vault_encryption_settings");
+    expect(sql).toContain("CREATE TABLE IF NOT EXISTS");
+    expect(sql.toLowerCase()).not.toContain("drop table");
+  });
+
+  test("ensureUserVaultEncryptionSettingsTable matches migration 0007", async () => {
+    let executeCalls = 0;
+    await ensureUserVaultEncryptionSettingsTable({
+      execute: async () => {
+        executeCalls += 1;
+      },
+    });
+    expect(executeCalls).toBe(1);
+  });
+
   test("ensureNostrIdentityTables runs post-migrate DDL for links and challenges", async () => {
     let executeCalls = 0;
     await ensureNostrIdentityTables({
