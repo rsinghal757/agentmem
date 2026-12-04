@@ -4,6 +4,7 @@ import { useState } from "react";
 import { AgentDock } from "@/components/workspace/AgentDock";
 import { NoteRail } from "@/components/workspace/NoteRail";
 import { TopBar } from "@/components/workspace/TopBar";
+import { ServiceWorkerRegister } from "@/components/workspace/ServiceWorkerRegister";
 import { VaultModeProvider } from "@/components/workspace/VaultModeProvider";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +23,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   return (
     <VaultModeProvider>
+    <ServiceWorkerRegister />
     <div className="flex h-full w-full flex-col overflow-hidden bg-background">
       <TopBar
         isRailDocked={isRailDocked}
