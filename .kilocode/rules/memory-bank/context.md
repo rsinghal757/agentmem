@@ -4,7 +4,7 @@
 
 - Documentation-only PR: `docs/roadmap/` (master plan through progress) and `docs/adr/` (001–012) per bot-store master spec; targets evolving AgentMem into local-first 0xMem.
 - Baseline on agent VM: `typecheck`/`lint`/`bun test` pass; `bun run build` blocked without valid Clerk publishable key at static prerender.
-- PR 04 (local vault) in flight on branch `cursor/local-vault-persistence-ffed` targeting `dev`.
+- **0xMem PR 15** (intelligent local retrieval) on `cursor/intelligent-local-retrieval-f8a5` → `dev`: incremental IDB/PG search index, local embeddings, hybrid mode; migration `0005_vault_search_index` (after PR 07’s reserved `0004_nostr_identity`).
 
 ## Current State
 

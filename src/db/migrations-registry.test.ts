@@ -25,6 +25,15 @@ describe("drizzle migrations registry", () => {
     expect(sql.toLowerCase()).not.toContain("drop table");
   });
 
+  test("0005 vault search index SQL is additive and idempotent", () => {
+    const sqlPath = path.join(resolveMigrationsFolder(), "0005_vault_search_index.sql");
+    const sql = readFileSync(sqlPath, "utf8");
+    expect(sql).toContain("search_body");
+    expect(sql).toContain("embedding_json");
+    expect(sql).toContain("ADD COLUMN IF NOT EXISTS");
+    expect(sql.toLowerCase()).not.toContain("drop table");
+  });
+
   test("migrations folder resolves beside db module", () => {
     expect(resolveMigrationsFolder()).toEndWith(
       `${path.sep}src${path.sep}db${path.sep}migrations`,

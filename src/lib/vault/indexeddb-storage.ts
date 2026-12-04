@@ -1,9 +1,16 @@
 import type { VaultStorage } from "@/types/vault";
+import {
+  ensureSearchIndexStore,
+  IndexedDbVaultSearchIndex,
+} from "@/lib/vault/retrieval/indexeddb-search-index";
+import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
+import { upsertSearchDocument } from "@/lib/vault/retrieval/index-sync";
+import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
 import { normalizeVaultPath } from "./paths";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 
 export const VAULT_IDB_NAME = "agentmem-vault";
-export const VAULT_IDB_VERSION = 1;
+export const VAULT_IDB_VERSION = 2;
 export const VAULT_IDB_STORE = "notes";
 
 export interface VaultNoteRecord {
@@ -36,11 +43,18 @@ function idbTransactionDone(transaction: IDBTransaction): Promise<void> {
 /** Browser IndexedDB implementation of {@link VaultStorage}. */
 export class IndexedDbVaultStorage implements VaultStorage {
   private dbPromise: Promise<IDBDatabase> | null = null;
+  private readonly searchIndex: IndexedDbVaultSearchIndex;
 
   constructor(
     private readonly factory: IdbFactoryLike =
       globalThis.indexedDB as IdbFactoryLike,
-  ) {}
+  ) {
+    this.searchIndex = new IndexedDbVaultSearchIndex(() => this.openDatabase());
+  }
+
+  getSearchIndex(): VaultSearchIndex {
+    return this.searchIndex;
+  }
 
   /** Remove every note for one vault user (sign-out / account switch). */
   async clearUserNotes(userId: string): Promise<void> {
@@ -52,6 +66,7 @@ export class IndexedDbVaultStorage implements VaultStorage {
       store.delete(record.key);
     }
     await idbTransactionDone(tx);
+    await this.searchIndex.removeAllForUser(userId);
   }
 
   /** Remove every note in the object store (tests and dev reset). */
@@ -60,6 +75,7 @@ export class IndexedDbVaultStorage implements VaultStorage {
     const tx = db.transaction(VAULT_IDB_STORE, "readwrite");
     tx.objectStore(VAULT_IDB_STORE).clear();
     await idbTransactionDone(tx);
+    await this.searchIndex.clear();
   }
 
   private openDatabase(): Promise<IDBDatabase> {
@@ -75,6 +91,7 @@ export class IndexedDbVaultStorage implements VaultStorage {
               unique: false,
             });
           }
+          ensureSearchIndexStore(db);
         };
         request.onsuccess = () => resolve(request.result);
         request.onerror = () =>
@@ -107,13 +124,21 @@ export class IndexedDbVaultStorage implements VaultStorage {
     const tx = db.transaction(VAULT_IDB_STORE, "readwrite");
     tx.objectStore(VAULT_IDB_STORE).put(record);
     await idbTransactionDone(tx);
+
+    const retrieval = readVaultRetrievalSettings();
+    await upsertSearchDocument(this.searchIndex, userId, normalizedPath, content, {
+      updatedAt: record.updatedAt,
+      embeddingsEnabled: retrieval.localEmbeddingsEnabled,
+    });
   }
 
   async delete(userId: string, filePath: string): Promise<void> {
+    const normalizedPath = normalizeVaultPath(filePath);
     const db = await this.openDatabase();
     const tx = db.transaction(VAULT_IDB_STORE, "readwrite");
-    tx.objectStore(VAULT_IDB_STORE).delete(vaultStorageKey(userId, filePath));
+    tx.objectStore(VAULT_IDB_STORE).delete(vaultStorageKey(userId, normalizedPath));
     await idbTransactionDone(tx);
+    await this.searchIndex.remove(userId, normalizedPath);
   }
 
   async list(

@@ -1,0 +1,70 @@
+import { getDb } from "@/db";
+import { vaultNotes } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { extractBody } from "@/lib/vault/markdown";
+import { parseEmbeddingJson } from "./embeddings";
+import type { VaultSearchDocument, VaultSearchIndex } from "./types";
+
+/** Read-only search index view over PostgreSQL derived columns. */
+export class PostgresVaultSearchIndex implements VaultSearchIndex {
+  async upsert(_doc: VaultSearchDocument): Promise<void> {
+    // Maintained synchronously in DatabaseVaultStorage.write.
+  }
+
+  async remove(_userId: string, _path: string): Promise<void> {
+    // Row deletion removes derived fields with the note.
+  }
+
+  async removeAllForUser(_userId: string): Promise<void> {
+    // Caller deletes notes explicitly.
+  }
+
+  async listForUser(userId: string): Promise<VaultSearchDocument[]> {
+    const db = await getDb();
+    if (!db) return [];
+
+    const rows = await db
+      .select({
+        path: vaultNotes.path,
+        title: vaultNotes.title,
+        tags: vaultNotes.tags,
+        noteType: vaultNotes.noteType,
+        searchBody: vaultNotes.searchBody,
+        content: vaultNotes.content,
+        wikilinks: vaultNotes.wikilinks,
+        wordCount: vaultNotes.wordCount,
+        updatedAt: vaultNotes.updatedAt,
+        embeddingJson: vaultNotes.embeddingJson,
+      })
+      .from(vaultNotes)
+      .where(eq(vaultNotes.userId, userId));
+
+    const docs: VaultSearchDocument[] = [];
+
+    for (const row of rows) {
+      if (!row.path.endsWith(".md")) continue;
+      const tags = row.tags ? row.tags.split(",").filter(Boolean) : [];
+      const wikilinks = row.wikilinks ? row.wikilinks.split(",").filter(Boolean) : [];
+      const corpus =
+        row.searchBody ??
+        [row.title ?? "", tags.join(" "), row.content].join("\n").toLowerCase();
+      const updatedAt = row.updatedAt ? row.updatedAt.getTime() : Date.now();
+
+      docs.push({
+        userId,
+        path: row.path,
+        title: row.title,
+        tags,
+        type: row.noteType,
+        corpus,
+        body: extractBody(row.content),
+        wikilinks,
+        updatedAt,
+        wordCount: row.wordCount ?? 0,
+        embedding: parseEmbeddingJson(row.embeddingJson),
+      });
+    }
+
+    return docs;
+  }
+}

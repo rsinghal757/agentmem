@@ -2,6 +2,9 @@ import type { VaultStorage } from "@/types/vault";
 import { getDb } from "@/db";
 import { vaultNotes } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
+import { PostgresVaultSearchIndex } from "@/lib/vault/retrieval/postgres-search-index";
+import { deriveVaultNoteFields } from "@/lib/vault/retrieval/vault-derived-fields";
+import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { normalizeVaultPath } from "./paths";
 import { VaultPersistenceUnavailableError } from "./errors";
 
@@ -9,7 +12,13 @@ type DbResolver = typeof getDb;
 
 /** PostgreSQL-backed vault storage (default production implementation). */
 export class DatabaseVaultStorage implements VaultStorage {
+  private readonly searchIndex = new PostgresVaultSearchIndex();
+
   constructor(private readonly resolveDb: DbResolver = getDb) {}
+
+  getSearchIndex(): VaultSearchIndex {
+    return this.searchIndex;
+  }
 
   private async requireDb() {
     const db = await this.resolveDb();
@@ -39,12 +48,21 @@ export class DatabaseVaultStorage implements VaultStorage {
     const db = await this.requireDb();
     const normalizedPath = normalizeVaultPath(filePath);
 
+    const derived = deriveVaultNoteFields(content, { embeddingsEnabled: false });
+
     await db
       .insert(vaultNotes)
       .values({
         userId,
         path: normalizedPath,
         content,
+        title: derived.title,
+        tags: derived.tags,
+        noteType: derived.noteType,
+        wikilinks: derived.wikilinks,
+        wordCount: derived.wordCount,
+        searchBody: derived.searchBody,
+        embeddingJson: derived.embeddingJson,
         createdAt: new Date(),
         updatedAt: new Date(),
       })
@@ -52,6 +70,13 @@ export class DatabaseVaultStorage implements VaultStorage {
         target: [vaultNotes.userId, vaultNotes.path],
         set: {
           content,
+          title: derived.title,
+          tags: derived.tags,
+          noteType: derived.noteType,
+          wikilinks: derived.wikilinks,
+          wordCount: derived.wordCount,
+          searchBody: derived.searchBody,
+          embeddingJson: derived.embeddingJson,
           updatedAt: new Date(),
         },
       });

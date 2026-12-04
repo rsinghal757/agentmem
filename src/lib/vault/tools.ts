@@ -117,9 +117,9 @@ export function createVaultTools(
       inputSchema: z.object({
         query: z.string().describe("Search query"),
         mode: z
-          .enum(["fulltext", "semantic"])
+          .enum(["fulltext", "semantic", "hybrid"])
           .default("fulltext")
-          .describe("Search mode: fulltext or semantic"),
+          .describe("Search mode: fulltext, semantic (local embeddings), or hybrid"),
         limit: z
           .number()
           .default(5)
@@ -131,7 +131,7 @@ export function createVaultTools(
         limit,
       }: {
         query: string;
-        mode: "fulltext" | "semantic";
+        mode: "fulltext" | "semantic" | "hybrid";
         limit: number;
       }) => {
         const results = await vaultSearch(userId, query, mode, limit, storage);

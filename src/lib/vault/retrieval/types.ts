@@ -1,0 +1,50 @@
+/** Derived search document for a vault note (not a source of truth for content). */
+export interface VaultSearchDocument {
+  userId: string;
+  path: string;
+  title: string | null;
+  tags: string[];
+  type: string | null;
+  /** Lowercased full-text corpus: title, tags, and body. */
+  corpus: string;
+  body: string;
+  wikilinks: string[];
+  updatedAt: number;
+  wordCount: number;
+  /** Locally generated embedding vector (feature hashing). Omitted when embeddings disabled. */
+  embedding?: number[];
+}
+
+export type VaultSearchMode = "fulltext" | "semantic" | "hybrid";
+
+export interface VaultSearchOptions {
+  /** Pre-built index; when omitted, search scans storage unless storage exposes an index. */
+  index?: VaultSearchIndex;
+  /** Boost notes linked to this vault path (graph context). */
+  contextPath?: string;
+  /** Generate/store embeddings in the index pipeline. Default false. */
+  embeddingsEnabled?: boolean;
+  /** Epoch ms for recency scoring; defaults to Date.now(). */
+  now?: number;
+}
+
+export interface VaultSearchIndex {
+  upsert(doc: VaultSearchDocument): Promise<void>;
+  remove(userId: string, path: string): Promise<void>;
+  removeAllForUser(userId: string): Promise<void>;
+  listForUser(userId: string): Promise<VaultSearchDocument[]>;
+}
+
+export interface VaultSearchIndexProvider {
+  getSearchIndex(): VaultSearchIndex;
+}
+
+export function vaultStorageProvidesSearchIndex(
+  storage: unknown,
+): storage is VaultSearchIndexProvider {
+  return (
+    typeof storage === "object" &&
+    storage !== null &&
+    typeof (storage as VaultSearchIndexProvider).getSearchIndex === "function"
+  );
+}
