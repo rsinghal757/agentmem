@@ -4,7 +4,7 @@
 
 - Documentation-only PR: `docs/roadmap/` (master plan through progress) and `docs/adr/` (001–012) per bot-store master spec; targets evolving AgentMem into local-first 0xMem.
 - Baseline on agent VM: `typecheck`/`lint`/`bun test` pass; `bun run build` blocked without valid Clerk publishable key at static prerender.
-- Next code PR: storage/domain abstractions (roadmap PR 02).
+- Next code PR after PR 03: local vault persistence (roadmap PR 04).
 
 ## Current State
 
@@ -17,6 +17,8 @@ The project has been transformed from a minimal Next.js starter into a full Obsi
 The master product and engineering specification is in [docs/roadmap/00-master-plan.md](../../../docs/roadmap/00-master-plan.md) (repository-root path). This is a proposed roadmap, not implemented functionality. Begin with Phase 0 research, architecture and ADRs; preserve the current GizzNote UI and hosted deployment while evaluating local-first storage, Nostr encrypted replication, Chutes/Bittensor inference and local agent tools. Follow the master plan's approval boundaries and acceptance criteria. No implementation or runtime changes are included in this documentation update.
 
 ## Recently Completed
+- [x] **0xMem PR 03 — Chat, identity & inference abstractions**: `ChatStorage` with `DatabaseChatStorage` / `InMemoryChatStorage` + contract tests; chat API routes use `getChatStorage()`. `IdentityProvider` with `ClerkIdentityProvider` + `getIdentityProvider()`; `requireUserId()` unchanged for routes. `InferenceProvider` registry with OpenRouter default and Chutes stub; `createAgent` uses `getInferenceRegistry()`.
+
 - [x] **0xMem PR 02 — Vault storage DI**: Split PostgreSQL vault into `DatabaseVaultStorage`, added `InMemoryVaultStorage` and shared `describeVaultStorageContract` suite; consumers (`search`, `graph`, `tools`, API routes, system prompt) depend on `VaultStorage` via `getVaultStorage()`. Fixed silent DB no-ops (`VaultPersistenceUnavailableError`), search regex injection (`countTermOccurrences`), `/api/vault/recent` 503 when DB missing, `force-dynamic` for Clerk build without keys, `bun test` script + CI workflow.
 
 - [x] Fixed PWA/home-screen branding assets so installed mobile app icons no longer fall back to the blurry Vercel mark. Replaced `src/app/favicon.ico` with a branded icon, generated dedicated high-resolution install assets (`192x192`, `512x512`, maskable variants, and `apple-touch-icon`) under `public/icons/`, added an explicit Next.js `manifest.webmanifest` route with `name`/`short_name` set to `GizzNote`, and wired metadata manifest/icon links in the root layout so Android/iOS install surfaces use sharp GizzNote branding (src/app/layout.tsx, src/app/manifest.ts, src/app/favicon.ico, public/icons/*).
