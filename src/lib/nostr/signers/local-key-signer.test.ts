@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
+import { exportPersistedNsec } from "../local-key-storage";
 import { LocalKeyNostrSigner } from "./local-key-signer";
 import {
   LOCAL_NOSTR_KEY_STORAGE_KEY,
@@ -45,7 +46,8 @@ describe("LocalKeyNostrSigner", () => {
       acknowledgedRisk: true,
       driver,
     });
-    await signer.forgetStoredKey();
+    const pubkey = await signer.getPublicKey();
+    await signer.forgetStoredKey({ expectedExistingPubkey: pubkey });
     expect(driver.raw.get(LOCAL_NOSTR_KEY_STORAGE_KEY)).toBeUndefined();
   });
 
@@ -99,9 +101,33 @@ describe("LocalKeyNostrSigner", () => {
       acknowledgedRisk: true,
       driver,
       replaceExisting: true,
+      expectedExistingPubkey: getPublicKey(first),
     });
     const reloaded = new LocalKeyNostrSigner(driver);
     expect(await reloaded.loadFromStorage()).toBe(true);
     expect(await reloaded.getPublicKey()).toBe(getPublicKey(second));
+  });
+
+  test("exportPersistedNsec reads storage not in-memory signer", () => {
+    const driver = createMemoryDriver();
+    const inMemory = generateSecretKey();
+    const inStorage = generateSecretKey();
+    writeLocalNostrKeyRecord(driver, inStorage, true);
+    const signer = LocalKeyNostrSigner.fromSecretKey(inMemory, { driver });
+    expect(signer.exportSecretNsec()).not.toBe(exportPersistedNsec(driver));
+    expect(LocalKeyNostrSigner.exportPersistedNsec(driver)).toBe(exportPersistedNsec(driver));
+  });
+
+  test("forgetStoredKey refuses when storage pubkey drifted", async () => {
+    const driver = createMemoryDriver();
+    const signer = LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
+      persist: true,
+      acknowledgedRisk: true,
+      driver,
+    });
+    await expect(
+      signer.forgetStoredKey({ expectedExistingPubkey: getPublicKey(generateSecretKey()) }),
+    ).rejects.toThrow(/local_key_storage_changed/);
+    expect(LocalKeyNostrSigner.hasPersistedKey(driver)).toBe(true);
   });
 });

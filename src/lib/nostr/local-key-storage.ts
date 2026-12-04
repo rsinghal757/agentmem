@@ -72,10 +72,30 @@ export function hasLocalNostrKeyRecord(driver: LocalKeyStorageDriver): boolean {
   return readLocalNostrKeyRecord(driver) != null;
 }
 
+export function readPersistedPubkeyHex(driver: LocalKeyStorageDriver): string | null {
+  const record = readLocalNostrKeyRecord(driver);
+  if (!record) return null;
+  return getPublicKey(hexToBytes(record.secretHex));
+}
+
 export function exportPersistedNsec(driver: LocalKeyStorageDriver): string | null {
   const record = readLocalNostrKeyRecord(driver);
   if (!record) return null;
   return encodeSecretForExport(hexToBytes(record.secretHex));
+}
+
+/** Ensures the key currently in storage still matches what the user confirmed against. */
+export function assertPersistedPubkeyMatches(
+  driver: LocalKeyStorageDriver,
+  expectedPubkeyHex: string,
+): void {
+  const current = readPersistedPubkeyHex(driver);
+  if (!current) {
+    throw new Error("local_key_not_stored");
+  }
+  if (current !== expectedPubkeyHex.toLowerCase()) {
+    throw new Error("local_key_storage_changed");
+  }
 }
 
 export function assertCanPersistLocalKey(
@@ -87,16 +107,29 @@ export function assertCanPersistLocalKey(
   }
 }
 
+export type WriteLocalNostrKeyOptions = {
+  replaceExisting?: boolean;
+  /** Required when replacing — must match the pubkey read from storage at confirm time. */
+  expectedExistingPubkey?: string;
+};
+
 export function writeLocalNostrKeyRecord(
   driver: LocalKeyStorageDriver,
   secretKey: Uint8Array,
   acknowledgedRisk: boolean,
-  options?: { replaceExisting?: boolean },
+  options?: WriteLocalNostrKeyOptions,
 ): void {
   if (!acknowledgedRisk) {
     throw new Error("Risk acknowledgement required before storing a local key");
   }
-  assertCanPersistLocalKey(driver, options?.replaceExisting ?? false);
+  const replaceExisting = options?.replaceExisting ?? false;
+  assertCanPersistLocalKey(driver, replaceExisting);
+  if (replaceExisting) {
+    if (!options?.expectedExistingPubkey) {
+      throw new Error("expected_existing_pubkey_required");
+    }
+    assertPersistedPubkeyMatches(driver, options.expectedExistingPubkey);
+  }
   validateImportableSecretKey(secretKey);
   const record: LocalNostrKeyRecord = {
     secretHex: bytesToHex(secretKey),
@@ -106,6 +139,12 @@ export function writeLocalNostrKeyRecord(
   driver.setItem(LOCAL_NOSTR_KEY_STORAGE_KEY, JSON.stringify(record));
 }
 
-export function clearLocalNostrKeyRecord(driver: LocalKeyStorageDriver): void {
+export function clearLocalNostrKeyRecord(
+  driver: LocalKeyStorageDriver,
+  options?: { expectedExistingPubkey?: string },
+): void {
+  if (options?.expectedExistingPubkey) {
+    assertPersistedPubkeyMatches(driver, options.expectedExistingPubkey);
+  }
   driver.removeItem(LOCAL_NOSTR_KEY_STORAGE_KEY);
 }

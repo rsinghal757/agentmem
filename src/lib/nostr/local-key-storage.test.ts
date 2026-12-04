@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { generateSecretKey } from "nostr-tools/pure";
+import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { bytesToHex } from "nostr-tools/utils";
 import {
   clearLocalNostrKeyRecord,
   exportPersistedNsec,
   readLocalNostrKeyRecord,
+  readPersistedPubkeyHex,
   writeLocalNostrKeyRecord,
   parseImportedNsec,
   LOCAL_NOSTR_KEY_STORAGE_KEY,
@@ -70,8 +71,53 @@ describe("local Nostr key storage", () => {
     const first = generateSecretKey();
     const second = generateSecretKey();
     writeLocalNostrKeyRecord(driver, first, true);
-    writeLocalNostrKeyRecord(driver, second, true, { replaceExisting: true });
+    writeLocalNostrKeyRecord(driver, second, true, {
+      replaceExisting: true,
+      expectedExistingPubkey: getPublicKey(first),
+    });
     expect(readLocalNostrKeyRecord(driver)!.secretHex).toBe(bytesToHex(second));
+  });
+
+  test("replace requires expectedExistingPubkey", () => {
+    const driver = createMemoryDriver();
+    const first = generateSecretKey();
+    writeLocalNostrKeyRecord(driver, first, true);
+    expect(() =>
+      writeLocalNostrKeyRecord(driver, generateSecretKey(), true, { replaceExisting: true }),
+    ).toThrow(/expected_existing_pubkey_required/);
+  });
+
+  test("replace aborts when stored pubkey changed", () => {
+    const driver = createMemoryDriver();
+    const first = generateSecretKey();
+    const second = generateSecretKey();
+    writeLocalNostrKeyRecord(driver, first, true);
+    expect(() =>
+      writeLocalNostrKeyRecord(driver, second, true, {
+        replaceExisting: true,
+        expectedExistingPubkey: getPublicKey(generateSecretKey()),
+      }),
+    ).toThrow(/local_key_storage_changed/);
+    expect(readLocalNostrKeyRecord(driver)!.secretHex).toBe(bytesToHex(first));
+  });
+
+  test("clear with wrong expected pubkey leaves storage intact", () => {
+    const driver = createMemoryDriver();
+    const secret = generateSecretKey();
+    writeLocalNostrKeyRecord(driver, secret, true);
+    expect(() =>
+      clearLocalNostrKeyRecord(driver, {
+        expectedExistingPubkey: getPublicKey(generateSecretKey()),
+      }),
+    ).toThrow(/local_key_storage_changed/);
+    expect(readLocalNostrKeyRecord(driver)).not.toBeNull();
+  });
+
+  test("readPersistedPubkeyHex matches stored secret", () => {
+    const driver = createMemoryDriver();
+    const secret = generateSecretKey();
+    writeLocalNostrKeyRecord(driver, secret, true);
+    expect(readPersistedPubkeyHex(driver)).toBe(getPublicKey(secret));
   });
 
   test("exportPersistedNsec returns nsec for stored key", () => {

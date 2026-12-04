@@ -7,6 +7,7 @@ import {
   encodeSecretForExport,
   exportPersistedNsec as exportPersistedNsecFromStorage,
   readLocalNostrKeyRecord,
+  readPersistedPubkeyHex as readPersistedPubkeyHexFromStorage,
   validateImportableSecretKey,
   writeLocalNostrKeyRecord,
   type LocalKeyStorageDriver,
@@ -37,6 +38,7 @@ export class LocalKeyNostrSigner implements NostrSigner {
       acknowledgedRisk?: boolean;
       driver?: LocalKeyStorageDriver;
       replaceExisting?: boolean;
+      expectedExistingPubkey?: string;
     },
   ): LocalKeyNostrSigner {
     validateImportableSecretKey(secretKey);
@@ -45,6 +47,7 @@ export class LocalKeyNostrSigner implements NostrSigner {
     if (options?.persist && signer.driver) {
       writeLocalNostrKeyRecord(signer.driver, secretKey, options.acknowledgedRisk ?? true, {
         replaceExisting: options.replaceExisting ?? false,
+        expectedExistingPubkey: options.expectedExistingPubkey,
       });
     }
     return signer;
@@ -96,10 +99,17 @@ export class LocalKeyNostrSigner implements NostrSigner {
   }
 
   /** Permanently remove the key from browser storage (destructive). */
-  async forgetStoredKey(): Promise<void> {
+  async forgetStoredKey(options?: { expectedExistingPubkey?: string }): Promise<void> {
+    if (this.driver && readLocalNostrKeyRecord(this.driver)) {
+      if (!options?.expectedExistingPubkey) {
+        throw new Error("expected_existing_pubkey_required");
+      }
+    }
     this.secretKey = null;
     if (this.driver) {
-      clearLocalNostrKeyRecord(this.driver);
+      clearLocalNostrKeyRecord(this.driver, {
+        expectedExistingPubkey: options?.expectedExistingPubkey,
+      });
     }
   }
 
@@ -114,5 +124,9 @@ export class LocalKeyNostrSigner implements NostrSigner {
 
   static exportPersistedNsec(driver: LocalKeyStorageDriver): string | null {
     return exportPersistedNsecFromStorage(driver);
+  }
+
+  static readPersistedPubkeyHex(driver: LocalKeyStorageDriver): string | null {
+    return readPersistedPubkeyHexFromStorage(driver);
   }
 }

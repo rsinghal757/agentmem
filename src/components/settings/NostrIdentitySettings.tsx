@@ -11,7 +11,10 @@ import { LocalKeyNostrSigner } from "@/lib/nostr/signers/local-key-signer";
 import { Nip46NostrSigner } from "@/lib/nostr/signers/nip46-signer";
 import { getNostrSigner, setNostrSigner } from "@/lib/nostr/signer";
 import type { NostrSigner } from "@/types/nostr-signer";
-import { parseImportedNsec } from "@/lib/nostr/local-key-storage";
+import {
+  LOCAL_NOSTR_KEY_STORAGE_KEY,
+  parseImportedNsec,
+} from "@/lib/nostr/local-key-storage";
 import { generateSecretKey } from "nostr-tools/pure";
 
 type LinkStatus =
@@ -37,7 +40,13 @@ export function NostrIdentitySettings() {
   const [showForgetConfirm, setShowForgetConfirm] = useState(false);
   const [hasPersistedLocalKey, setHasPersistedLocalKey] = useState(false);
   const [pendingReplace, setPendingReplace] = useState<"generate" | "import" | null>(null);
+  const [replaceTargetPubkeyHex, setReplaceTargetPubkeyHex] = useState<string | null>(null);
   const [backedUpCurrentKey, setBackedUpCurrentKey] = useState(false);
+
+  const readStoredPubkeyHex = useCallback((): string | null => {
+    if (typeof globalThis.localStorage === "undefined") return null;
+    return LocalKeyNostrSigner.readPersistedPubkeyHex(globalThis.localStorage);
+  }, []);
 
   const refreshPersistedKeyState = useCallback(() => {
     if (typeof globalThis.localStorage === "undefined") {
@@ -82,6 +91,66 @@ export function NostrIdentitySettings() {
     void refreshLinkStatus();
   }, [refreshLinkStatus, refreshPersistedKeyState, syncActiveSigner]);
 
+  const resyncAfterExternalStorageChange = useCallback(async () => {
+    refreshPersistedKeyState();
+    setBackedUpCurrentKey(false);
+    const storedPubkey = readStoredPubkeyHex();
+    if (!storedPubkey) {
+      setPendingReplace(null);
+      setReplaceTargetPubkeyHex(null);
+      if (activeSigner?.kind === "local-key") {
+        await syncActiveSigner(null);
+      }
+      return;
+    }
+    if (pendingReplace && replaceTargetPubkeyHex && storedPubkey !== replaceTargetPubkeyHex) {
+      setError(
+        "Another tab changed the stored key. Copy the current nsec again, or cancel and restart replace.",
+      );
+    }
+    if (activeSigner?.kind === "local-key") {
+      const memoryPubkey = await activeSigner.getPublicKey();
+      if (memoryPubkey !== storedPubkey) {
+        const reloaded = new LocalKeyNostrSigner();
+        if (await reloaded.loadFromStorage()) {
+          await syncActiveSigner(reloaded);
+        } else {
+          await syncActiveSigner(null);
+        }
+      }
+    }
+  }, [
+    activeSigner,
+    pendingReplace,
+    readStoredPubkeyHex,
+    refreshPersistedKeyState,
+    replaceTargetPubkeyHex,
+    syncActiveSigner,
+  ]);
+
+  useEffect(() => {
+    if (typeof globalThis.window === "undefined") return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key != null && event.key !== LOCAL_NOSTR_KEY_STORAGE_KEY) return;
+      void resyncAfterExternalStorageChange();
+    };
+    globalThis.window.addEventListener("storage", onStorage);
+    return () => globalThis.window.removeEventListener("storage", onStorage);
+  }, [resyncAfterExternalStorageChange]);
+
+  function openReplaceStep(kind: "generate" | "import") {
+    const pubkey = readStoredPubkeyHex();
+    if (!pubkey) {
+      setHasPersistedLocalKey(false);
+      setError("No stored local key found — refresh and try again.");
+      return;
+    }
+    setReplaceTargetPubkeyHex(pubkey);
+    setPendingReplace(kind);
+    setBackedUpCurrentKey(false);
+    setError(null);
+  }
+
   async function connectNip07() {
     setError(null);
     setBusy("nip07");
@@ -101,10 +170,7 @@ export function NostrIdentitySettings() {
       setError("Browser storage is not available");
       return false;
     }
-    const nsec =
-      (activeSigner?.kind === "local-key"
-        ? (activeSigner as LocalKeyNostrSigner).exportSecretNsec()
-        : null) ?? LocalKeyNostrSigner.exportPersistedNsec(globalThis.localStorage);
+    const nsec = LocalKeyNostrSigner.exportPersistedNsec(globalThis.localStorage);
     if (!nsec) {
       setError("No stored local key to export");
       return false;
@@ -124,15 +190,23 @@ export function NostrIdentitySettings() {
       setError("Acknowledge key-loss risk before storing a local key");
       return;
     }
-    if (hasPersistedLocalKey) {
+    const storedPubkeyNow = readStoredPubkeyHex();
+    if (storedPubkeyNow && !hasPersistedLocalKey) {
+      setHasPersistedLocalKey(true);
+    }
+    const replacingStoredKey = storedPubkeyNow != null;
+    if (replacingStoredKey) {
       if (pendingReplace !== "generate") {
-        setPendingReplace("generate");
-        setBackedUpCurrentKey(false);
-        setError(null);
+        openReplaceStep("generate");
         return;
       }
       if (!backedUpCurrentKey) {
         setError("Confirm you have backed up your current key before replacing it");
+        return;
+      }
+      if (!replaceTargetPubkeyHex) {
+        setError("Replace confirmation expired — start again.");
+        setPendingReplace(null);
         return;
       }
     }
@@ -142,12 +216,14 @@ export function NostrIdentitySettings() {
       const signer = LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
         persist: true,
         acknowledgedRisk: true,
-        replaceExisting: hasPersistedLocalKey,
+        replaceExisting: replacingStoredKey,
+        expectedExistingPubkey: replaceTargetPubkeyHex ?? undefined,
       });
       await syncActiveSigner(signer);
       setAckRisk(false);
       setBackedUpCurrentKey(false);
       setPendingReplace(null);
+      setReplaceTargetPubkeyHex(null);
       refreshPersistedKeyState();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Failed to create local key");
@@ -161,15 +237,23 @@ export function NostrIdentitySettings() {
       setError("Acknowledge key-loss risk before storing a local key");
       return;
     }
-    if (hasPersistedLocalKey) {
+    const storedPubkeyNow = readStoredPubkeyHex();
+    if (storedPubkeyNow && !hasPersistedLocalKey) {
+      setHasPersistedLocalKey(true);
+    }
+    const replacingStoredKey = storedPubkeyNow != null;
+    if (replacingStoredKey) {
       if (pendingReplace !== "import") {
-        setPendingReplace("import");
-        setBackedUpCurrentKey(false);
-        setError(null);
+        openReplaceStep("import");
         return;
       }
       if (!backedUpCurrentKey) {
         setError("Confirm you have backed up your current key before replacing it");
+        return;
+      }
+      if (!replaceTargetPubkeyHex) {
+        setError("Replace confirmation expired — start again.");
+        setPendingReplace(null);
         return;
       }
     }
@@ -180,13 +264,15 @@ export function NostrIdentitySettings() {
       const signer = LocalKeyNostrSigner.fromSecretKey(secret, {
         persist: true,
         acknowledgedRisk: true,
-        replaceExisting: hasPersistedLocalKey,
+        replaceExisting: replacingStoredKey,
+        expectedExistingPubkey: replaceTargetPubkeyHex ?? undefined,
       });
       await syncActiveSigner(signer);
       setImportNsec("");
       setAckRisk(false);
       setBackedUpCurrentKey(false);
       setPendingReplace(null);
+      setReplaceTargetPubkeyHex(null);
       refreshPersistedKeyState();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Invalid nsec");
@@ -231,7 +317,11 @@ export function NostrIdentitySettings() {
   async function exportLocalNsec() {
     if (!activeSigner || activeSigner.kind !== "local-key") return;
     const localSigner = activeSigner as LocalKeyNostrSigner;
-    const nsec = localSigner.exportSecretNsec();
+    const nsec =
+      typeof globalThis.localStorage !== "undefined" &&
+      LocalKeyNostrSigner.hasPersistedKey(globalThis.localStorage)
+        ? LocalKeyNostrSigner.exportPersistedNsec(globalThis.localStorage)
+        : localSigner.exportSecretNsec();
     if (!nsec) {
       setError("No local key loaded to export");
       return;
@@ -251,9 +341,15 @@ export function NostrIdentitySettings() {
     setError(null);
     setBusy("forget");
     try {
-      await localSigner.forgetStoredKey();
+      const expectedPubkey = readStoredPubkeyHex();
+      if (!expectedPubkey) {
+        setError("No stored local key to forget");
+        return;
+      }
+      await localSigner.forgetStoredKey({ expectedExistingPubkey: expectedPubkey });
       setShowForgetConfirm(false);
       setPendingReplace(null);
+      setReplaceTargetPubkeyHex(null);
       setBackedUpCurrentKey(false);
       await syncActiveSigner(null);
       refreshPersistedKeyState();
@@ -480,6 +576,7 @@ export function NostrIdentitySettings() {
                     variant="ghost"
                     onClick={() => {
                       setPendingReplace(null);
+                      setReplaceTargetPubkeyHex(null);
                       setBackedUpCurrentKey(false);
                       setError(null);
                     }}
@@ -503,6 +600,7 @@ export function NostrIdentitySettings() {
                   disabled={
                     busy != null ||
                     !backedUpCurrentKey ||
+                    !replaceTargetPubkeyHex ||
                     (pendingReplace === "import" && !importNsec.trim())
                   }
                   onClick={() =>
