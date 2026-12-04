@@ -1,10 +1,14 @@
 "use client";
 
+import { useAuth } from "@clerk/nextjs";
 import { useState } from "react";
 import { AgentDock } from "@/components/workspace/AgentDock";
 import { NoteRail } from "@/components/workspace/NoteRail";
 import { TopBar } from "@/components/workspace/TopBar";
-import { ServiceWorkerRegister } from "@/components/workspace/ServiceWorkerRegister";
+import {
+  ServiceWorkerCacheLifecycle,
+  ServiceWorkerRegister,
+} from "@/components/workspace/ServiceWorkerRegister";
 import { VaultModeProvider } from "@/components/workspace/VaultModeProvider";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +18,7 @@ import { cn } from "@/lib/utils";
  * screen — the side panes never grow into it.
  */
 export function WorkspaceShell({ children }: { children: React.ReactNode }) {
+  const { userId } = useAuth();
   const [isRailDocked, setIsRailDocked] = useState(true);
   const [isRailOverlayOpen, setIsRailOverlayOpen] = useState(false);
   const [isDockDocked, setIsDockDocked] = useState(true);
@@ -24,6 +29,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   return (
     <VaultModeProvider>
     <ServiceWorkerRegister />
+    <ServiceWorkerCacheLifecycle userId={userId ?? null} />
     <div className="flex h-full w-full flex-col overflow-hidden bg-background">
       <TopBar
         isRailDocked={isRailDocked}
