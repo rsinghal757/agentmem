@@ -80,7 +80,7 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 
 | Branch | Title | Status |
 |--------|-------|--------|
-| `cursor/docs-0xmem-phase0-4b0b` | docs: 0xMem Phase 0 research, architecture and ADRs | Pending open |
+| `cursor/docs-0xmem-phase0-4b0b` | docs: 0xMem Phase 0 research, architecture and ADRs | **#58** open |
 
 ## Research notes (verified / unverified)
 
