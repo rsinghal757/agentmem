@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { shouldIgnoreImportArchiveEntry, validateImportEntryPath } from "./safe-path";
+import {
+  isZipDirectoryEntry,
+  shouldIgnoreImportArchiveEntry,
+  validateImportEntryPath,
+} from "./safe-path";
 
 describe("validateImportEntryPath", () => {
   test("accepts relative markdown paths", () => {
@@ -28,6 +32,13 @@ describe("validateImportEntryPath", () => {
 
   test("rejects non-markdown", () => {
     expect(validateImportEntryPath("notes/image.png").ok).toBe(false);
+  });
+});
+
+describe("isZipDirectoryEntry", () => {
+  test("detects trailing slash paths", () => {
+    expect(isZipDirectoryEntry("notes/")).toBe(true);
+    expect(isZipDirectoryEntry("notes/idea.md")).toBe(false);
   });
 });
 

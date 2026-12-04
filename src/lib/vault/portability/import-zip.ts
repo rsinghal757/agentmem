@@ -11,6 +11,7 @@ import {
   VAULT_IMPORT_MAX_TOTAL_BYTES,
 } from "./limits";
 import {
+  isZipDirectoryEntry,
   shouldIgnoreImportArchiveEntry,
   validateImportEntryPath,
 } from "./safe-path";
@@ -22,60 +23,94 @@ export class VaultImportValidationError extends Error {
   }
 }
 
-export async function importMarkdownZipIntoVault(
-  userId: string,
-  storage: VaultStorage,
-  zipBytes: Uint8Array,
-): Promise<ImportMarkdownResult> {
-  const entries = unzipSync(zipBytes);
-  const markdownEntries = collectValidatedMarkdownEntries(entries);
-  return importMarkdownIntoVault(userId, storage, markdownEntries);
-}
+export type ZipEntryHeader = {
+  name: string;
+  originalSize: number;
+};
 
-function collectValidatedMarkdownEntries(archive: Unzipped): MarkdownImportEntry[] {
-  const paths = Object.keys(archive);
-  let totalBytes = 0;
-  const markdownEntries: MarkdownImportEntry[] = [];
+type ZipImportFilterState = {
+  markdownCount: number;
+  totalOriginalSize: number;
+};
 
-  for (const rawPath of paths) {
+export function createZipImportEntryFilter(state: ZipImportFilterState = {
+  markdownCount: 0,
+  totalOriginalSize: 0,
+}) {
+  return function filterZipEntryForImport(file: ZipEntryHeader): boolean {
+    const rawPath = file.name;
+
+    if (isZipDirectoryEntry(rawPath)) {
+      return false;
+    }
+
     if (shouldIgnoreImportArchiveEntry(rawPath)) {
-      continue;
+      return false;
     }
 
     const validated = validateImportEntryPath(rawPath);
     if (!validated.ok) {
       if (validated.reason === "not_markdown" && !rawPath.endsWith(".md")) {
-        continue;
+        return false;
       }
       throw new VaultImportValidationError(
         `Unsafe import path rejected: ${rawPath} (${validated.reason}).`,
       );
     }
 
-    const fileBytes = archive[rawPath];
-    if (fileBytes.byteLength > VAULT_IMPORT_MAX_FILE_BYTES) {
+    if (file.originalSize > VAULT_IMPORT_MAX_FILE_BYTES) {
       throw new VaultImportValidationError(
         `File exceeds size limit (${VAULT_IMPORT_MAX_FILE_BYTES} bytes): ${rawPath}`,
       );
     }
 
-    totalBytes += fileBytes.byteLength;
-    if (totalBytes > VAULT_IMPORT_MAX_TOTAL_BYTES) {
+    const nextCount = state.markdownCount + 1;
+    if (nextCount > VAULT_IMPORT_MAX_FILES) {
+      throw new VaultImportValidationError(
+        `Import exceeds file count limit (${VAULT_IMPORT_MAX_FILES}).`,
+      );
+    }
+
+    const nextTotal = state.totalOriginalSize + file.originalSize;
+    if (nextTotal > VAULT_IMPORT_MAX_TOTAL_BYTES) {
       throw new VaultImportValidationError(
         `Import exceeds total size limit (${VAULT_IMPORT_MAX_TOTAL_BYTES} bytes).`,
       );
     }
 
+    state.markdownCount = nextCount;
+    state.totalOriginalSize = nextTotal;
+    return true;
+  };
+}
+
+export function unzipMarkdownArchive(zipBytes: Uint8Array): Unzipped {
+  const filter = createZipImportEntryFilter();
+  return unzipSync(zipBytes, { filter });
+}
+
+export async function importMarkdownZipIntoVault(
+  userId: string,
+  storage: VaultStorage,
+  zipBytes: Uint8Array,
+): Promise<ImportMarkdownResult> {
+  const entries = unzipMarkdownArchive(zipBytes);
+  const markdownEntries = collectDecompressedMarkdownEntries(entries);
+  return importMarkdownIntoVault(userId, storage, markdownEntries);
+}
+
+function collectDecompressedMarkdownEntries(archive: Unzipped): MarkdownImportEntry[] {
+  const markdownEntries: MarkdownImportEntry[] = [];
+
+  for (const rawPath of Object.keys(archive)) {
+    const validated = validateImportEntryPath(rawPath);
+    if (!validated.ok) {
+      continue;
+    }
     markdownEntries.push({
       path: validated.vaultPath,
-      content: strFromU8(fileBytes),
+      content: strFromU8(archive[rawPath]),
     });
-
-    if (markdownEntries.length > VAULT_IMPORT_MAX_FILES) {
-      throw new VaultImportValidationError(
-        `Import exceeds file count limit (${VAULT_IMPORT_MAX_FILES}).`,
-      );
-    }
   }
 
   return markdownEntries;
@@ -101,7 +136,7 @@ async function collectFolderMarkdownEntries(files: FileList): Promise<MarkdownIm
     }
 
     const relativePath = file.webkitRelativePath || file.name;
-    if (shouldIgnoreImportArchiveEntry(relativePath)) {
+    if (isZipDirectoryEntry(relativePath) || shouldIgnoreImportArchiveEntry(relativePath)) {
       continue;
     }
 

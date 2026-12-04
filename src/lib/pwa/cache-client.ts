@@ -1,4 +1,6 @@
-import { AGENTMEM_CACHE_PREFIX, SW_MESSAGE_CLEAR_CACHES } from "./cache-policy";
+import { AGENTMEM_CACHE_PREFIX, PRECACHE_URLS, SW_MESSAGE_CLEAR_CACHES } from "./cache-policy";
+import { swCacheName } from "./sw-build-id";
+import { SW_BUILD_ID } from "./generated-sw-build-id";
 
 export function shouldClearSwCacheOnUserChange(
   previousUserId: string | null,
@@ -24,6 +26,12 @@ export async function clearAgentmemServiceWorkerCaches(): Promise<void> {
         .filter((key) => key.startsWith(AGENTMEM_CACHE_PREFIX))
         .map((key) => caches.delete(key)),
     );
+    try {
+      const cache = await caches.open(swCacheName(SW_BUILD_ID));
+      await cache.addAll([...PRECACHE_URLS]);
+    } catch {
+      // Best-effort repopulate user-agnostic shell when SW is not controlling the page.
+    }
   }
 
   if (!("serviceWorker" in navigator)) {

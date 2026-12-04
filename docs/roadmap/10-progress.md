@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-04 (PR 05 in progress on `dev`; PR 04 merged #60 → `dev` at `3bc088ce`)
+**Last updated**: 2026-12-04 (PR 05 in progress; PR 12 merged #62 → `dev`; PR 04 merged #60 → `dev` at `3bc088ce`)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -16,7 +16,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | 1 Modular foundations | **In progress** | PR 02 merged (#59); PR 03 merged to `dev` (#61) |
 | 2 Local-first workspace | **In progress** | PR 04 merged (#60); PR 05 — offline shell + Markdown ZIP import/export |
 | 3 Nostr sync | Not started | |
-| 4 Chutes inference | Researching | API catalog verified |
+| 4 Chutes inference | **In progress** | PR 12 merged (#62) — Chutes provider, catalogue, consent, settings UI; migration `0003_user_inference_settings` |
 | 5 Local agent | Not started | |
 | 6 Product & migration | Not started | |
 | 7–8 Post-MVP | Not started | |
@@ -29,7 +29,7 @@ Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 |---------|------|----------------|
 | `bun run typecheck` | 0 | Clean |
 | `bun run lint` | 0 | Clean |
-| `bun test` | 0 | 51+ tests (vault/chat contracts, identity, inference registry) |
+| `bun test` | 0 | 60+ tests (vault/chat contracts, identity, inference registry + Chutes/consent) |
 | `bun run build` | 0 | Pass after PR #59 Clerk layout split (`force-dynamic` / client providers) |
 
 Build without Clerk keys was fixed in PR #59; CI supplies test keys via workflow.
@@ -59,7 +59,7 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 |------|-------|------------|
 | Clerk keys for `next build` | Eng | GH secrets or dynamic rendering |
 | Encryption design review | Rohit | Before PR 08 merge |
-| CORS on Chutes from browser | Eng | Test in PR 12; local gateway fallback |
+| CORS on Chutes from browser | Eng | Hosted mode uses server route; local gateway fallback if needed |
 
 ## Open questions for Rohit
 

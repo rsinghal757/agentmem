@@ -31,7 +31,7 @@ describe("Obsidian ZIP export/import", () => {
     await storage.write(USER, "concepts/beta.md", "# Beta body");
 
     const source = createStorageVaultMarkdownSource(USER, storage);
-    const zipBytes = await buildObsidianVaultZip(source);
+    const { zipBytes } = await buildObsidianVaultZip(source);
 
     const empty = new InMemoryVaultStorage();
     const result = await importMarkdownZipIntoVault(USER, empty, zipBytes);
@@ -79,5 +79,18 @@ describe("Obsidian ZIP export/import", () => {
 
     expect(result.conflicted).toBe(1);
     expect(await local.read(USER, "x (hosted copy).md")).toBe("incoming");
+  });
+
+  test("reports omitted paths when listed notes fail to read", async () => {
+    const source = {
+      listMarkdownPaths: async () => ["ok.md", "missing.md"],
+      readContent: async (path: string) => (path === "ok.md" ? "content" : null),
+    };
+    const result = await buildObsidianVaultZip(source);
+    expect(result.exportedCount).toBe(1);
+    expect(result.omittedPaths).toEqual(["missing.md"]);
+    const unzipped = unzipSync(result.zipBytes);
+    expect(unzipped["ok.md"]).toBeDefined();
+    expect(unzipped["missing.md"]).toBeUndefined();
   });
 });

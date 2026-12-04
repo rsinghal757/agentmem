@@ -50,6 +50,12 @@ const IGNORED_IMPORT_SEGMENTS = new Set([
   ".agentmem",
 ]);
 
+/** ZIP directory entries (trailing `/`) must not be normalized into `.md` notes. */
+export function isZipDirectoryEntry(rawPath: string): boolean {
+  const normalized = rawPath.replace(/\\/g, "/").trim();
+  return normalized.endsWith("/");
+}
+
 /** True when an archive entry should be skipped (OS metadata, tool folders). */
 export function shouldIgnoreImportArchiveEntry(rawPath: string): boolean {
   const normalized = rawPath.replace(/\\/g, "/");

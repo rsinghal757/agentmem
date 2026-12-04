@@ -20,6 +20,7 @@ import {
 } from "@/lib/vault/client/vault-markdown-sources";
 import {
   buildObsidianVaultZip,
+  formatVaultZipExportMessage,
   vaultZipDownloadFilename,
 } from "@/lib/vault/portability/export-vault-zip";
 import { downloadBytes } from "@/lib/vault/portability/download";
@@ -63,9 +64,9 @@ export function VaultModeIndicator() {
         mode === "local"
           ? createLocalVaultMarkdownSource(userId)
           : createHostedVaultMarkdownSource();
-      const zipBytes = await buildObsidianVaultZip(source);
-      downloadBytes(zipBytes, vaultZipDownloadFilename(), "application/zip");
-      setImportMessage(`Exported ${zipBytes.byteLength.toLocaleString()} bytes as Markdown ZIP.`);
+      const exportResult = await buildObsidianVaultZip(source);
+      downloadBytes(exportResult.zipBytes, vaultZipDownloadFilename(), "application/zip");
+      setImportMessage(formatVaultZipExportMessage(exportResult));
     } catch (error) {
       setImportMessage(error instanceof Error ? error.message : "Export failed.");
     } finally {

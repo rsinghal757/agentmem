@@ -17,9 +17,7 @@ const CACHE_NAME = buildSwCacheName(SW_BUILD_ID);
 const sw = self as unknown as ServiceWorkerGlobalScope;
 
 sw.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll([...PRECACHE_URLS])),
-  );
+  event.waitUntil(precacheShellAssets());
   void sw.skipWaiting();
 });
 
@@ -62,11 +60,26 @@ sw.addEventListener("fetch", (event) => {
   }
 });
 
+async function precacheShellAssets(): Promise<void> {
+  const cache = await caches.open(CACHE_NAME);
+  await cache.addAll([...PRECACHE_URLS]);
+}
+
 async function clearAllAgentmemCaches(): Promise<void> {
   const keys = await caches.keys();
   await Promise.all(
     keys.filter((key) => key.startsWith(AGENTMEM_CACHE_PREFIX)).map((key) => caches.delete(key)),
   );
+  await precacheShellAssets();
+}
+
+async function storeInCacheBestEffort(request: Request, response: Response): Promise<void> {
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.put(request, response.clone());
+  } catch {
+    // Quota or other Cache Storage errors must not fail the network response.
+  }
 }
 
 async function cacheFirstStatic(request: Request) {
@@ -76,8 +89,7 @@ async function cacheFirstStatic(request: Request) {
   }
   const response = await fetch(request);
   if (shouldStoreStaticAssetResponse(response)) {
-    const cache = await caches.open(CACHE_NAME);
-    await cache.put(request, response.clone());
+    await storeInCacheBestEffort(request, response);
   }
   return response;
 }

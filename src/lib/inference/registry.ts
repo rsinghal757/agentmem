@@ -19,6 +19,10 @@ class DefaultInferenceProviderRegistry implements InferenceProviderRegistry {
     return [...this.providers.values()];
   }
 
+  listAvailableProviders(): InferenceProvider[] {
+    return this.listProviders().filter((provider) => provider.isAvailable());
+  }
+
   getProvider(providerId?: string): InferenceProvider {
     const resolved = providerId ?? this.getDefaultProviderId();
     const provider = this.providers.get(resolved);
