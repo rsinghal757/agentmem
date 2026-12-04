@@ -4,6 +4,8 @@ import { EncryptedVaultStorage } from "@/lib/crypto/encrypted-vault-storage";
 import { VaultKeySession, resetVaultKeySessionForTests } from "@/lib/crypto/vault-session";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { listRecentVaultNotes } from "./recent-notes";
+import { buildVaultGraph } from "@/lib/vault/graph";
+import { vaultSearch } from "@/lib/vault/search";
 
 const USER = "recent-decorator-user";
 
@@ -56,5 +58,27 @@ describe("listRecentVaultNotes with EncryptedVaultStorage", () => {
 
     const recent = await listRecentVaultNotes(USER, storage, 10);
     expect(recent[0]?.path).toBe("older.md");
+  });
+
+  test("locked session still lists legacy plaintext and encrypted placeholders", async () => {
+    await inner.write(USER, "legacy.md", "# Legacy readable\n\nStill visible");
+    await session.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
+    await storage.write(USER, "locked.md", "# Secret\n\nEncrypted body");
+    session.lock();
+
+    const recent = await listRecentVaultNotes(USER, storage, 10);
+    expect(recent.length).toBe(2);
+    const legacy = recent.find((n) => n.path === "legacy.md");
+    const locked = recent.find((n) => n.path === "locked.md");
+    expect(legacy?.excerpt).toContain("Still visible");
+    expect(legacy?.encrypted).toBeUndefined();
+    expect(locked?.encrypted).toBe(true);
+    expect(locked?.excerpt).toBe("");
+
+    const graph = await buildVaultGraph(USER, storage);
+    expect(graph.nodes.length).toBe(2);
+
+    const search = await vaultSearch(USER, "visible", "fulltext", 5, storage);
+    expect(search.some((r) => r.path === "legacy.md")).toBe(true);
   });
 });

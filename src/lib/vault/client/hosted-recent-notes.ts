@@ -1,3 +1,4 @@
+import { buildRecentNoteExcerpt, lockedRecentNotePlaceholder } from "./recent-notes";
 import type { RecentNote } from "./recent-notes";
 import type { parseFrontmatter } from "@/lib/vault/markdown";
 
@@ -19,27 +20,8 @@ export type HostedRecentNoteWire = {
   wordCount?: number;
 };
 
-function lockedRecentPlaceholder(row: HostedRecentNoteWire): RecentNote {
-  const fallbackTitle =
-    row.path.split("/").pop()?.replace(/\.md$/, "") || row.path;
-  return {
-    path: row.path,
-    title: fallbackTitle,
-    type: null,
-    tags: [],
-    excerpt: "",
-    wordCount: 0,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function excerptFromContent(content: string): string {
-  return content
-    .replace(/^#{1,6}\s+.*$/gm, "")
-    .replace(/[*_`>#[\]]/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 150);
+function lockedHostedPlaceholder(row: HostedRecentNoteWire): RecentNote {
+  return lockedRecentNotePlaceholder(row.path, row.updatedAt);
 }
 
 /** Enrich ciphertext-only recent rows using decrypted reads when the vault session is unlocked. */
@@ -64,7 +46,7 @@ export async function enrichHostedRecentNotes(
         };
       }
       if (!options.vaultUnlocked) {
-        return lockedRecentPlaceholder(row);
+        return lockedHostedPlaceholder(row);
       }
       const read = await options.readDecrypted(row.path);
       return {
@@ -75,7 +57,7 @@ export async function enrichHostedRecentNotes(
           row.path,
         type: read.frontmatter?.type ?? null,
         tags: read.frontmatter?.tags ?? [],
-        excerpt: excerptFromContent(read.content),
+        excerpt: buildRecentNoteExcerpt(read.content),
         wordCount: read.wordCount,
         updatedAt: row.updatedAt ?? read.frontmatter?.updated ?? null,
       };

@@ -1,5 +1,6 @@
 import type { VaultStorage } from "@/types/vault";
 import { countWords, extractBody, parseFrontmatter } from "@/lib/vault/markdown";
+import { readVaultNoteForAggregate } from "@/lib/vault/safe-vault-read";
 
 type VaultStorageWithUpdatedAt = VaultStorage & {
   listWithUpdatedAt(userId: string): Promise<{ path: string; updatedAt: number }[]>;
@@ -18,17 +19,36 @@ export type RecentNote = {
   excerpt: string;
   wordCount: number;
   updatedAt: string | null;
+  /** Set when ciphertext exists but the vault session is locked (no excerpt). */
+  encrypted?: boolean;
 };
 
 const EXCERPT_LENGTH = 150;
 
-function buildExcerpt(content: string): string {
+export function buildRecentNoteExcerpt(content: string): string {
   return extractBody(content)
     .replace(/^#{1,6}\s+.*$/gm, "")
     .replace(/[*_`>#[\]]/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, EXCERPT_LENGTH);
+}
+
+export function lockedRecentNotePlaceholder(
+  path: string,
+  updatedAt: string | null,
+): RecentNote {
+  const fallbackTitle = path.split("/").pop()?.replace(/\.md$/, "") || path;
+  return {
+    path,
+    title: fallbackTitle,
+    type: null,
+    tags: [],
+    excerpt: "",
+    wordCount: 0,
+    updatedAt,
+    encrypted: true,
+  };
 }
 
 function noteFromContent(
@@ -51,7 +71,7 @@ function noteFromContent(
     title: frontmatter?.title || fallbackTitle,
     type: frontmatter?.type || null,
     tags: frontmatter?.tags || [],
-    excerpt: buildExcerpt(content),
+    excerpt: buildRecentNoteExcerpt(content),
     wordCount: countWords(content),
     updatedAt: updatedIso,
   };
@@ -71,11 +91,14 @@ export async function listRecentVaultNotes(
 
     for (const row of rows) {
       if (!row.path.endsWith(".md")) continue;
-      const content = await storage.read(userId, row.path);
-      if (!content) continue;
-      notes.push(
-        noteFromContent(row.path, content, new Date(row.updatedAt)),
-      );
+      const updatedIso = new Date(row.updatedAt).toISOString();
+      const read = await readVaultNoteForAggregate(storage, userId, row.path);
+      if (read.kind === "missing") continue;
+      if (read.kind === "encrypted_locked") {
+        notes.push(lockedRecentNotePlaceholder(row.path, updatedIso));
+        continue;
+      }
+      notes.push(noteFromContent(row.path, read.content, new Date(row.updatedAt)));
     }
 
     notes.sort((a, b) => {
@@ -91,11 +114,15 @@ export async function listRecentVaultNotes(
   const notes: RecentNote[] = [];
 
   for (const path of mdFiles) {
-    const content = await storage.read(userId, path);
-    if (!content) continue;
-    const fm = parseFrontmatter(content);
+    const read = await readVaultNoteForAggregate(storage, userId, path);
+    if (read.kind === "missing") continue;
+    if (read.kind === "encrypted_locked") {
+      notes.push(lockedRecentNotePlaceholder(path, null));
+      continue;
+    }
+    const fm = parseFrontmatter(read.content);
     const updatedAt = fm?.updated ? new Date(fm.updated) : null;
-    notes.push(noteFromContent(path, content, updatedAt));
+    notes.push(noteFromContent(path, read.content, updatedAt));
   }
 
   notes.sort((a, b) => {

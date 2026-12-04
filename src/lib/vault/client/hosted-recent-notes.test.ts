@@ -51,6 +51,7 @@ describe("enrichHostedRecentNotes", () => {
     expect(notes[0]?.title).toBe("Real Title");
     expect(notes[0]?.tags).toEqual(["x"]);
     expect(notes[0]?.excerpt).toContain("Hello");
+    expect(notes[0]?.excerpt).not.toContain("Real Title");
     expect(notes[0]?.wordCount).toBe(3);
   });
 });

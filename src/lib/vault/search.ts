@@ -1,5 +1,6 @@
 import type { VaultSearchResult, VaultStorage } from "@/types/vault";
 import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
+import { readVaultNoteForAggregate } from "@/lib/vault/safe-vault-read";
 import { VaultServerEncryptedNoteError } from "@/lib/vault/server/vault-encryption-errors";
 import { parseFrontmatter, extractBody } from "./markdown";
 
@@ -53,9 +54,11 @@ async function fulltextSearch(
   const queryTerms = queryLower.split(/\s+/).filter((t) => t.length > 0);
 
   for (const filePath of mdFiles) {
-    let content: string | null;
+    let content: string | null = null;
     try {
-      content = await storage.read(userId, filePath);
+      const read = await readVaultNoteForAggregate(storage, userId, filePath);
+      if (read.kind === "encrypted_locked" || read.kind === "missing") continue;
+      content = read.content;
     } catch (error) {
       if (error instanceof VaultServerEncryptedNoteError) continue;
       throw error;
