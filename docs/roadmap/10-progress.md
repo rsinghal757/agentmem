@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-04 (`dev` at `cde80e84` after PR 07 #63; PR 15 rebased on `dev` via merge)
+**Last updated**: 2026-12-04 (`dev` at `2e6fbdc` after PR 13 #67; PR 15 branch merged `dev`)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -17,7 +17,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | 2 Local-first workspace | **In progress** | PR 04 (#60); PR 05 (#64); **PR 15** incremental search index + local embeddings |
 | 3 Nostr sync | **In progress** | PR 07 merged to `dev` (#63) — `0004_nostr_identity` |
 | 4 Chutes inference | **In progress** | PR 12 merged (#62); migration `0003_user_inference_settings` |
-| 5 Local agent | Not started | |
+| 5 Local agent | **In progress** | PR 13 merged (#67) — client-side vault tool execution |
 | 6 Product & migration | Not started | |
 | 7–8 Post-MVP | Not started | |
 
@@ -29,7 +29,7 @@ Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 |---------|------|----------------|
 | `bun run typecheck` | 0 | Clean (post PR 15 merge with `dev`) |
 | `bun run lint` | 0 | Clean |
-| `bun test` | 0 | **237** pass, 0 fail (51 files) |
+| `bun test` | 0 | See latest PR 15 branch run |
 | `bun run build` | 0 | Clean |
 
 Build without Clerk keys was fixed in PR #59; CI supplies test keys via workflow.
@@ -73,9 +73,9 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 
 ## Next actions
 
-1. Land **PR 15** (#65) on `dev` after merge with PR 07 (`0004`) + migration `0005_vault_search_index`.
-2. Land **PR 06** (#66) as `0006_note_identity_and_revisions` (renumbered after 0005).
-3. Continue Phase 2 polish and PR 08+ encryption track.
+1. Land **PR 15** (#65) on `dev` with migration `0005_vault_search_index`.
+2. Land **PR 06** (#66) as `0006_note_identity_and_revisions`.
+3. Continue PR 08+ encryption per `00b-implementation-plan.md`; PR 14 permissions.
 
 ## Open PRs
 

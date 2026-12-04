@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isVaultListSwrKey } from "./revalidate-vault-swr";
+import { isVaultListSwrKey, vaultFileSwrKey } from "./revalidate-vault-swr";
 
 describe("isVaultListSwrKey", () => {
   const cacheKey = "local:user_abc";
@@ -17,5 +17,15 @@ describe("isVaultListSwrKey", () => {
     expect(isVaultListSwrKey(["vault-files", "local:other", "", true], cacheKey)).toBe(false);
     expect(isVaultListSwrKey(["vault-file", cacheKey, "note.md"], cacheKey)).toBe(false);
     expect(isVaultListSwrKey("vault-files", cacheKey)).toBe(false);
+  });
+});
+
+describe("vaultFileSwrKey", () => {
+  test("normalizes markdown paths for useVaultFile", () => {
+    expect(vaultFileSwrKey("local:user", "concepts/foo.md")).toEqual([
+      "vault-file",
+      "local:user",
+      "concepts/foo.md",
+    ]);
   });
 });

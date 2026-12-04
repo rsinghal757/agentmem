@@ -7,9 +7,9 @@ export function isLocalVaultFeatureEnabled(): boolean {
   return process.env.NEXT_PUBLIC_ENABLE_LOCAL_VAULT === "true";
 }
 
-/** Shown when local vault is active — agent tools still use hosted Postgres (PR 13). */
+/** Shown when local vault is active — agent tools run in the browser against IndexedDB. */
 export const LOCAL_VAULT_AGENT_NOTICE =
-  "The agent still reads and writes your hosted vault until local agent tools ship. Chat edits may not match the note on screen.";
+  "Agent vault tools run locally in this browser. Chat edits apply to your on-screen local vault; remote inference still sends tool outputs to the model.";
 
 function persistenceStorage(): Storage | null {
   if (typeof globalThis === "undefined") {

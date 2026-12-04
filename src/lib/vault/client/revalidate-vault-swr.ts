@@ -1,7 +1,12 @@
 import { mutate } from "swr";
+import { normalizeVaultPath } from "@/lib/vault/paths";
 
 /** SWR key prefixes that list or summarize vault notes for the active cache segment. */
 const VAULT_LIST_SWR_PREFIXES = ["vault-files", "vault-recent", "vault-graph"] as const;
+
+export function vaultFileSwrKey(vaultCacheKey: string, filePath: string) {
+  return ["vault-file", vaultCacheKey, normalizeVaultPath(filePath)] as const;
+}
 
 export function isVaultListSwrKey(key: unknown, vaultCacheKey: string): boolean {
   if (!Array.isArray(key) || key.length < 2) {
@@ -21,4 +26,29 @@ export async function revalidateVaultListCaches(vaultCacheKey: string): Promise<
     undefined,
     { revalidate: true },
   );
+}
+
+export async function revalidateVaultFileCaches(
+  vaultCacheKey: string,
+  paths: string[],
+): Promise<void> {
+  const uniquePaths = [
+    ...new Set(paths.map((path) => normalizeVaultPath(path))),
+  ];
+  await Promise.all(
+    uniquePaths.map((path) =>
+      mutate(vaultFileSwrKey(vaultCacheKey, path), undefined, {
+        revalidate: true,
+      }),
+    ),
+  );
+}
+
+/** Refresh open note content and list/graph summaries after agent tool mutations. */
+export async function revalidateVaultCachesForPaths(
+  vaultCacheKey: string,
+  paths: string[],
+): Promise<void> {
+  await revalidateVaultFileCaches(vaultCacheKey, paths);
+  await revalidateVaultListCaches(vaultCacheKey);
 }
