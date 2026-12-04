@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { vaultSearch } from "@/lib/vault/search";
+import { getVaultStorage } from "@/lib/vault/storage";
 import { requireUserId } from "@/lib/auth";
 
 /** GET /api/vault/search?q=query&mode=fulltext&limit=5 */
@@ -24,7 +25,13 @@ export async function GET(request: Request) {
   }
 
   try {
-    const results = await vaultSearch(userId, query, mode, limit);
+    const results = await vaultSearch(
+      userId,
+      query,
+      mode,
+      limit,
+      getVaultStorage(),
+    );
     return NextResponse.json({ results, count: results.length });
   } catch (error) {
     console.error("[Vault Search] Error:", error);

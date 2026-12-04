@@ -1,19 +1,19 @@
 "use client";
 
 import useSWR from "swr";
-
-const fetcher = (url: string) => fetch(url).then((r) => r.json());
+import { useVaultClient } from "@/hooks/useVaultClient";
+import {
+  vaultClientListFiles,
+  vaultClientReadFile,
+} from "@/lib/vault/client/vault-client";
 
 /** Hook to list vault files */
 export function useVaultFiles(directory: string = "", recursive: boolean = true) {
-  const params = new URLSearchParams({
-    path: directory,
-    recursive: String(recursive),
-  });
+  const { mode, userId, vaultCacheKey } = useVaultClient();
 
   const { data, error, isLoading, mutate } = useSWR(
-    `/api/vault/files?${params}`,
-    fetcher,
+    userId ? ["vault-files", vaultCacheKey, directory, recursive] : null,
+    () => vaultClientListFiles(mode, userId!, directory, recursive),
     { refreshInterval: 5000 },
   );
 
@@ -28,16 +28,11 @@ export function useVaultFiles(directory: string = "", recursive: boolean = true)
 
 /** Hook to read a specific vault file */
 export function useVaultFile(path: string | null) {
+  const { mode, userId, vaultCacheKey } = useVaultClient();
+
   const { data, error, isLoading, mutate } = useSWR(
-    path ? ["/api/vault/files", path] : null,
-    path
-      ? () =>
-          fetch("/api/vault/files", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ path }),
-          }).then((r) => r.json())
-      : null,
+    userId && path ? ["vault-file", vaultCacheKey, path] : null,
+    () => vaultClientReadFile(mode, userId!, path!),
   );
 
   return {

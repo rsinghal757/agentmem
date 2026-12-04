@@ -6,6 +6,7 @@ import { useState } from "react";
 import { ArrowRight, CalendarDays, Loader2, PenLine, Plus, Share2 } from "lucide-react";
 import { useRecentNotes } from "@/hooks/useRecentNotes";
 import { useCreateNote } from "@/hooks/useCreateNote";
+import { useVaultClient } from "@/hooks/useVaultClient";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getTodayDate } from "@/lib/utils";
@@ -36,6 +37,7 @@ export function Desk() {
   const router = useRouter();
   const { notes, isLoading, refresh } = useRecentNotes(9);
   const { create, isCreating, error: createError } = useCreateNote();
+  const { readFile, writeFile } = useVaultClient();
   const [newNotePath, setNewNotePath] = useState("");
   const [isOpeningJournal, setIsOpeningJournal] = useState(false);
 
@@ -52,21 +54,13 @@ export function Desk() {
     setIsOpeningJournal(true);
 
     try {
-      const existing = await fetch("/api/vault/files", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: journalPath }),
-      });
-
-      if (!existing.ok) {
-        await fetch("/api/vault/files", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            path: journalPath,
-            content: `---\ntitle: ${today}\ntype: daily\ntags: []\n---\n\n# ${readableDate}\n\n`,
-          }),
-        });
+      try {
+        await readFile(journalPath);
+      } catch {
+        await writeFile(
+          journalPath,
+          `---\ntitle: ${today}\ntype: daily\ntags: []\n---\n\n# ${readableDate}\n\n`,
+        );
         await refresh();
       }
 

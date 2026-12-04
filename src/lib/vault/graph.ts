@@ -1,12 +1,11 @@
 import type { GraphNode, GraphEdge, VaultGraph, VaultStorage } from "@/types/vault";
-import { getVaultStorage } from "./storage";
 import { parseFrontmatter, extractWikilinks } from "./markdown";
 import { resolveVaultLinkTarget } from "./links";
 
 /** Build a graph from all vault files for a user */
 export async function buildVaultGraph(
   userId: string,
-  storage: VaultStorage = getVaultStorage(),
+  storage: VaultStorage,
 ): Promise<VaultGraph> {
   const allFiles = await storage.list(userId, "", true);
   const mdFiles = allFiles.filter((f) => f.endsWith(".md"));
@@ -54,7 +53,7 @@ export async function buildVaultGraph(
 export async function getBacklinks(
   userId: string,
   targetPath: string,
-  storage: VaultStorage = getVaultStorage(),
+  storage: VaultStorage,
 ): Promise<{ path: string; title: string | null }[]> {
   const allFiles = await storage.list(userId, "", true);
   const mdFiles = allFiles.filter((f) => f.endsWith(".md"));

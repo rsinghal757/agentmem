@@ -3,11 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useVaultFiles } from "@/hooks/useVaultFiles";
+import { useVaultClient } from "@/hooks/useVaultClient";
 
 /** Create a markdown note from a path and open it. */
 export function useCreateNote() {
   const router = useRouter();
   const { refresh } = useVaultFiles("", true);
+  const { writeFile } = useVaultClient();
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -27,18 +29,7 @@ export function useCreateNote() {
     setIsCreating(true);
 
     try {
-      const response = await fetch("/api/vault/files", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path, content: `# ${title}\n\n` }),
-      });
-
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data?.error || "Could not create that note.");
-      }
-
-      const data = await response.json();
+      const data = await writeFile(path, `# ${title}\n\n`);
       await refresh();
       router.push(`/vault/${data.path}`);
       return true;

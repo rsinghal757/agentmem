@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Clock, FileQuestion, Link2, Pencil, Tag } from "lucide-react";
 import { useVaultFile, useVaultFiles } from "@/hooks/useVaultFiles";
+import { useVaultClient } from "@/hooks/useVaultClient";
 import { MarkdownContent } from "@/components/shared/MarkdownContent";
 import {
   EditorRibbon,
@@ -42,6 +43,7 @@ export function NoteDocument({ path }: NoteDocumentProps) {
   const { content, frontmatter, wikilinks, wordCount, isLoading, error, refresh } =
     useVaultFile(path);
   const { files, refresh: refreshFiles } = useVaultFiles("", true);
+  const { writeFile } = useVaultClient();
 
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const [visualHtml, setVisualHtml] = useState("");
@@ -134,19 +136,7 @@ export function NoteDocument({ path }: NoteDocumentProps) {
     try {
       const nextBody = toMarkdown(visualHtml);
 
-      const response = await fetch("/api/vault/files", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          path,
-          content: serializeNoteContent(frontmatterBlock, nextBody),
-        }),
-      });
-
-      if (!response.ok) {
-        const data = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(data.error || "Could not save this note.");
-      }
+      await writeFile(path, serializeNoteContent(frontmatterBlock, nextBody));
 
       setEditingPath(null);
       await Promise.all([refresh(), refreshFiles()]);
