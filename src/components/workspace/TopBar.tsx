@@ -7,6 +7,7 @@ import { SignedIn, SignedOut, SignInButton, UserButton } from "@clerk/nextjs";
 import { BrandMark } from "@/components/workspace/BrandMark";
 import { ThemeToggle } from "@/components/workspace/ThemeToggle";
 import { VaultModeIndicator } from "@/components/workspace/VaultModeIndicator";
+import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -124,7 +125,7 @@ export function TopBar({
 
       <div className="flex shrink-0 items-center gap-1">
         <SignedIn>
-          <VaultModeIndicator />
+          {isLocalVaultFeatureEnabled() ? <VaultModeIndicator /> : null}
         </SignedIn>
         <ThemeToggle />
 

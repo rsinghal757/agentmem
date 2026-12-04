@@ -8,6 +8,7 @@ import {
 
 describe("vault persistence mode", () => {
   const originalLocalStorage = globalThis.localStorage;
+  const originalFlag = process.env.NEXT_PUBLIC_ENABLE_LOCAL_VAULT;
 
   beforeEach(() => {
     const store = new Map<string, string>();
@@ -26,6 +27,7 @@ describe("vault persistence mode", () => {
       value: mockStorage,
     });
     mockStorage.clear();
+    process.env.NEXT_PUBLIC_ENABLE_LOCAL_VAULT = "true";
   });
 
   afterEach(() => {
@@ -33,13 +35,24 @@ describe("vault persistence mode", () => {
       configurable: true,
       value: originalLocalStorage,
     });
+    if (originalFlag === undefined) {
+      delete process.env.NEXT_PUBLIC_ENABLE_LOCAL_VAULT;
+    } else {
+      process.env.NEXT_PUBLIC_ENABLE_LOCAL_VAULT = originalFlag;
+    }
   });
 
   test("defaults to hosted when unset", () => {
     expect(readVaultPersistenceMode()).toBe("hosted");
   });
 
-  test("persists local mode", () => {
+  test("forces hosted when feature flag is off even if localStorage is local", () => {
+    process.env.NEXT_PUBLIC_ENABLE_LOCAL_VAULT = "";
+    globalThis.localStorage.setItem(VAULT_PERSISTENCE_MODE_KEY, "local");
+    expect(readVaultPersistenceMode()).toBe("hosted");
+  });
+
+  test("persists local mode when flag is on", () => {
     writeVaultPersistenceMode("local");
     expect(globalThis.localStorage.getItem(VAULT_PERSISTENCE_MODE_KEY)).toBe("local");
     expect(readVaultPersistenceMode()).toBe("local");

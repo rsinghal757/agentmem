@@ -6,6 +6,7 @@ import { useVaultMode } from "@/components/workspace/VaultModeProvider";
 import { importHostedVaultIntoLocal } from "@/lib/vault/client/import-from-hosted";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import {
+  LOCAL_VAULT_AGENT_NOTICE,
   vaultModeLabel,
   type VaultPersistenceMode,
 } from "@/lib/vault/client/mode";
@@ -98,6 +99,12 @@ export function VaultModeIndicator() {
                 onSelect={() => chooseMode("local")}
               />
             </div>
+
+            {mode === "local" ? (
+              <p className="mt-3 rounded-md border border-border bg-[var(--paper)]/80 px-2.5 py-2 text-[11px] leading-snug text-[var(--text-faint)]">
+                {LOCAL_VAULT_AGENT_NOTICE}
+              </p>
+            ) : null}
 
             {mode === "local" ? (
               <div className="mt-3 border-t border-border pt-3">

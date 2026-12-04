@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useAuth } from "@clerk/nextjs";
 import {
+  isLocalVaultFeatureEnabled,
   readVaultPersistenceMode,
   writeVaultPersistenceMode,
   type VaultPersistenceMode,
@@ -32,6 +33,10 @@ export function VaultModeProvider({ children }: { children: ReactNode }) {
   );
 
   const setMode = useCallback((next: VaultPersistenceMode) => {
+    if (!isLocalVaultFeatureEnabled()) {
+      setModeState("hosted");
+      return;
+    }
     writeVaultPersistenceMode(next);
     setModeState(next);
   }, []);
