@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { useVaultMode } from "@/components/workspace/VaultModeProvider";
+import { useVaultMode } from "@/lib/vault/client/vault-mode-context";
 import {
   vaultClientDeleteFile,
   vaultClientListFiles,

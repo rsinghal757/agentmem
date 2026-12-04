@@ -4,9 +4,10 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useVaultFiles } from "@/hooks/useVaultFiles";
 import { useVaultClient } from "@/hooks/useVaultClient";
+import { buildOfflineVaultHref } from "@/lib/vault/links";
 
 /** Create a markdown note from a path and open it. */
-export function useCreateNote() {
+export function useCreateNote(options?: { offlineMode?: boolean }) {
   const router = useRouter();
   const { refresh } = useVaultFiles("", true);
   const { writeFile } = useVaultClient();
@@ -31,7 +32,11 @@ export function useCreateNote() {
     try {
       const data = await writeFile(path, `# ${title}\n\n`);
       await refresh();
-      router.push(`/vault/${data.path}`);
+      router.push(
+        options?.offlineMode
+          ? buildOfflineVaultHref(data.path)
+          : `/vault/${data.path}`,
+      );
       return true;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not create that note.");

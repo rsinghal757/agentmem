@@ -4,6 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ChevronRight, FileText } from "lucide-react";
+import {
+  activeVaultPathFromPathname,
+  buildOfflineVaultHref,
+  buildVaultHref,
+} from "@/lib/vault/links";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -59,11 +64,15 @@ function Folder({
   depth,
   activePath,
   forceOpen,
+  routePrefix,
+  offlineQueryLinks,
 }: {
   node: TreeNode;
   depth: number;
   activePath?: string;
   forceOpen: boolean;
+  routePrefix: string;
+  offlineQueryLinks: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(true);
   const open = forceOpen || isOpen;
@@ -92,6 +101,8 @@ function Folder({
               depth={depth + 1}
               activePath={activePath}
               forceOpen={forceOpen}
+              routePrefix={routePrefix}
+              offlineQueryLinks={offlineQueryLinks}
             />
           ))}
         </div>
@@ -105,21 +116,36 @@ function TreeItem({
   depth,
   activePath,
   forceOpen,
+  routePrefix,
+  offlineQueryLinks,
 }: {
   node: TreeNode;
   depth: number;
   activePath?: string;
   forceOpen: boolean;
+  routePrefix: string;
+  offlineQueryLinks: boolean;
 }) {
   if (node.isDirectory) {
-    return <Folder node={node} depth={depth} activePath={activePath} forceOpen={forceOpen} />;
+    return (
+      <Folder
+        node={node}
+        depth={depth}
+        activePath={activePath}
+        forceOpen={forceOpen}
+        routePrefix={routePrefix}
+        offlineQueryLinks={offlineQueryLinks}
+      />
+    );
   }
 
   const isActive = activePath === node.path;
 
   return (
     <Link
-      href={`/vault/${node.path}`}
+      href={
+        offlineQueryLinks ? buildOfflineVaultHref(node.path) : buildVaultHref(node.path, { routePrefix })
+      }
       aria-current={isActive ? "page" : undefined}
       className={cn(
         "sq-control focus-ring flex h-7 items-center gap-2 pr-2 text-[13px] outline-none",
@@ -142,15 +168,19 @@ export function VaultTree({
   files,
   isLoading,
   query,
+  routePrefix = "/vault",
+  offlineQueryLinks = false,
+  activePath: activePathOverride,
 }: {
   files: string[];
   isLoading: boolean;
   query: string;
+  routePrefix?: string;
+  offlineQueryLinks?: boolean;
+  activePath?: string;
 }) {
   const pathname = usePathname();
-  const activePath = pathname.startsWith("/vault/")
-    ? decodeURIComponent(pathname.slice("/vault/".length))
-    : undefined;
+  const activePath = activePathOverride ?? activeVaultPathFromPathname(pathname);
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -192,6 +222,8 @@ export function VaultTree({
           depth={0}
           activePath={activePath}
           forceOpen={normalizedQuery.length > 0}
+          routePrefix={routePrefix}
+          offlineQueryLinks={offlineQueryLinks}
         />
       ))}
     </div>

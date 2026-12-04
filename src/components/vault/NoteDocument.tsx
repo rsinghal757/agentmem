@@ -16,6 +16,7 @@ import {
   buildVaultHref,
   markdownWithWikiLinks,
   resolveVaultLinkTarget,
+  type VaultNoteHrefBuilder,
 } from "@/lib/vault/links";
 import {
   htmlToMarkdown,
@@ -30,6 +31,8 @@ import { cn } from "@/lib/utils";
 
 interface NoteDocumentProps {
   path: string;
+  hrefForNote?: VaultNoteHrefBuilder;
+  homeHref?: string;
 }
 
 const VISUAL_BLOCK_TAGS: Partial<Record<RibbonCommand, string>> = {
@@ -55,7 +58,11 @@ type EditSession = {
   initialBody: string;
 };
 
-export function NoteDocument({ path }: NoteDocumentProps) {
+export function NoteDocument({
+  path,
+  hrefForNote = buildVaultHref,
+  homeHref = "/",
+}: NoteDocumentProps) {
   const { content, frontmatter, wikilinks, wordCount, isLoading, error, refresh } =
     useVaultFile(path);
   const { files, refresh: refreshFiles } = useVaultFiles("", true);
@@ -75,6 +82,10 @@ export function NoteDocument({ path }: NoteDocumentProps) {
   const { frontmatterBlock, body } = useMemo(
     () => splitNoteContent(content || ""),
     [content],
+  );
+  const wikiLinkedBody = useMemo(
+    () => markdownWithWikiLinks(body, files, hrefForNote),
+    [body, files, hrefForNote],
   );
   const isEditing = editingPath === path;
 
@@ -282,7 +293,7 @@ export function NoteDocument({ path }: NoteDocumentProps) {
         </p>
         <p className="mt-1.5 font-mono text-[12px] text-[var(--text-faint)]">{path}</p>
         <Link
-          href="/"
+          href={homeHref}
           className="mt-5 text-[13px] font-medium text-primary underline-offset-4 hover:underline"
         >
           Back to the desk
@@ -381,10 +392,7 @@ export function NoteDocument({ path }: NoteDocumentProps) {
               ) : null}
             </>
           ) : (
-            <MarkdownContent
-              content={markdownWithWikiLinks(body, files)}
-              variant="note"
-            />
+            <MarkdownContent content={wikiLinkedBody} variant="note" />
           )}
 
           {!isEditing && wikilinks.length > 0 ? (
@@ -394,7 +402,7 @@ export function NoteDocument({ path }: NoteDocumentProps) {
                 {wikilinks.map((link: string) => (
                   <Link
                     key={link}
-                    href={buildVaultHref(resolveVaultLinkTarget(link, files) || link)}
+                    href={hrefForNote(resolveVaultLinkTarget(link, files) || link)}
                     className="sq-control border border-border px-2 py-1 text-[11.5px] text-[var(--text-muted)] outline-none hover:border-[color-mix(in_oklab,var(--brand),transparent_55%)] hover:text-[var(--brand-deep)] sm:text-[12px]"
                   >
                     {link}

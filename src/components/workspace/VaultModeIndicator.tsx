@@ -1,54 +1,162 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState, type InputHTMLAttributes } from "react";
 import { Database, HardDrive, Loader2 } from "lucide-react";
-import { useVaultMode } from "@/components/workspace/VaultModeProvider";
+import { useVaultMode } from "@/lib/vault/client/vault-mode-context";
 import {
   formatImportHostedResult,
   importHostedVaultIntoLocal,
 } from "@/lib/vault/client/import-from-hosted";
+import { runFileInputImport } from "@/lib/vault/client/file-input-import";
+import { formatImportMarkdownResult } from "@/lib/vault/client/import-markdown";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import {
   LOCAL_VAULT_AGENT_NOTICE,
   vaultModeLabel,
   type VaultPersistenceMode,
 } from "@/lib/vault/client/mode";
+import {
+  createHostedVaultMarkdownSource,
+  createLocalVaultMarkdownSource,
+} from "@/lib/vault/client/vault-markdown-sources";
+import {
+  buildObsidianVaultZip,
+  formatVaultZipExportMessage,
+  vaultZipDownloadFilename,
+} from "@/lib/vault/portability/export-vault-zip";
+import { downloadBytes } from "@/lib/vault/portability/download";
+import { revalidateVaultListCaches } from "@/lib/vault/client/revalidate-vault-swr";
+import {
+  importMarkdownFolderIntoVault,
+  importMarkdownZipIntoVault,
+  VaultImportValidationError,
+} from "@/lib/vault/portability/import-zip";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 export function VaultModeIndicator() {
-  const { mode, setMode, userId } = useVaultMode();
+  const { mode, setMode, userId, vaultCacheKey } = useVaultMode();
   const [open, setOpen] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
+  const zipInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
 
-  async function handleImport() {
+  async function handleHostedImport() {
     if (!userId || importing) return;
     setImporting(true);
     setImportMessage(null);
     try {
-      const result = await importHostedVaultIntoLocal(
+      const result = await importHostedVaultIntoLocal(userId, getClientVaultStorage());
+      setImportMessage(formatImportHostedResult(result));
+      await revalidateVaultListCaches(vaultCacheKey);
+    } catch (error) {
+      setImportMessage(error instanceof Error ? error.message : "Import failed.");
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function handleExportZip() {
+    if (!userId || exporting) return;
+    setExporting(true);
+    setImportMessage(null);
+    try {
+      const source =
+        mode === "local"
+          ? createLocalVaultMarkdownSource(userId)
+          : createHostedVaultMarkdownSource();
+      const exportResult = await buildObsidianVaultZip(source);
+      downloadBytes(exportResult.zipBytes, vaultZipDownloadFilename(), "application/zip");
+      setImportMessage(formatVaultZipExportMessage(exportResult));
+    } catch (error) {
+      setImportMessage(error instanceof Error ? error.message : "Export failed.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleZipFile(file: File) {
+    if (!userId || importing) return;
+    setImporting(true);
+    setImportMessage(null);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const result = await importMarkdownZipIntoVault(
         userId,
         getClientVaultStorage(),
+        bytes,
       );
-      setImportMessage(formatImportHostedResult(result));
+      setImportMessage(formatImportMarkdownResult(result));
+      await revalidateVaultListCaches(vaultCacheKey);
     } catch (error) {
-      setImportMessage(
-        error instanceof Error ? error.message : "Import failed.",
+      if (error instanceof VaultImportValidationError) {
+        setImportMessage(error.message);
+      } else {
+        setImportMessage(error instanceof Error ? error.message : "Import failed.");
+      }
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function handleFolderFiles(files: File[]) {
+    if (!userId || importing || files.length === 0) return;
+    setImporting(true);
+    setImportMessage(null);
+    try {
+      const result = await importMarkdownFolderIntoVault(
+        userId,
+        getClientVaultStorage(),
+        files,
       );
+      setImportMessage(formatImportMarkdownResult(result));
+      await revalidateVaultListCaches(vaultCacheKey);
+    } catch (error) {
+      if (error instanceof VaultImportValidationError) {
+        setImportMessage(error.message);
+      } else {
+        setImportMessage(error instanceof Error ? error.message : "Import failed.");
+      }
     } finally {
       setImporting(false);
     }
   }
 
   function chooseMode(next: VaultPersistenceMode) {
-    void setMode(next).then(() => setImportMessage(null));
+    void setMode?.(next).then(() => setImportMessage(null));
   }
 
   const Icon = mode === "local" ? HardDrive : Database;
+  const busy = importing || exporting;
 
   return (
     <div className="relative">
+      <input
+        ref={zipInputRef}
+        type="file"
+        accept=".zip,application/zip"
+        className="sr-only"
+        onChange={(event) => {
+          void runFileInputImport(event.target, async ([file]) => {
+            await handleZipFile(file);
+          });
+        }}
+      />
+      <input
+        ref={folderInputRef}
+        type="file"
+        className="sr-only"
+        multiple
+        {...({
+          webkitdirectory: "",
+        } as InputHTMLAttributes<HTMLInputElement>)}
+        onChange={(event) => {
+          void runFileInputImport(event.target, handleFolderFiles);
+        }}
+      />
+
       <Button
         type="button"
         variant="ghost"
@@ -67,17 +175,17 @@ export function VaultModeIndicator() {
         <>
           <button
             type="button"
-            aria-label="Close vault mode menu"
+            aria-label="Close vault settings"
             className="fixed inset-0 z-40 cursor-default"
             onClick={() => setOpen(false)}
           />
           <div
-            className="absolute right-0 top-full z-50 mt-1 w-[min(92vw,18rem)] rounded-lg border border-border bg-card p-3 shadow-[var(--shadow-panel)]"
+            className="absolute right-0 top-full z-50 mt-1 w-[min(92vw,20rem)] rounded-lg border border-border bg-card p-3 shadow-[var(--shadow-panel)]"
             role="dialog"
-            aria-label="Vault storage mode"
+            aria-label="Vault storage and portability"
           >
             <p className="text-[13px] font-medium text-[var(--text-strong)]">
-              Where notes live
+              Vault & portability
             </p>
             <p className="mt-1 text-[12px] leading-snug text-[var(--text-faint)]">
               Hosted mode uses your GizzNote database. Local mode keeps Markdown in
@@ -105,26 +213,66 @@ export function VaultModeIndicator() {
               </p>
             ) : null}
 
-            {mode === "local" ? (
-              <div className="mt-3 border-t border-border pt-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="w-full"
-                  disabled={!userId || importing}
-                  onClick={() => void handleImport()}
-                >
-                  {importing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : null}
-                  Import from hosted vault
-                </Button>
-                <p className="mt-2 text-[11px] leading-snug text-[var(--text-faint)]">
-                  One-way copy. Your hosted notes are never deleted.
-                </p>
-              </div>
-            ) : null}
+            <div className="mt-3 space-y-2 border-t border-border pt-3">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-faint)]">
+                Markdown portability
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full"
+                disabled={!userId || busy}
+                onClick={() => void handleExportZip()}
+              >
+                {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                Export Obsidian ZIP
+              </Button>
+              <p className="text-[11px] leading-snug text-[var(--text-faint)]">
+                Folders, frontmatter, and wikilinks preserved. Works offline in local
+                mode.
+              </p>
+
+              {mode === "local" ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                    disabled={!userId || busy}
+                    onClick={() => zipInputRef.current?.click()}
+                  >
+                    {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                    Import Markdown ZIP
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                    disabled={!userId || busy}
+                    onClick={() => folderInputRef.current?.click()}
+                  >
+                    Import Markdown folder
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="w-full"
+                    disabled={!userId || busy}
+                    onClick={() => void handleHostedImport()}
+                  >
+                    Import from hosted vault
+                  </Button>
+                  <p className="text-[11px] leading-snug text-[var(--text-faint)]">
+                    Imports never overwrite differing local notes. Hosted copy paths
+                    resolve conflicts like the one-way hosted import.
+                  </p>
+                </>
+              ) : null}
+            </div>
 
             {importMessage ? (
               <p className="mt-2 text-[11px] text-[var(--text-faint)]">{importMessage}</p>

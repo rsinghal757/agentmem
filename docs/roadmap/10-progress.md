@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-04 (PR 12 Chutes inference on `dev`)
+**Last updated**: 2026-12-04 (PR 05 in progress; PR 12 merged #62 → `dev`; PR 04 merged #60 → `dev` at `3bc088ce`)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -14,9 +14,9 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |-------|--------|-------|
 | 0 Research & architecture | **Done** | Merged #58 |
 | 1 Modular foundations | **In progress** | PR 02 merged (#59); PR 03 merged to `dev` (#61) |
-| 2 Local-first workspace | **In progress** | PR 04 draft (#60) — IndexedDB vault behind `NEXT_PUBLIC_ENABLE_LOCAL_VAULT` |
+| 2 Local-first workspace | **In progress** | PR 04 merged (#60); PR 05 — offline shell + Markdown ZIP import/export |
 | 3 Nostr sync | Not started | |
-| 4 Chutes inference | **In progress** | PR 12 — Chutes provider, catalogue, consent, settings UI |
+| 4 Chutes inference | **In progress** | PR 12 merged (#62) — Chutes provider, catalogue, consent, settings UI; migration `0003_user_inference_settings` |
 | 5 Local agent | Not started | |
 | 6 Product & migration | Not started | |
 | 7–8 Post-MVP | Not started | |
@@ -72,14 +72,14 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 
 ## Next actions
 
-1. Land **PR 04** on `dev`: local vault persistence (IndexedDB, feature-flagged).
-2. Continue roadmap PR 05+ per `00b-implementation-plan.md`.
+1. Land **PR 05** on `dev`: PWA offline shell, Obsidian ZIP export/import, offline indicator.
+2. Continue roadmap PR 06+ per `00b-implementation-plan.md`.
 
 ## Open PRs
 
 | Branch | Title | Status |
 |--------|-------|--------|
-| `cursor/local-vault-persistence-ffed` | feat(vault): local IndexedDB persistence (PR 04) | **#60** draft → `dev` |
+| `cursor/offline-markdown-portability-7cf8` | feat(vault): offline workspace & Markdown portability (PR 05) | In progress → `dev` |
 
 ## Research notes (verified / unverified)
 

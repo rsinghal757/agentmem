@@ -1,9 +1,7 @@
 "use client";
 
 import {
-  createContext,
   useCallback,
-  useContext,
   useMemo,
   useState,
   type ReactNode,
@@ -16,16 +14,10 @@ import {
   type VaultPersistenceMode,
 } from "@/lib/vault/client/mode";
 import { getVaultEditGuard } from "@/lib/vault/client/vault-edit-guard";
-
-type VaultModeContextValue = {
-  mode: VaultPersistenceMode;
-  setMode: (mode: VaultPersistenceMode) => Promise<void>;
-  userId: string | null;
-  /** SWR cache segment so lists refetch when mode or user changes. */
-  vaultCacheKey: string;
-};
-
-const VaultModeContext = createContext<VaultModeContextValue | null>(null);
+import {
+  VaultModeContext,
+  type VaultModeContextValue,
+} from "@/lib/vault/client/vault-mode-context";
 
 async function resolveEditGuardBeforeVaultChange(): Promise<boolean> {
   const guard = getVaultEditGuard();
@@ -75,7 +67,7 @@ export function VaultModeProvider({ children }: { children: ReactNode }) {
 
   const vaultCacheKey = `${mode}:${userId ?? "signed-out"}`;
 
-  const value = useMemo(
+  const value = useMemo<VaultModeContextValue>(
     () => ({ mode, setMode, userId: userId ?? null, vaultCacheKey }),
     [mode, setMode, userId, vaultCacheKey],
   );
@@ -85,10 +77,4 @@ export function VaultModeProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function useVaultMode(): VaultModeContextValue {
-  const ctx = useContext(VaultModeContext);
-  if (!ctx) {
-    throw new Error("useVaultMode must be used within VaultModeProvider");
-  }
-  return ctx;
-}
+export { useVaultMode } from "@/lib/vault/client/vault-mode-context";

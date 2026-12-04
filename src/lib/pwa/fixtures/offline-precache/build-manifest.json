@@ -1,0 +1,8 @@
+{
+  "rootMainFiles": [
+    "static/chunks/root-main.js"
+  ],
+  "polyfillFiles": [
+    "static/chunks/polyfill.js"
+  ]
+}

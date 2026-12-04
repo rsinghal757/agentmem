@@ -6,8 +6,10 @@ import { ChevronRight, PanelLeft, PanelRight, Settings, Sparkles } from "lucide-
 import { SignedIn, SignedOut, SignInButton, UserButton } from "@clerk/nextjs";
 import { BrandMark } from "@/components/workspace/BrandMark";
 import { ThemeToggle } from "@/components/workspace/ThemeToggle";
+import { OfflineIndicator } from "@/components/workspace/OfflineIndicator";
 import { VaultModeIndicator } from "@/components/workspace/VaultModeIndicator";
 import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
+import { AFTER_SIGN_OUT_URL } from "@/lib/vault/client/offline-vault-user";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -128,6 +130,7 @@ export function TopBar({
       </nav>
 
       <div className="flex shrink-0 items-center gap-1">
+        <OfflineIndicator />
         <SignedIn>
           {isLocalVaultFeatureEnabled() ? <VaultModeIndicator /> : null}
         </SignedIn>
@@ -168,7 +171,7 @@ export function TopBar({
 
         <div className="ml-1 flex items-center">
           <SignedIn>
-            <UserButton />
+            <UserButton afterSignOutUrl={AFTER_SIGN_OUT_URL} />
           </SignedIn>
           <SignedOut>
             <SignInButton>
