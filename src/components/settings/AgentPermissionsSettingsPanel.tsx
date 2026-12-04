@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import type { AgentSettings } from "@/types/agent-permissions";
 import { DEFAULT_AGENT_SETTINGS } from "@/lib/agent/permissions/defaults";
 import { readClientAgentSettings, writeClientAgentSettings } from "@/lib/agent/permissions/client-storage";
+import { notifyAgentSettingsChanged } from "@/lib/agent/permissions/agent-settings-events";
+import { agentSettingsSwrKey } from "@/hooks/useAgentSettings";
+import { mutate } from "swr";
 import { useVaultMode } from "@/components/workspace/VaultModeProvider";
 import { Button } from "@/components/ui/button";
 
@@ -50,6 +53,10 @@ export function AgentPermissionsSettingsPanel() {
       }
       const data = (await res.json()) as { settings: AgentSettings };
       setSettings(data.settings);
+      if (userId) {
+        notifyAgentSettingsChanged(userId);
+        void mutate(agentSettingsSwrKey(userId));
+      }
       setStatus("saved");
     } catch {
       setStatus("error");

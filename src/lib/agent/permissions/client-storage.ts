@@ -3,6 +3,7 @@
 import type { AgentSettings } from "@/types/agent-permissions";
 import { agentSettingsSchema } from "@/types/agent-permissions";
 import { DEFAULT_AGENT_SETTINGS } from "./defaults";
+import { notifyAgentSettingsChanged } from "./agent-settings-events";
 
 const STORAGE_PREFIX = "agentmem:agent-settings:";
 
@@ -35,4 +36,5 @@ export function writeClientAgentSettings(
   }
   const validated = agentSettingsSchema.parse(settings);
   window.localStorage.setItem(storageKey(userId), JSON.stringify(validated));
+  notifyAgentSettingsChanged(userId);
 }

@@ -1,17 +1,45 @@
-import type { AgentContextDisclosure } from "@/types/agent-permissions";
-import { isPathExcludedByPrefixes } from "./permissions/path-scope";
+import type {
+  AgentContextDisclosure,
+  AgentPermissionPolicy,
+} from "@/types/agent-permissions";
+import { isPathExcludedByPrefixes, isPathWithinReadScope } from "./permissions/path-scope";
+
+const CORE_VAULT_PATH = "_core.md";
+
+export type CoreContextResolution = {
+  text: string;
+  suppressedByPolicy: boolean;
+};
 
 export function resolveCoreContextForAgent(
   disclosure: AgentContextDisclosure,
   coreFromVault: string,
-): string {
+  policy?: AgentPermissionPolicy,
+): CoreContextResolution {
   if (!disclosure.includeCoreMemory) {
-    return "";
+    return { text: "", suppressedByPolicy: true };
   }
-  if (isPathExcludedByPrefixes("_core.md", disclosure.excludedPathPrefixes)) {
-    return "";
+  if (isPathExcludedByPrefixes(CORE_VAULT_PATH, disclosure.excludedPathPrefixes)) {
+    return { text: "", suppressedByPolicy: true };
   }
-  return coreFromVault;
+  if (policy) {
+    if (policy.readScope.kind === "none") {
+      return { text: "", suppressedByPolicy: true };
+    }
+    if (!isPathWithinReadScope(CORE_VAULT_PATH, policy.readScope)) {
+      return { text: "", suppressedByPolicy: true };
+    }
+  }
+  return { text: coreFromVault, suppressedByPolicy: false };
+}
+
+/** @deprecated Use {@link resolveCoreContextForAgent} and `.text` for new code. */
+export function resolveCoreContextText(
+  disclosure: AgentContextDisclosure,
+  coreFromVault: string,
+  policy?: AgentPermissionPolicy,
+): string {
+  return resolveCoreContextForAgent(disclosure, coreFromVault, policy).text;
 }
 
 export function filterSearchResultsForDisclosure<T extends { path: string }>(

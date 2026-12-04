@@ -71,9 +71,11 @@ export function createAgent(userId: string, options?: CreateAgentOptions) {
         ? await buildVaultSystemPrompt(userId, undefined, {
             coreContextOverride: options?.localVaultCoreContext ?? "",
             contextDisclosure,
+            permissionPolicy,
           })
         : await buildVaultSystemPrompt(userId, undefined, {
             contextDisclosure,
+            permissionPolicy,
           }),
     }),
   });

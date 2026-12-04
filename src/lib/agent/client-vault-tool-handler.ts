@@ -12,6 +12,7 @@ import {
 import type {
   AgentContextDisclosure,
   AgentPermissionPolicy,
+  AgentSettings,
 } from "@/types/agent-permissions";
 import {
   AgentPermissionDeniedError,
@@ -51,8 +52,7 @@ export interface ClientVaultToolHandlerOptions {
   /** Vault mode for the in-flight chat request (not the live UI toggle). */
   getRequestVaultMode: () => VaultPersistenceMode | null;
   getMessages: () => UIMessage[];
-  permissionPolicy: AgentPermissionPolicy;
-  contextDisclosure: AgentContextDisclosure;
+  getAgentSettings: () => AgentSettings;
   onNotePathsUsed?: (paths: string[]) => void;
   onPendingWriteApproval?: (
     update:
@@ -98,8 +98,7 @@ export function createClientVaultToolOnToolCall({
   addToolOutput,
   getRequestVaultMode,
   getMessages,
-  permissionPolicy,
-  contextDisclosure,
+  getAgentSettings,
   onNotePathsUsed,
   onPendingWriteApproval,
 }: ClientVaultToolHandlerOptions): ChatOnToolCallCallback {
@@ -134,6 +133,7 @@ export function createClientVaultToolOnToolCall({
 
     const messages = getMessages();
     const storage = getClientVaultStorage();
+    const { policy: permissionPolicy, contextDisclosure } = getAgentSettings();
 
     const deferral = await shouldDeferLocalVaultToolExecution({
       toolName,
@@ -158,7 +158,7 @@ export function createClientVaultToolOnToolCall({
     if (deferral.defer) {
       if (toolName === "vault_write") {
         const snapshot = await captureWriteSnapshot(userId, toolCall.input);
-        if (snapshot.path && snapshot.next) {
+        if (snapshot.path && snapshot.next !== null) {
           onPendingWriteApproval?.({
             kind: "set",
             pending: {
@@ -171,6 +171,14 @@ export function createClientVaultToolOnToolCall({
               nextContent: snapshot.next,
               diffSummary: buildQuickDiff(snapshot.previous, snapshot.next),
             },
+          });
+        } else {
+          addToolOutput({
+            state: "output-error",
+            tool: toolName,
+            toolCallId: toolCall.toolCallId,
+            errorText:
+              "Deferred write could not show an approval prompt (invalid path or content)",
           });
         }
       }

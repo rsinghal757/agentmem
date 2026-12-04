@@ -4,26 +4,15 @@ import { setClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { createClientVaultToolOnToolCall } from "./client-vault-tool-handler";
 
+import { DEFAULT_AGENT_SETTINGS } from "@/lib/agent/permissions/defaults";
+
+let liveSettings = { ...DEFAULT_AGENT_SETTINGS };
+
 const baseHandlerOptions = {
   vaultCacheKey: "local:test",
   threadId: "thread-1",
   getMessages: () => [],
-  permissionPolicy: {
-    readScope: { kind: "vault" as const },
-    allowCreate: true,
-    allowUpdate: true,
-    allowDelete: false,
-    allowLink: true,
-    requireApprovalForDelete: true,
-    requireApprovalForWriteOnExisting: true,
-    substantialNoteWordThreshold: 80,
-    requireApprovalForLink: false,
-  },
-  contextDisclosure: {
-    includeCoreMemory: true,
-    excludedPathPrefixes: [],
-    showNotesUsedInTurn: true,
-  },
+  getAgentSettings: () => liveSettings,
 };
 
 describe("createClientVaultToolOnToolCall", () => {

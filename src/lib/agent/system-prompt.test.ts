@@ -1,17 +1,33 @@
 import { describe, expect, it } from "bun:test";
-import { buildVaultSystemPrompt } from "./system-prompt";
 import { InMemoryVaultStorage } from "@/lib/vault/memory-storage";
+import { buildVaultSystemPrompt } from "./system-prompt";
 
-describe("buildVaultSystemPrompt", () => {
-  it("uses coreContextOverride instead of reading storage", async () => {
+describe("buildVaultSystemPrompt context gating", () => {
+  it("does not inject vault core body when readScope is none", async () => {
+    const userId = "prompt-scope-user";
     const storage = new InMemoryVaultStorage();
-    await storage.write("u1", "_core.md", "SHOULD_NOT_APPEAR");
+    await storage.write(userId, "_core.md", "SECRET_USER_CORE_PAYLOAD xyz");
 
-    const prompt = await buildVaultSystemPrompt("u1", storage, {
-      coreContextOverride: "USER CORE FROM CLIENT",
+    const prompt = await buildVaultSystemPrompt(userId, storage, {
+      contextDisclosure: {
+        includeCoreMemory: true,
+        excludedPathPrefixes: [],
+        showNotesUsedInTurn: true,
+      },
+      permissionPolicy: {
+        readScope: { kind: "none" },
+        allowCreate: true,
+        allowUpdate: true,
+        allowDelete: false,
+        allowLink: true,
+        requireApprovalForDelete: true,
+        requireApprovalForWriteOnExisting: true,
+        substantialNoteWordThreshold: 80,
+        requireApprovalForLink: false,
+      },
     });
 
-    expect(prompt).toContain("USER CORE FROM CLIENT");
-    expect(prompt).not.toContain("SHOULD_NOT_APPEAR");
+    expect(prompt).not.toContain("SECRET_USER_CORE_PAYLOAD");
+    expect(prompt).toContain("excluded from this session");
   });
 });

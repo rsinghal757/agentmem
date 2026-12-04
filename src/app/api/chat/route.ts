@@ -71,7 +71,8 @@ export async function POST(request: Request) {
         ? resolveCoreContextForAgent(
             agentSettingsResolved.contextDisclosure,
             localVaultContext,
-          )
+            agentSettingsResolved.policy,
+          ).text
         : undefined;
 
     return createAgentUIStreamResponse({

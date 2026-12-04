@@ -4,26 +4,20 @@ import { setClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { createClientVaultToolOnToolCall } from "./client-vault-tool-handler";
 
+import { DEFAULT_AGENT_SETTINGS } from "@/lib/agent/permissions/defaults";
+
 const baseHandlerOptions = {
   vaultCacheKey: "local:test",
   threadId: "thread-1",
   getMessages: () => [],
-  permissionPolicy: {
-    readScope: { kind: "vault" as const },
-    allowCreate: true,
-    allowUpdate: true,
-    allowDelete: false,
-    allowLink: true,
-    requireApprovalForDelete: true,
-    requireApprovalForWriteOnExisting: true,
-    substantialNoteWordThreshold: 5,
-    requireApprovalForLink: false,
-  },
-  contextDisclosure: {
-    includeCoreMemory: true,
-    excludedPathPrefixes: [],
-    showNotesUsedInTurn: true,
-  },
+  getAgentSettings: () => ({
+    ...DEFAULT_AGENT_SETTINGS,
+    policy: {
+      ...DEFAULT_AGENT_SETTINGS.policy,
+      requireApprovalForWriteOnExisting: true,
+      substantialNoteWordThreshold: 5,
+    },
+  }),
 };
 
 describe("pending write approvals keyed by toolCallId", () => {
@@ -81,6 +75,44 @@ describe("pending write approvals keyed by toolCallId", () => {
 
     expect(pending["write-a"]).toBeDefined();
     expect(pending["write-b"]).toBeDefined();
+
+    setClientVaultStorage(null);
+  });
+
+  it("shows approval card for empty-string overwrite on substantial note", async () => {
+    const storage = new InMemoryVaultStorage();
+    setClientVaultStorage(storage as unknown as IndexedDbVaultStorage);
+    const userId = "empty-write-user";
+    const substantial = "one two three four five six seven";
+    await storage.write(userId, "clear-me.md", substantial);
+
+    const pending: Record<string, unknown> = {};
+    const outputs: unknown[] = [];
+
+    const handler = createClientVaultToolOnToolCall({
+      ...baseHandlerOptions,
+      userId,
+      getRequestVaultMode: () => "local",
+      onPendingWriteApproval: (update) => {
+        if (update.kind === "set") {
+          pending[update.pending.toolCallId] = update.pending;
+        }
+      },
+      addToolOutput: (opts) => {
+        outputs.push(opts);
+      },
+    });
+
+    await handler({
+      toolCall: {
+        toolCallId: "write-empty",
+        toolName: "vault_write",
+        input: { path: "clear-me.md", content: "", reason: "wipe" },
+      },
+    } as Parameters<typeof handler>[0]);
+
+    expect(pending["write-empty"]).toBeDefined();
+    expect(outputs).toHaveLength(0);
 
     setClientVaultStorage(null);
   });

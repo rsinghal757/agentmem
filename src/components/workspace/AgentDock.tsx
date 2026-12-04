@@ -52,7 +52,11 @@ import {
 } from "@/lib/agent/client-vault-tool-handler";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { readClientAgentSettings } from "@/lib/agent/permissions/client-storage";
-import { DEFAULT_AGENT_SETTINGS } from "@/lib/agent/permissions/defaults";
+import { useAgentSettings } from "@/hooks/useAgentSettings";
+import {
+  resolveLiveAgentSettings,
+  resolveSettingsForAgentRequest,
+} from "@/lib/agent/permissions/agent-settings-live";
 import { resolveCoreContextForAgent } from "@/lib/agent/context-disclosure";
 import {
   collectApprovedVaultToolsAwaitingOutput,
@@ -85,7 +89,9 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   const [inferenceGate, setInferenceGate] = useState<InferenceGatePayload | null>(
     null,
   );
-  const [agentSettings, setAgentSettings] = useState(DEFAULT_AGENT_SETTINGS);
+  const { agentSettings } = useAgentSettings(userId);
+  const agentSettingsRef = useRef(agentSettings);
+  agentSettingsRef.current = agentSettings;
   const [notesUsedPaths, setNotesUsedPaths] = useState<string[]>([]);
   const [pendingWriteApprovals, setPendingWriteApprovals] = useState<
     Record<string, PendingWriteApproval>
@@ -103,10 +109,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         prepareSendMessagesRequest: async ({ messages: outgoingMessages, body }) => {
           const modeForRequest = vaultMode;
           activeChatVaultModeRef.current = modeForRequest;
-          const settingsForRequest =
-            userId && modeForRequest === "local"
-              ? readClientAgentSettings(userId)
-              : agentSettings;
+          const settingsForRequest = resolveSettingsForAgentRequest(
+            userId,
+            modeForRequest,
+            agentSettingsRef.current,
+          );
           let localVaultContext: string | undefined;
           if (modeForRequest === "local" && userId) {
             const coreRaw =
@@ -114,7 +121,8 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             localVaultContext = resolveCoreContextForAgent(
               settingsForRequest.contextDisclosure,
               coreRaw,
-            );
+              settingsForRequest.policy,
+            ).text;
           }
           return {
             body: buildChatTransportRequestBody({
@@ -139,7 +147,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           return response;
         }) as typeof fetch,
       }),
-    [activeThreadId, vaultMode, userId, agentSettings],
+    [activeThreadId, vaultMode, userId],
   );
 
   const addToolOutputRef = useRef<
@@ -171,8 +179,12 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         threadId: activeThreadId,
         getRequestVaultMode: () => activeChatVaultModeRef.current,
         getMessages: () => messagesRef.current,
-        permissionPolicy: agentSettings.policy,
-        contextDisclosure: agentSettings.contextDisclosure,
+        getAgentSettings: () =>
+          resolveLiveAgentSettings(
+            userId,
+            activeChatVaultModeRef.current,
+            agentSettingsRef.current,
+          ),
         onNotePathsUsed: (paths) => {
           setNotesUsedPaths((current) => {
             const next = new Set(current);
@@ -198,7 +210,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           void addToolOutputRef.current?.(...args);
         },
       }),
-    [userId, vaultCacheKey, activeThreadId, agentSettings],
+    [userId, vaultCacheKey, activeThreadId],
   );
 
   const sendAutomaticallyWhen = useCallback(
@@ -232,21 +244,6 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   }, [status]);
 
   useEffect(() => {
-    if (!userId) {
-      return;
-    }
-    setAgentSettings(readClientAgentSettings(userId));
-    fetch("/api/settings/agent-permissions")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { settings?: typeof agentSettings } | null) => {
-        if (data?.settings) {
-          setAgentSettings(data.settings);
-        }
-      })
-      .catch(() => {});
-  }, [userId]);
-
-  useEffect(() => {
     if (!userId || vaultMode !== "local") {
       return;
     }
@@ -256,6 +253,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         continue;
       }
       executedApprovalToolCalls.current.add(invocation.toolCallId);
+      const liveSettings = resolveLiveAgentSettings(
+        userId,
+        vaultMode,
+        agentSettingsRef.current,
+      );
       void executeApprovedLocalVaultTool({
         userId,
         vaultCacheKey,
@@ -263,8 +265,8 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         toolCallId: invocation.toolCallId,
         toolName: invocation.toolName,
         input: invocation.input,
-        permissionPolicy: agentSettings.policy,
-        contextDisclosure: agentSettings.contextDisclosure,
+        permissionPolicy: liveSettings.policy,
+        contextDisclosure: liveSettings.contextDisclosure,
         addToolOutput: (opts) => {
           void addToolOutput(opts);
         },
@@ -285,7 +287,6 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     vaultMode,
     vaultCacheKey,
     activeThreadId,
-    agentSettings,
     addToolOutput,
   ]);
 
@@ -712,6 +713,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                       const { [pending.toolCallId]: _removed, ...rest } = current;
                       return rest;
                     });
+                    const liveSettings = resolveLiveAgentSettings(
+                      userId,
+                      vaultMode,
+                      agentSettingsRef.current,
+                    );
                     void executeApprovedLocalVaultTool({
                       userId,
                       vaultCacheKey,
@@ -723,8 +729,8 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                         content: pending.nextContent,
                         reason: pending.reason,
                       },
-                      permissionPolicy: agentSettings.policy,
-                      contextDisclosure: agentSettings.contextDisclosure,
+                      permissionPolicy: liveSettings.policy,
+                      contextDisclosure: liveSettings.contextDisclosure,
                       addToolOutput: (opts) => {
                         void addToolOutput(opts);
                       },
