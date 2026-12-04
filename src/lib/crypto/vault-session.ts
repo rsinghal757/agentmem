@@ -13,6 +13,7 @@ import {
   writeWrappedVaultKey,
 } from "./vault-key-storage";
 import { notifyVaultSessionLocked } from "./vault-session-lock";
+import { broadcastVaultSessionSync } from "./vault-session-sync";
 import type { VaultKeyRingEntry } from "./note-envelope";
 import {
   clearPendingWrappedVaultKey,
@@ -94,6 +95,12 @@ export class VaultKeySession {
   lock(): void {
     this.zeroUnlocked();
     notifyVaultSessionLocked();
+    broadcastVaultSessionSync({ type: "lock" });
+  }
+
+  /** Cross-tab lock: zero in-memory key material without rebroadcasting. */
+  lockFromPeerTab(): void {
+    this.zeroUnlocked();
   }
 
   async enableEncryption(params: {
@@ -115,6 +122,7 @@ export class VaultKeySession {
     writeWrappedVaultKey(this.driver, record);
     writeVaultEncryptionEnabled(this.driver, true);
     clearVaultRotationArtifacts(this.driver);
+    broadcastVaultSessionSync({ type: "encryption_enabled" });
     this.zeroUnlocked();
     this.unlocked = {
       vaultKey: material.vaultKey,
@@ -211,6 +219,7 @@ export class VaultKeySession {
     });
     vaultKey.fill(0);
     writeWrappedVaultKey(this.driver, newRecord);
+    broadcastVaultSessionSync({ type: "passphrase_changed" });
     await this.unlock(params.newPassphrase);
   }
 
@@ -256,6 +265,7 @@ export class VaultKeySession {
       newKeyId: material.keyId,
       startedAt: new Date().toISOString(),
     });
+    broadcastVaultSessionSync({ type: "rotation_started" });
     const pendingKeyRaw = await unwrapVaultKey(pendingWrap, params.newPassphrase);
     const pendingKey = new Uint8Array(pendingKeyRaw);
     pendingKeyRaw.fill(0);
@@ -290,6 +300,7 @@ export class VaultKeySession {
     }
     writeWrappedVaultKey(this.driver, pendingWrap);
     clearVaultRotationArtifacts(this.driver);
+    broadcastVaultSessionSync({ type: "rotation_completed" });
     await this.unlock(passphrase);
   }
 
@@ -339,6 +350,7 @@ export class VaultKeySession {
     });
 
     clearVaultRotationArtifacts(this.driver);
+    broadcastVaultSessionSync({ type: "rotation_cancelled" });
     this.zeroUnlocked();
     await this.unlock(params.activePassphrase);
   }
@@ -347,6 +359,7 @@ export class VaultKeySession {
   disableEncryptionPreference(): void {
     if (!this.driver) return;
     writeVaultEncryptionEnabled(this.driver, false);
+    broadcastVaultSessionSync({ type: "encryption_disabled" });
     this.lock();
   }
 

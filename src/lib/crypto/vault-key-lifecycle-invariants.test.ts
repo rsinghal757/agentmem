@@ -59,6 +59,14 @@ async function assertInvariants(f: Fixture): Promise<void> {
     const read = await client.read(userId, path);
     expect(read == null || !isEncryptedNoteEnvelope(read)).toBe(true);
   }
+  if (f.session.isEncryptionEnabled()) {
+    const revisions = await f.inner.listAllRevisionsForUser(userId);
+    for (const revision of revisions) {
+      if (!revision.markdown) continue;
+      expect(isEncryptedNoteEnvelope(revision.markdown)).toBe(true);
+      expect(revision.markdown.match(/0xmem:enc:v1:/g)?.length).toBe(1);
+    }
+  }
   if (readWrappedVaultKey(f.ls)) {
     expect(f.session.hasWrappedKey()).toBe(true);
   }
@@ -80,6 +88,14 @@ describe("vault key lifecycle invariants", () => {
     await f.storage.write(userId, "a.md", "alpha");
     f.session.lock();
     await f.session.unlock("pw");
+    await assertInvariants(f);
+  });
+
+  test("revision bodies are ciphertext when encryption is enabled", async () => {
+    await f.session.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
+    f.expected.set("rev.md", "second");
+    await f.storage.write(userId, "rev.md", "first");
+    await f.storage.write(userId, "rev.md", "second");
     await assertInvariants(f);
   });
 

@@ -35,14 +35,23 @@ export function notifyVaultSessionLocked(): void {
   void purgeDecryptedVaultCaches();
 }
 
-export function syncVaultLockEpochFromStorage(): void {
-  if (typeof globalThis.localStorage === "undefined") return;
+export function syncVaultLockEpochFromStorage(): number | null {
+  if (typeof globalThis.localStorage === "undefined") return null;
   const raw = globalThis.localStorage.getItem(VAULT_LOCK_EPOCH_STORAGE_KEY);
-  if (!raw) return;
+  if (!raw) return null;
   const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed <= lockEpoch) return;
+  if (!Number.isFinite(parsed) || parsed <= lockEpoch) return null;
   lockEpoch = parsed;
   void purgeDecryptedVaultCaches();
+  return lockEpoch;
+}
+
+/** Purge decrypted caches and notify lock-epoch subscribers (no epoch bump). */
+export function refreshVaultLockEpochConsumers(): void {
+  void purgeDecryptedVaultCaches();
+  for (const listener of listeners) {
+    listener(lockEpoch);
+  }
 }
 
 export function resetVaultLockEpochForTests(): void {

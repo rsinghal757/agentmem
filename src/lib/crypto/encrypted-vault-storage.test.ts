@@ -81,7 +81,7 @@ describe("EncryptedVaultStorage", () => {
       newSession: rotation.newSession,
     });
     rotation.previousVaultKey.fill(0);
-    expect(count).toBe(1);
+    expect(count).toBe(2);
     await session.completeVaultKeyRotation("pw2");
     expect(session.hasPendingKeyRotation()).toBe(false);
     expect(readWrappedVaultKey(ls)!.keyId).toBe(rotation.newKeyId);
@@ -126,7 +126,7 @@ describe("EncryptedVaultStorage", () => {
       oldKeyId: rotationState.previousKeyId,
       newSession: unlocked,
     });
-    expect(count).toBe(1);
+    expect(count).toBe(2);
     await resumed.completeVaultKeyRotation("pw2");
     resumed.lock();
     await resumed.unlock("pw2");

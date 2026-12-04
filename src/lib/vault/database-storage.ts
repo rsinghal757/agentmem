@@ -546,4 +546,39 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
       .limit(1);
     return result.length > 0;
   }
+
+  async listAllRevisionsForUser(userId: string): Promise<NoteRevision[]> {
+    const db = await this.requireDb();
+    const rows = await db
+      .select()
+      .from(vaultNoteRevisions)
+      .where(eq(vaultNoteRevisions.userId, userId));
+    return rows.map(rowToRevision);
+  }
+
+  async patchRevisionMarkdown(
+    userId: string,
+    revisionId: string,
+    markdown: string,
+  ): Promise<void> {
+    const db = await this.requireDb();
+    await db
+      .update(vaultNoteRevisions)
+      .set({ content: markdown })
+      .where(
+        and(
+          eq(vaultNoteRevisions.userId, userId),
+          eq(vaultNoteRevisions.revisionId, revisionId),
+        ),
+      );
+  }
+
+  async patchNoteContentAtPath(userId: string, path: string, content: string): Promise<void> {
+    const db = await this.requireDb();
+    const normalizedPath = normalizeVaultPath(path);
+    await db
+      .update(vaultNotes)
+      .set({ content })
+      .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)));
+  }
 }

@@ -92,7 +92,7 @@ describe("note-migration reencrypt", () => {
       oldKeyId: rotation.previousKeyId,
       newSession: rotation.newSession,
     });
-    expect(first).toBe(1);
+    expect(first).toBe(3);
 
     const second = await reencryptAllEnvelopesForNewKey({
       storage: clientStorage,

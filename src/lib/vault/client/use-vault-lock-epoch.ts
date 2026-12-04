@@ -4,10 +4,14 @@ import { useEffect, useState } from "react";
 import {
   getVaultLockEpoch,
   subscribeVaultSessionLocked,
-  syncVaultLockEpochFromStorage,
   VAULT_LOCK_EPOCH_STORAGE_KEY,
   VAULT_SESSION_LOCKED_EVENT,
 } from "@/lib/crypto/vault-session-lock";
+import {
+  handleVaultLockEpochStorageEvent,
+  handleVaultSessionSyncStorageValue,
+  VAULT_SESSION_SYNC_STORAGE_KEY,
+} from "@/lib/crypto/vault-session-sync";
 
 /** Bumps when the vault session locks so SWR cache keys and editors remount. */
 export function useVaultLockEpoch(): number {
@@ -19,7 +23,11 @@ export function useVaultLockEpoch(): number {
     const onEvent = () => apply(getVaultLockEpoch());
     const onStorage = (event: StorageEvent) => {
       if (event.key === VAULT_LOCK_EPOCH_STORAGE_KEY) {
-        syncVaultLockEpochFromStorage();
+        handleVaultLockEpochStorageEvent();
+        apply(getVaultLockEpoch());
+      }
+      if (event.key === VAULT_SESSION_SYNC_STORAGE_KEY) {
+        handleVaultSessionSyncStorageValue(event.newValue);
         apply(getVaultLockEpoch());
       }
     };

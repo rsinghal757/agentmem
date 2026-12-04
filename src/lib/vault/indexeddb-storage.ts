@@ -378,6 +378,15 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     if (!revision) {
       throw new Error(`Revision not found: ${revisionId}`);
     }
+    return this.restoreRevisionSnapshot(userId, revision, revisionId);
+  }
+
+  /** Restore using a revision snapshot (plaintext markdown). Used by encryption decorator. */
+  async restoreRevisionSnapshot(
+    userId: string,
+    revision: NoteRevision,
+    revisionId = revision.revisionId,
+  ): Promise<NoteHead> {
     const content = resolveRestoreContent(revision);
 
     const db = await this.openDatabase();
@@ -451,6 +460,50 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     await this.putRevision(userId, restoreEntry, { notes, revisions });
     await idbTransactionDone(tx);
     return headFromRecord(record);
+  }
+
+  /** Raw revision rows for key rotation (ciphertext when encryption is enabled). */
+  async listAllRevisionsForUser(userId: string): Promise<NoteRevision[]> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_REVISIONS_STORE, "readonly");
+    const records = await idbRequest<VaultRevisionRecord[]>(
+      tx.objectStore(VAULT_IDB_REVISIONS_STORE).index("by_user").getAll(userId),
+    );
+    await idbTransactionDone(tx);
+    return records.map(({ key: _key, userId: _userId, ...revision }) => revision);
+  }
+
+  async patchRevisionMarkdown(
+    userId: string,
+    revisionId: string,
+    markdown: string,
+  ): Promise<void> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_REVISIONS_STORE, "readwrite");
+    const store = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+    const record = await idbRequest<VaultRevisionRecord | undefined>(
+      store.get(revisionRecordKey(userId, revisionId)),
+    );
+    if (!record) {
+      await idbTransactionDone(tx);
+      return;
+    }
+    store.put({ ...record, markdown });
+    await idbTransactionDone(tx);
+  }
+
+  async patchNoteContentAtPath(userId: string, path: string, content: string): Promise<void> {
+    const db = await this.openDatabase();
+    const normalizedPath = normalizeVaultPath(path);
+    const tx = db.transaction(VAULT_IDB_STORE, "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+    if (!existing || existing.deleted) {
+      await idbTransactionDone(tx);
+      return;
+    }
+    notes.put({ ...existing, content });
+    await idbTransactionDone(tx);
   }
 
   async list(

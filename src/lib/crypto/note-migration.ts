@@ -1,4 +1,5 @@
-import type { VaultStorage } from "@/types/vault";
+import type { NoteRevision, RevisionCapableVaultStorage, VaultStorage } from "@/types/vault";
+import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import {
   decryptNoteContent,
   decryptNoteContentWithKeyRing,
@@ -38,6 +39,96 @@ export async function writeRawVaultBlob(
   blob: string,
 ): Promise<void> {
   await getUnderlyingVaultStorage(storage).write(userId, path, blob);
+}
+
+type RawRevisionStorage = {
+  listAllRevisionsForUser?: (userId: string) => Promise<NoteRevision[]>;
+  patchRevisionMarkdown?: (
+    userId: string,
+    revisionId: string,
+    markdown: string,
+  ) => Promise<void>;
+};
+
+async function listRawRevisionBlobs(
+  storage: VaultStorage,
+  userId: string,
+): Promise<NoteRevision[]> {
+  const inner = getUnderlyingVaultStorage(storage) as RawRevisionStorage;
+  if (typeof inner.listAllRevisionsForUser === "function") {
+    return inner.listAllRevisionsForUser(userId);
+  }
+  if (!isRevisionCapableStorage(inner as VaultStorage)) {
+    return [];
+  }
+  const capable = inner as RevisionCapableVaultStorage;
+  const heads = await capable.listNoteHeads(userId);
+  const revisions: NoteRevision[] = [];
+  for (const head of heads) {
+    revisions.push(...(await capable.listRevisions(userId, head.noteId)));
+  }
+  return revisions;
+}
+
+async function writeRawRevisionMarkdown(
+  storage: VaultStorage,
+  userId: string,
+  revisionId: string,
+  markdown: string,
+): Promise<void> {
+  const inner = getUnderlyingVaultStorage(storage) as RawRevisionStorage;
+  if (typeof inner.patchRevisionMarkdown === "function") {
+    await inner.patchRevisionMarkdown(userId, revisionId, markdown);
+    return;
+  }
+  throw new Error("underlying_storage_no_revision_patch");
+}
+
+export async function reencryptAllRevisionEnvelopesForNewKey(params: {
+  storage: VaultStorage;
+  userId: string;
+  oldVaultKey: Uint8Array;
+  oldKeyId: string;
+  newSession: UnlockedVaultSession;
+}): Promise<number> {
+  const revisions = await listRawRevisionBlobs(params.storage, params.userId);
+  let count = 0;
+  for (const revision of revisions) {
+    const { revisionId, path, markdown } = revision;
+    if (!markdown || !isEncryptedNoteEnvelope(markdown)) continue;
+
+    const envelopeKeyId = peekEnvelopeKeyId(markdown);
+    if (envelopeKeyId === params.newSession.keyId) {
+      continue;
+    }
+
+    const plaintext =
+      envelopeKeyId === params.oldKeyId
+        ? await decryptNoteContent({
+            vaultKey: params.oldVaultKey,
+            expectedKeyId: params.oldKeyId,
+            userId: params.userId,
+            path,
+            envelope: markdown,
+          })
+        : await decryptNoteContentWithKeyRing({
+            keyRing: params.newSession.decryptKeyRing,
+            userId: params.userId,
+            path,
+            envelope: markdown,
+          });
+
+    const envelope = await encryptNoteContent({
+      vaultKey: params.newSession.vaultKey,
+      keyId: params.newSession.keyId,
+      userId: params.userId,
+      path,
+      plaintext,
+    });
+    await writeRawRevisionMarkdown(params.storage, params.userId, revisionId, envelope);
+    count += 1;
+  }
+  return count;
 }
 
 export async function reencryptAllEnvelopesForNewKey(params: {
@@ -84,6 +175,13 @@ export async function reencryptAllEnvelopesForNewKey(params: {
     await writeRawVaultBlob(params.storage, params.userId, path, envelope);
     count += 1;
   }
+  count += await reencryptAllRevisionEnvelopesForNewKey({
+    storage: params.storage,
+    userId: params.userId,
+    oldVaultKey: params.oldVaultKey,
+    oldKeyId: params.oldKeyId,
+    newSession: params.newSession,
+  });
   return count;
 }
 
@@ -124,5 +222,29 @@ export async function revertEnvelopesToPreviousKey(params: {
     await writeRawVaultBlob(params.storage, params.userId, path, envelope);
     count += 1;
   }
+
+  const revisions = await listRawRevisionBlobs(params.storage, params.userId);
+  for (const revision of revisions) {
+    const { revisionId, path, markdown } = revision;
+    if (!markdown || !isEncryptedNoteEnvelope(markdown)) continue;
+    if (peekEnvelopeKeyId(markdown) !== params.pendingKeyId) continue;
+
+    const plaintext = await decryptNoteContentWithKeyRing({
+      keyRing: [{ keyId: params.pendingKeyId, vaultKey: params.pendingVaultKey }],
+      userId: params.userId,
+      path,
+      envelope: markdown,
+    });
+    const envelope = await encryptNoteContent({
+      vaultKey: params.previousVaultKey,
+      keyId: params.previousKeyId,
+      userId: params.userId,
+      path,
+      plaintext,
+    });
+    await writeRawRevisionMarkdown(params.storage, params.userId, revisionId, envelope);
+    count += 1;
+  }
+
   return count;
 }

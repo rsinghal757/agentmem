@@ -1,4 +1,9 @@
-import type { VaultStorage } from "@/types/vault";
+import type {
+  NoteHead,
+  NoteRevision,
+  RevisionCapableVaultStorage,
+  VaultStorage,
+} from "@/types/vault";
 import {
   decryptNoteContent,
   decryptNoteContentWithKeyRing,
@@ -6,21 +11,59 @@ import {
   isEncryptedNoteEnvelope,
 } from "./note-envelope";
 import { VaultLockedError, type UnlockedVaultSession } from "./vault-session";
+import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 
 export type VaultCryptoAccess = {
   encryptionEnabled: () => boolean;
   getUnlockedSession: () => UnlockedVaultSession | null;
 };
 
+type RevisionPatchableStorage = RevisionCapableVaultStorage & {
+  restoreRevisionSnapshot?: (
+    userId: string,
+    revision: NoteRevision,
+    revisionId?: string,
+  ) => Promise<NoteHead>;
+  patchRevisionMarkdown?: (userId: string, revisionId: string, markdown: string) => Promise<void>;
+  patchNoteContentAtPath?: (userId: string, path: string, content: string) => Promise<void>;
+};
+
 /**
  * Transparent encrypt-on-write / decrypt-on-read decorator.
  * Legacy plaintext blobs are preserved until rewritten while encryption is enabled.
  */
-export class EncryptedVaultStorage implements VaultStorage {
+export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVaultStorage {
   constructor(
     private readonly inner: VaultStorage,
     private readonly access: VaultCryptoAccess,
   ) {}
+
+  private revisionInner(): RevisionPatchableStorage {
+    if (!isRevisionCapableStorage(this.inner)) {
+      throw new Error("underlying_storage_no_revisions");
+    }
+    return this.inner as RevisionPatchableStorage;
+  }
+
+  private async decryptRevisionBody(
+    userId: string,
+    revision: NoteRevision,
+  ): Promise<NoteRevision> {
+    if (!isEncryptedNoteEnvelope(revision.markdown)) {
+      return revision;
+    }
+    const session = this.access.getUnlockedSession();
+    if (!session) {
+      throw new VaultLockedError("Unlock vault encryption to read encrypted revisions");
+    }
+    const markdown = await decryptNoteContentWithKeyRing({
+      keyRing: session.decryptKeyRing,
+      userId,
+      path: revision.path,
+      envelope: revision.markdown,
+    });
+    return { ...revision, markdown };
+  }
 
   async read(userId: string, filePath: string): Promise<string | null> {
     const raw = await this.inner.read(userId, filePath);
@@ -73,6 +116,87 @@ export class EncryptedVaultStorage implements VaultStorage {
 
   async exists(userId: string, filePath: string): Promise<boolean> {
     return this.inner.exists(userId, filePath);
+  }
+
+  async getNoteHead(userId: string, path: string): Promise<NoteHead | null> {
+    return this.revisionInner().getNoteHead(userId, path);
+  }
+
+  async getNoteHeadById(userId: string, noteId: string): Promise<NoteHead | null> {
+    return this.revisionInner().getNoteHeadById(userId, noteId);
+  }
+
+  async listNoteHeads(userId: string): Promise<NoteHead[]> {
+    return this.revisionInner().listNoteHeads(userId);
+  }
+
+  async moveNote(userId: string, fromPath: string, toPath: string): Promise<NoteHead> {
+    return this.revisionInner().moveNote(userId, fromPath, toPath);
+  }
+
+  async listRevisions(userId: string, noteId: string): Promise<NoteRevision[]> {
+    const revisions = await this.revisionInner().listRevisions(userId, noteId);
+    return Promise.all(revisions.map((revision) => this.decryptRevisionBody(userId, revision)));
+  }
+
+  async getRevision(userId: string, revisionId: string): Promise<NoteRevision | null> {
+    const raw = await this.revisionInner().getRevision(userId, revisionId);
+    if (!raw) return null;
+    return this.decryptRevisionBody(userId, raw);
+  }
+
+  async restoreRevision(userId: string, revisionId: string): Promise<NoteHead> {
+    const raw = await this.revisionInner().getRevision(userId, revisionId);
+    if (!raw) {
+      throw new Error(`Revision not found: ${revisionId}`);
+    }
+    const decrypted = await this.decryptRevisionBody(userId, raw);
+    const inner = this.revisionInner();
+    if (typeof inner.restoreRevisionSnapshot !== "function") {
+      throw new Error("underlying_storage_no_restore_snapshot");
+    }
+    const head = await inner.restoreRevisionSnapshot(userId, decrypted, revisionId);
+    await this.sealNoteAndRevisionAtRest(userId, head.path, head.currentRevisionId);
+    return head;
+  }
+
+  private async sealNoteAndRevisionAtRest(
+    userId: string,
+    path: string,
+    revisionId: string | null,
+  ): Promise<void> {
+    if (!this.access.encryptionEnabled() || !revisionId) return;
+    const session = this.access.getUnlockedSession();
+    if (!session) return;
+    const inner = this.revisionInner();
+    const rawNote = await inner.read(userId, path);
+    if (rawNote && !isEncryptedNoteEnvelope(rawNote)) {
+      const envelope = await encryptNoteContent({
+        vaultKey: session.vaultKey,
+        keyId: session.keyId,
+        userId,
+        path,
+        plaintext: rawNote,
+      });
+      if (inner.patchNoteContentAtPath) {
+        await inner.patchNoteContentAtPath(userId, path, envelope);
+      } else {
+        await inner.write(userId, path, envelope);
+      }
+    }
+    const rawRev = await inner.getRevision(userId, revisionId);
+    if (rawRev && !isEncryptedNoteEnvelope(rawRev.markdown)) {
+      const envelope = await encryptNoteContent({
+        vaultKey: session.vaultKey,
+        keyId: session.keyId,
+        userId,
+        path: rawRev.path,
+        plaintext: rawRev.markdown,
+      });
+      if (inner.patchRevisionMarkdown) {
+        await inner.patchRevisionMarkdown(userId, revisionId, envelope);
+      }
+    }
   }
 
   /** Delegates to IndexedDB metadata for recent-note ordering (no decryption). */
