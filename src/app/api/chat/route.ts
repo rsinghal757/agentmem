@@ -9,10 +9,15 @@ import {
   resolveInferenceForUser,
 } from "@/lib/inference/resolve";
 import {
-  getMaxAgentStepsPerTurn,
+  getServerMaxAgentStepsPerTurn,
   isPriorAgentStepsOverBudget,
 } from "@/lib/agent/agent-step-budget";
 import { resolveEffectivePriorAgentSteps } from "@/lib/agent/agent-chat-request";
+import {
+  agentMaxStepsResponseFields,
+  agentMaxStepsResponseHeaders,
+  withAgentMaxStepsHeaders,
+} from "@/lib/agent/agent-step-response";
 
 export async function POST(request: Request) {
   const { messages, vaultMode, localVaultContext, priorAgentSteps } =
@@ -30,14 +35,17 @@ export async function POST(request: Request) {
   );
 
   if (isPriorAgentStepsOverBudget(parsedPriorSteps)) {
-    return NextResponse.json(
-      {
-        error: "AGENT_STEP_BUDGET_EXCEEDED",
-        message: `Agent step limit (${getMaxAgentStepsPerTurn()}) reached for this turn.`,
-        maxSteps: getMaxAgentStepsPerTurn(),
-        priorAgentSteps: parsedPriorSteps,
-      },
-      { status: 429 },
+    return withAgentMaxStepsHeaders(
+      NextResponse.json(
+        {
+          error: "AGENT_STEP_BUDGET_EXCEEDED",
+          message: `Agent step limit (${getServerMaxAgentStepsPerTurn()}) reached for this turn.`,
+          maxSteps: getServerMaxAgentStepsPerTurn(),
+          priorAgentSteps: parsedPriorSteps,
+          ...agentMaxStepsResponseFields(),
+        },
+        { status: 429 },
+      ),
     );
   }
 
@@ -63,17 +71,21 @@ export async function POST(request: Request) {
         priorAgentSteps: parsedPriorSteps,
       }),
       uiMessages: messages,
+      headers: agentMaxStepsResponseHeaders(),
     });
   } catch (error) {
     if (error instanceof InferenceResolveError) {
-      return NextResponse.json(
-        {
-          error: error.code,
-          message: error.message,
-          providerId: error.providerId,
-          settingsUrl: "/settings/inference",
-        },
-        { status: error.code === "CONSENT_REQUIRED" ? 403 : 503 },
+      return withAgentMaxStepsHeaders(
+        NextResponse.json(
+          {
+            error: error.code,
+            message: error.message,
+            providerId: error.providerId,
+            settingsUrl: "/settings/inference",
+            ...agentMaxStepsResponseFields(),
+          },
+          { status: error.code === "CONSENT_REQUIRED" ? 403 : 503 },
+        ),
       );
     }
     throw error;

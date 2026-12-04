@@ -4,12 +4,12 @@ import { getInferenceRegistry } from "../inference/registry";
 import { buildVaultSystemPrompt } from "./system-prompt";
 
 import {
-  getMaxAgentStepsPerTurn,
+  getServerMaxAgentStepsPerTurn,
   remainingAgentStepsForTurn,
 } from "./agent-step-budget";
 
 export function getMaxVaultAgentSteps(): number {
-  return getMaxAgentStepsPerTurn();
+  return getServerMaxAgentStepsPerTurn();
 }
 
 export interface CreateAgentOptions {

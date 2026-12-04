@@ -1,14 +1,18 @@
 import type { UIMessage } from "ai";
+import {
+  DEFAULT_MAX_AGENT_STEPS_PER_TURN,
+  parseMaxAgentStepsLimit,
+} from "./agent-step-limit";
 
-const DEFAULT_MAX_STEPS = 15;
+/** Authoritative step cap for server-side agent loops (reads `MAX_VAULT_STEPS`). */
+export function getServerMaxAgentStepsPerTurn(): number {
+  const parsed = parseMaxAgentStepsLimit(process.env.MAX_VAULT_STEPS);
+  return parsed ?? DEFAULT_MAX_AGENT_STEPS_PER_TURN;
+}
 
+/** @deprecated Prefer {@link getServerMaxAgentStepsPerTurn} on the server. */
 export function getMaxAgentStepsPerTurn(): number {
-  const raw =
-    process.env.MAX_VAULT_STEPS ??
-    process.env.NEXT_PUBLIC_MAX_VAULT_STEPS ??
-    String(DEFAULT_MAX_STEPS);
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_STEPS;
+  return getServerMaxAgentStepsPerTurn();
 }
 
 /** Count agent loop steps in the current turn (assistant messages after the last user message). */
@@ -38,14 +42,18 @@ export function countAgentStepsSinceLastUserMessage(
   return steps;
 }
 
-export function isAgentStepBudgetExceeded(messages: UIMessage[]): boolean {
-  return (
-    countAgentStepsSinceLastUserMessage(messages) >= getMaxAgentStepsPerTurn()
-  );
+export function isAgentStepBudgetExceeded(
+  messages: UIMessage[],
+  maxStepsPerTurn: number = getServerMaxAgentStepsPerTurn(),
+): boolean {
+  return countAgentStepsSinceLastUserMessage(messages) >= maxStepsPerTurn;
 }
 
-export function remainingAgentStepsForTurn(priorSteps: number): number {
-  return Math.max(0, getMaxAgentStepsPerTurn() - priorSteps);
+export function remainingAgentStepsForTurn(
+  priorSteps: number,
+  maxStepsPerTurn: number = getServerMaxAgentStepsPerTurn(),
+): number {
+  return Math.max(0, maxStepsPerTurn - priorSteps);
 }
 
 export function parsePriorAgentSteps(raw: unknown): number {
@@ -54,6 +62,9 @@ export function parsePriorAgentSteps(raw: unknown): number {
     : 0;
 }
 
-export function isPriorAgentStepsOverBudget(priorSteps: number): boolean {
-  return priorSteps >= getMaxAgentStepsPerTurn();
+export function isPriorAgentStepsOverBudget(
+  priorSteps: number,
+  maxStepsPerTurn: number = getServerMaxAgentStepsPerTurn(),
+): boolean {
+  return priorSteps >= maxStepsPerTurn;
 }

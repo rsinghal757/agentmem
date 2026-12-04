@@ -1,6 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import type { UIMessage } from "ai";
 import { shouldAutoSubmitLocalToolContinuation } from "./local-tool-continuation";
+import {
+  resetClientMaxAgentStepsPerTurnForTests,
+  setClientMaxAgentStepsPerTurn,
+} from "./agent-step-budget-client";
 
 describe("shouldAutoSubmitLocalToolContinuation", () => {
   it("never auto-submits for hosted request mode", () => {
@@ -11,7 +15,8 @@ describe("shouldAutoSubmitLocalToolContinuation", () => {
   });
 
   it("blocks auto-submit when step budget is exhausted", () => {
-    process.env.MAX_VAULT_STEPS = "1";
+    resetClientMaxAgentStepsPerTurnForTests();
+    setClientMaxAgentStepsPerTurn(1);
     const messages: UIMessage[] = [
       { id: "1", role: "user", parts: [{ type: "text", text: "hi" }] },
       {
@@ -21,6 +26,6 @@ describe("shouldAutoSubmitLocalToolContinuation", () => {
       },
     ];
     expect(shouldAutoSubmitLocalToolContinuation("local", messages)).toBe(false);
-    delete process.env.MAX_VAULT_STEPS;
+    resetClientMaxAgentStepsPerTurnForTests();
   });
 });

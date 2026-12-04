@@ -26,6 +26,10 @@ import {
 import { setAgentChatStreamActive } from "@/lib/agent/agent-chat-stream-lock";
 import { shouldAutoSubmitLocalToolContinuation } from "@/lib/agent/local-tool-continuation";
 import { buildChatTransportRequestBody } from "@/lib/agent/agent-chat-request";
+import {
+  applyMaxAgentStepsFromPayload,
+  applyMaxAgentStepsFromResponse,
+} from "@/lib/agent/agent-step-budget-client";
 import { cn, DEFAULT_THREAD_ID } from "@/lib/utils";
 import {
   collectUnsavedHistoryMessages,
@@ -96,6 +100,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         },
         fetch: (async (url, init) => {
           const response = await fetch(url, init);
+          applyMaxAgentStepsFromResponse(response);
           const gate = await inferenceGateFromResponse(response);
           if (gate) {
             setInferenceGateRef.current(gate);
@@ -235,14 +240,19 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   useEffect(() => {
     const params = new URLSearchParams({ vaultMode });
     fetch(`/api/inference/status?${params}`)
-      .then((res) => res.json())
+      .then((res) => {
+        applyMaxAgentStepsFromResponse(res);
+        return res.json();
+      })
       .then(
         (data: {
           allowed?: boolean;
           error?: string;
           message?: string;
           settingsUrl?: string;
+          maxAgentStepsPerTurn?: number;
         }) => {
+          applyMaxAgentStepsFromPayload(data);
           if (data.allowed) {
             setInferenceGate(null);
             return;
@@ -262,8 +272,12 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     }
     const params = new URLSearchParams({ vaultMode });
     fetch(`/api/inference/status?${params}`)
-      .then((res) => res.json())
+      .then((res) => {
+        applyMaxAgentStepsFromResponse(res);
+        return res.json();
+      })
       .then((data) => {
+        applyMaxAgentStepsFromPayload(data);
         const gate = inferenceGateFromStatusPayload(data);
         if (gate) {
           setInferenceGate(gate);
