@@ -3,6 +3,7 @@ import { indexedDB } from "fake-indexeddb";
 import {
   runVaultIdbUpgrade,
   VAULT_IDB_NAME,
+  VAULT_IDB_META_STORE,
   VAULT_IDB_STORE,
   VAULT_IDB_REVISIONS_STORE,
 } from "./idb-schema";
@@ -21,6 +22,7 @@ describe("vault IndexedDB schema upgrade", () => {
     expect(db.objectStoreNames.contains(VAULT_IDB_STORE)).toBe(true);
     expect(db.objectStoreNames.contains(VAULT_SEARCH_IDB_STORE)).toBe(true);
     expect(db.objectStoreNames.contains(VAULT_IDB_REVISIONS_STORE)).toBe(true);
+    expect(db.objectStoreNames.contains(VAULT_IDB_META_STORE)).toBe(true);
 
     const tx = db.transaction(VAULT_IDB_STORE, "readonly");
     const store = tx.objectStore(VAULT_IDB_STORE);

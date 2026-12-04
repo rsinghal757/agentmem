@@ -1,6 +1,6 @@
 import type { VaultSearchResult, VaultStorage } from "@/types/vault";
 import { parseFrontmatter, extractBody } from "./markdown";
-import { rebuildVaultSearchIndex } from "./retrieval/rebuild";
+import { ensureVaultSearchIndexReady } from "./retrieval/search-index-backfill";
 import { searchIndexedVaultDocuments } from "./retrieval/search-from-index";
 import type { VaultSearchMode, VaultSearchOptions } from "./retrieval/types";
 import { getSearchIndexFromStorage } from "./retrieval/index-sync";
@@ -24,25 +24,18 @@ export async function vaultSearch(
 
   const index = options.index ?? getSearchIndexFromStorage(storage);
   if (index) {
-    let docs = await index.listForUser(userId);
     const wantsEmbeddings =
       options.embeddingsEnabled && (mode === "semantic" || mode === "hybrid");
-    if (docs.length === 0) {
-      await rebuildVaultSearchIndex(userId, storage, index, {
-        embeddingsEnabled: wantsEmbeddings,
-      });
-      docs = await index.listForUser(userId);
-    } else if (wantsEmbeddings && docs.some((doc) => !doc.embedding)) {
-      await rebuildVaultSearchIndex(userId, storage, index, {
-        embeddingsEnabled: true,
-      });
-      docs = await index.listForUser(userId);
-    }
+
+    await ensureVaultSearchIndexReady(userId, storage, index, { wantsEmbeddings });
+
+    const docs = await index.listForUser(userId);
 
     return searchIndexedVaultDocuments(docs, trimmed, {
       ...options,
       mode,
       limit,
+      embeddingsEnabled: wantsEmbeddings,
     });
   }
 

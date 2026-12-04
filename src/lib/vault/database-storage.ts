@@ -133,6 +133,37 @@ export class DatabaseVaultStorage implements VaultStorage {
     return paths;
   }
 
+  /** Repopulate hosted search derived columns for every markdown note. */
+  async refreshSearchDerivedFields(
+    userId: string,
+    options: { embeddingsEnabled?: boolean } = {},
+  ): Promise<number> {
+    const db = await this.requireDb();
+    const paths = (await this.list(userId, "", true)).filter((path) => path.endsWith(".md"));
+    let updated = 0;
+
+    for (const path of paths) {
+      const content = await this.read(userId, path);
+      if (!content) continue;
+      const derived = deriveVaultNoteFields(content, options);
+      await db
+        .update(vaultNotes)
+        .set({
+          title: derived.title,
+          tags: derived.tags,
+          noteType: derived.noteType,
+          wikilinks: derived.wikilinks,
+          wordCount: derived.wordCount,
+          searchBody: derived.searchBody,
+          embeddingJson: derived.embeddingJson,
+        })
+        .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, path)));
+      updated += 1;
+    }
+
+    return updated;
+  }
+
   async exists(userId: string, filePath: string): Promise<boolean> {
     const db = await this.requireDb();
     const normalizedPath = normalizeVaultPath(filePath);

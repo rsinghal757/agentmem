@@ -7,6 +7,7 @@ export const VAULT_IDB_VERSION = 2;
 export const VAULT_IDB_STORE = "notes";
 /** Reserved for PR 06 revision history — created defensively when missing. */
 export const VAULT_IDB_REVISIONS_STORE = "revisions";
+export const VAULT_IDB_META_STORE = "meta";
 
 interface VaultNoteRecordLike {
   key: string;
@@ -116,6 +117,18 @@ export function backfillSearchDocsFromNotes(
   };
 }
 
+export function ensureMetaObjectStore(db: IDBDatabase, transaction: IDBTransaction | null): void {
+  if (!db.objectStoreNames.contains(VAULT_IDB_META_STORE)) {
+    const store = db.createObjectStore(VAULT_IDB_META_STORE, { keyPath: "key" });
+    ensureIndex(store, "by_user", "userId", { unique: false });
+    return;
+  }
+
+  if (!transaction) return;
+  const store = transaction.objectStore(VAULT_IDB_META_STORE);
+  ensureIndex(store, "by_user", "userId", { unique: false });
+}
+
 export function runVaultIdbUpgrade(
   db: IDBDatabase,
   transaction: IDBTransaction | null,
@@ -124,6 +137,7 @@ export function runVaultIdbUpgrade(
   ensureNotesObjectStore(db, transaction);
   ensureRevisionsObjectStore(db, transaction);
   ensureSearchDocsObjectStore(db, transaction);
+  ensureMetaObjectStore(db, transaction);
 
   if (oldVersion < 2 && transaction) {
     backfillSearchDocsFromNotes(transaction);

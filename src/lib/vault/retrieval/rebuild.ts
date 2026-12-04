@@ -29,5 +29,7 @@ export async function rebuildVaultSearchIndex(
     indexed += 1;
   }
 
+  await index.markSearchIndexBackfillComplete(userId);
+
   return indexed;
 }

@@ -29,6 +29,9 @@ export function searchIndexedVaultDocuments(
   const updatedAts = docs.map((doc) => doc.updatedAt);
   const maxUpdatedAt = Math.max(...updatedAts, now);
   const minUpdatedAt = Math.min(...updatedAts, maxUpdatedAt);
+  const embeddingsAvailable = Boolean(
+    options.embeddingsEnabled && docs.some((doc) => doc.embedding && doc.embedding.length > 0),
+  );
 
   const scored = docs
     .map((doc) => {
@@ -38,6 +41,7 @@ export function searchIndexedVaultDocuments(
         queryTerms,
         queryLower,
         mode: options.mode,
+        embeddingsAvailable,
         now,
         contextPath: options.contextPath,
         maxUpdatedAt,

@@ -40,6 +40,7 @@ describe("incremental vault search index", () => {
     test("vaultSearch ranks matching notes via index without extra reads", async () => {
       await storage.write(USER, "math/graph.md", NOTE_A);
       await storage.write(USER, "food/bread.md", NOTE_B);
+      await storage.getSearchIndex().markSearchIndexBackfillComplete(USER);
 
       let readCount = 0;
       const tracking = new Proxy(storage, {

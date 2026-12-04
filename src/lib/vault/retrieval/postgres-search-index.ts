@@ -1,6 +1,6 @@
 import { getDb } from "@/db";
 import { vaultNotes } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { extractBody } from "@/lib/vault/markdown";
 import { parseEmbeddingJson } from "./embeddings";
 import type { VaultSearchDocument, VaultSearchIndex } from "./types";
@@ -17,6 +17,33 @@ export class PostgresVaultSearchIndex implements VaultSearchIndex {
 
   async removeAllForUser(_userId: string): Promise<void> {
     // Caller deletes notes explicitly.
+  }
+
+  async isSearchIndexBackfillComplete(userId: string): Promise<boolean> {
+    const db = await getDb();
+    if (!db) return true;
+
+    const missing = await db
+      .select({ id: vaultNotes.id })
+      .from(vaultNotes)
+      .where(
+        and(
+          eq(vaultNotes.userId, userId),
+          sql`${vaultNotes.path} LIKE '%.md'`,
+          or(isNull(vaultNotes.searchBody), eq(vaultNotes.searchBody, "")),
+        ),
+      )
+      .limit(1);
+
+    return missing.length === 0;
+  }
+
+  async markSearchIndexBackfillComplete(_userId: string): Promise<void> {
+    // Completion is derived from populated `search_body` columns.
+  }
+
+  async clearSearchIndexBackfillComplete(_userId: string): Promise<void> {
+    // No separate marker; use refreshSearchDerivedFields to repopulate columns.
   }
 
   async listForUser(userId: string): Promise<VaultSearchDocument[]> {

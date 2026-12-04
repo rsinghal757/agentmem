@@ -33,6 +33,10 @@ export interface VaultSearchIndex {
   remove(userId: string, path: string): Promise<void>;
   removeAllForUser(userId: string): Promise<void>;
   listForUser(userId: string): Promise<VaultSearchDocument[]>;
+  /** True only after a full vault backfill completed (incremental upserts do not set this). */
+  isSearchIndexBackfillComplete(userId: string): Promise<boolean>;
+  markSearchIndexBackfillComplete(userId: string): Promise<void>;
+  clearSearchIndexBackfillComplete(userId: string): Promise<void>;
 }
 
 export interface VaultSearchIndexProvider {

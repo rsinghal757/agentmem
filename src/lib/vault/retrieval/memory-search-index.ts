@@ -1,4 +1,5 @@
 import { vaultStorageKey } from "@/lib/vault/storage-keys";
+import { VAULT_SEARCH_INDEX_VERSION } from "./search-index-version";
 import type { VaultSearchDocument, VaultSearchIndex } from "./types";
 
 function indexKey(userId: string, path: string): string {
@@ -8,9 +9,11 @@ function indexKey(userId: string, path: string): string {
 /** In-memory search index for unit tests and hosted adapters. */
 export class MemoryVaultSearchIndex implements VaultSearchIndex {
   private readonly docs = new Map<string, VaultSearchDocument>();
+  private readonly backfillComplete = new Map<string, number>();
 
   clear(): void {
     this.docs.clear();
+    this.backfillComplete.clear();
   }
 
   async upsert(doc: VaultSearchDocument): Promise<void> {
@@ -28,6 +31,7 @@ export class MemoryVaultSearchIndex implements VaultSearchIndex {
         this.docs.delete(key);
       }
     }
+    await this.clearSearchIndexBackfillComplete(userId);
   }
 
   async listForUser(userId: string): Promise<VaultSearchDocument[]> {
@@ -39,5 +43,18 @@ export class MemoryVaultSearchIndex implements VaultSearchIndex {
       }
     }
     return results;
+  }
+
+  async isSearchIndexBackfillComplete(userId: string): Promise<boolean> {
+    const version = this.backfillComplete.get(userId);
+    return version === VAULT_SEARCH_INDEX_VERSION;
+  }
+
+  async markSearchIndexBackfillComplete(userId: string): Promise<void> {
+    this.backfillComplete.set(userId, VAULT_SEARCH_INDEX_VERSION);
+  }
+
+  async clearSearchIndexBackfillComplete(userId: string): Promise<void> {
+    this.backfillComplete.delete(userId);
   }
 }

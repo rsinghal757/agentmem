@@ -1,5 +1,6 @@
-import { ensureSearchDocsObjectStore } from "@/lib/vault/idb-schema";
+import { ensureSearchDocsObjectStore, VAULT_IDB_META_STORE } from "@/lib/vault/idb-schema";
 import { vaultStorageKey } from "@/lib/vault/storage-keys";
+import { VAULT_SEARCH_INDEX_VERSION } from "./search-index-version";
 import type { VaultSearchDocument, VaultSearchIndex } from "./types";
 
 export const VAULT_SEARCH_IDB_STORE = "search_docs";
@@ -8,7 +9,16 @@ export interface VaultSearchDocRecord extends VaultSearchDocument {
   key: string;
 }
 
-type IdbFactoryLike = Pick<IDBFactory, "open">;
+export interface VaultSearchBackfillMetaRecord {
+  key: string;
+  userId: string;
+  searchIndexBackfilledAt: number;
+  searchIndexVersion: number;
+}
+
+function backfillMetaKey(userId: string): string {
+  return vaultStorageKey(userId, "__search_index_backfill__");
+}
 
 function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -53,7 +63,7 @@ export class IndexedDbVaultSearchIndex implements VaultSearchIndex {
 
   async removeAllForUser(userId: string): Promise<void> {
     const db = await this.openDatabase();
-    const tx = db.transaction(VAULT_SEARCH_IDB_STORE, "readwrite");
+    const tx = db.transaction([VAULT_SEARCH_IDB_STORE, VAULT_IDB_META_STORE], "readwrite");
     const store = tx.objectStore(VAULT_SEARCH_IDB_STORE);
     const records = (await idbRequest(
       store.index("by_user").getAll(userId),
@@ -61,6 +71,7 @@ export class IndexedDbVaultSearchIndex implements VaultSearchIndex {
     for (const record of records) {
       store.delete(record.key);
     }
+    tx.objectStore(VAULT_IDB_META_STORE).delete(backfillMetaKey(userId));
     await idbTransactionDone(tx);
   }
 
@@ -74,11 +85,50 @@ export class IndexedDbVaultSearchIndex implements VaultSearchIndex {
     return records.map(({ key: _key, ...doc }) => doc);
   }
 
+  async isSearchIndexBackfillComplete(userId: string): Promise<boolean> {
+    const db = await this.openDatabase();
+    if (!db.objectStoreNames.contains(VAULT_IDB_META_STORE)) return false;
+    const tx = db.transaction(VAULT_IDB_META_STORE, "readonly");
+    const record = await idbRequest<VaultSearchBackfillMetaRecord | undefined>(
+      tx.objectStore(VAULT_IDB_META_STORE).get(backfillMetaKey(userId)),
+    );
+    await idbTransactionDone(tx);
+    return record?.searchIndexVersion === VAULT_SEARCH_INDEX_VERSION;
+  }
+
+  async markSearchIndexBackfillComplete(userId: string): Promise<void> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_META_STORE, "readwrite");
+    const record: VaultSearchBackfillMetaRecord = {
+      key: backfillMetaKey(userId),
+      userId,
+      searchIndexBackfilledAt: Date.now(),
+      searchIndexVersion: VAULT_SEARCH_INDEX_VERSION,
+    };
+    tx.objectStore(VAULT_IDB_META_STORE).put(record);
+    await idbTransactionDone(tx);
+  }
+
+  async clearSearchIndexBackfillComplete(userId: string): Promise<void> {
+    const db = await this.openDatabase();
+    if (!db.objectStoreNames.contains(VAULT_IDB_META_STORE)) return;
+    const tx = db.transaction(VAULT_IDB_META_STORE, "readwrite");
+    tx.objectStore(VAULT_IDB_META_STORE).delete(backfillMetaKey(userId));
+    await idbTransactionDone(tx);
+  }
+
   /** Wipe every search document (tests and dev reset). */
   async clear(): Promise<void> {
     const db = await this.openDatabase();
-    const tx = db.transaction(VAULT_SEARCH_IDB_STORE, "readwrite");
+    const stores: string[] = [VAULT_SEARCH_IDB_STORE];
+    if (db.objectStoreNames.contains(VAULT_IDB_META_STORE)) {
+      stores.push(VAULT_IDB_META_STORE);
+    }
+    const tx = db.transaction(stores, "readwrite");
     tx.objectStore(VAULT_SEARCH_IDB_STORE).clear();
+    if (db.objectStoreNames.contains(VAULT_IDB_META_STORE)) {
+      tx.objectStore(VAULT_IDB_META_STORE).clear();
+    }
     await idbTransactionDone(tx);
   }
 }

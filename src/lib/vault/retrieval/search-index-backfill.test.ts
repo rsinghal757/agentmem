@@ -1,0 +1,54 @@
+import { describe, expect, test, beforeEach } from "bun:test";
+import { InMemoryVaultStorage } from "@/lib/vault/memory-storage";
+import { vaultSearch } from "@/lib/vault/search";
+import { buildSearchDocument } from "./search-document";
+
+const USER = "backfill-regression-user";
+
+const OLD_NOTE = `---
+title: "Graph"
+tags: [math]
+type: concept
+created: "2026-01-01T00:00:00.000Z"
+updated: "2026-01-01T00:00:00.000Z"
+---
+
+UniqueOldTerm appears in graph nodes and edges.
+`;
+
+const NEW_NOTE = `---
+title: "Bread"
+tags: [food]
+type: reference
+created: "2026-01-02T00:00:00.000Z"
+updated: "2026-01-02T00:00:00.000Z"
+---
+
+Freshly edited banana bread recipe.
+`;
+
+describe("search index backfill completion marker", () => {
+  let storage: InMemoryVaultStorage;
+
+  beforeEach(() => {
+    storage = new InMemoryVaultStorage();
+  });
+
+  test("does not treat a single incremental index entry as a completed backfill", async () => {
+    await storage.write(USER, "math/graph.md", OLD_NOTE);
+    await storage.write(USER, "food/bread.md", NEW_NOTE);
+
+    const index = storage.getSearchIndex();
+    await index.removeAllForUser(USER);
+    const editedOnly = buildSearchDocument(USER, "food/bread.md", NEW_NOTE, {
+      updatedAt: Date.now(),
+    });
+    expect(editedOnly).not.toBeNull();
+    await index.upsert(editedOnly!);
+    expect(await index.isSearchIndexBackfillComplete(USER)).toBe(false);
+
+    const results = await vaultSearch(USER, "UniqueOldTerm", "fulltext", 5, storage);
+    expect(results.some((result) => result.path === "math/graph.md")).toBe(true);
+    expect(await index.isSearchIndexBackfillComplete(USER)).toBe(true);
+  });
+});

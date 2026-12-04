@@ -10,6 +10,8 @@ export interface ScoreDocumentInput {
   queryTerms: string[];
   queryLower: string;
   mode: VaultSearchMode;
+  /** When false, semantic/hybrid modes fall back to lexical scoring. */
+  embeddingsAvailable: boolean;
   now: number;
   contextPath?: string;
   maxUpdatedAt: number;
@@ -48,13 +50,11 @@ export function scoreSearchDocument(input: ScoreDocumentInput): ScoredDocument {
   }
 
   let semanticScore = 0;
-  if (mode === "semantic" || mode === "hybrid") {
+  const useEmbeddings =
+    input.embeddingsAvailable && (mode === "semantic" || mode === "hybrid") && Boolean(doc.embedding);
+  if (useEmbeddings) {
     const queryEmbedding = localTextEmbedding(queryLower);
-    if (doc.embedding) {
-      semanticScore = cosineSimilarity(queryEmbedding, doc.embedding);
-    } else {
-      semanticScore = 0;
-    }
+    semanticScore = cosineSimilarity(queryEmbedding, doc.embedding!);
   }
 
   const span =
@@ -76,12 +76,14 @@ export function scoreSearchDocument(input: ScoreDocumentInput): ScoredDocument {
   graphScore += Math.min(backlinks / 10, 0.3);
 
   const combined =
-    mode === "fulltext"
+    mode === "fulltext" || (mode === "semantic" && !input.embeddingsAvailable)
       ? fulltextScore
       : mode === "semantic"
-        ? semanticScore * 20 + recencyScore * 2
+        ? semanticScore * 20 + recencyScore * 2 + fulltextScore
         : WEIGHT_FULLTEXT * fulltextScore +
-          WEIGHT_SEMANTIC * semanticScore * 20 +
+          (input.embeddingsAvailable
+            ? WEIGHT_SEMANTIC * semanticScore * 20
+            : 0) +
           WEIGHT_RECENCY * recencyScore * 5 +
           WEIGHT_GRAPH * graphScore * 5;
 

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { queryTermsFromQuery, scoreSearchDocument } from "./scoring";
+import { searchIndexedVaultDocuments } from "./search-from-index";
 import type { VaultSearchDocument } from "./types";
 
 describe("search scoring", () => {
@@ -28,6 +29,7 @@ describe("search scoring", () => {
       queryTerms: ["graph"],
       queryLower: "graph",
       mode: "hybrid",
+      embeddingsAvailable: true,
       now: 2000,
       maxUpdatedAt: 2000,
       minUpdatedAt: 0,
@@ -36,5 +38,40 @@ describe("search scoring", () => {
 
     expect(scored.fulltextScore).toBeGreaterThan(0);
     expect(scored.score).toBeGreaterThan(0);
+  });
+
+  test("semantic mode falls back to fulltext when embeddings are unavailable", () => {
+    const graph: VaultSearchDocument = {
+      userId: "u",
+      path: "graph.md",
+      title: "Graph",
+      tags: ["math"],
+      type: "concept",
+      corpus: "graph nodes edges",
+      body: "graph nodes edges",
+      wikilinks: [],
+      updatedAt: 1000,
+      wordCount: 3,
+    };
+    const bread: VaultSearchDocument = {
+      userId: "u",
+      path: "bread.md",
+      title: "Bread",
+      tags: ["food"],
+      type: "reference",
+      corpus: "banana bread recipe",
+      body: "banana bread recipe",
+      wikilinks: [],
+      updatedAt: 2000,
+      wordCount: 3,
+    };
+
+    const results = searchIndexedVaultDocuments([graph, bread], "graph", {
+      mode: "semantic",
+      limit: 5,
+      embeddingsEnabled: false,
+    });
+
+    expect(results[0]?.path).toBe("graph.md");
   });
 });
