@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { randomUUID } from "crypto";
 import { vaultNoteRevisions, vaultNotes } from "@/db/schema";
 import { DatabaseVaultStorage } from "./database-storage";
+import { validateLinearRevisionChain } from "./note-revision-engine";
 
 type NoteRow = {
   id: number;
@@ -46,6 +47,7 @@ function createMockVaultDb(options?: {
   let txnNotes: NoteRow[] | null = null;
   let txnRevisions: RevRow[] | null = null;
   let vanishHeadUpdatesRemaining = options?.vanishRowOnUpdate ? 1 : 0;
+  let sharedNoteAdvisoryTail = Promise.resolve();
 
   function matchNoteWhere(row: NoteRow, clause: unknown): boolean {
     const chunks = Array.isArray(clause) ? clause : [clause];
@@ -108,7 +110,27 @@ function createMockVaultDb(options?: {
   }
 
   function buildTx() {
-    return {
+    const advisoryReleases: Array<() => void> = [];
+
+    const tx = {
+      async execute(query: unknown) {
+        const text = String(query);
+        if (!text.includes("pg_advisory_xact_lock")) return;
+        if (!text.includes("vault:note:")) return;
+        const prev = sharedNoteAdvisoryTail;
+        let release!: () => void;
+        sharedNoteAdvisoryTail = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await prev;
+        txnRevisions = cloneRevisions(revisions);
+        txnNotes = cloneNotes(notes);
+        advisoryReleases.push(release);
+      },
+      releaseAdvisoryLocks() {
+        for (const release of advisoryReleases) release();
+        advisoryReleases.length = 0;
+      },
       select: () => buildSelect(true),
       insert(table: typeof vaultNotes | typeof vaultNoteRevisions) {
         return {
@@ -126,6 +148,17 @@ function createMockVaultDb(options?: {
                 meta: (payload.meta as string | null) ?? null,
                 createdAt: (payload.createdAt as Date) ?? new Date(),
               };
+              const duplicate = txnRevisions!.find(
+                (existing) =>
+                  existing.userId === row.userId &&
+                  existing.noteId === row.noteId &&
+                  existing.parentRevisionIds === row.parentRevisionIds,
+              );
+              if (duplicate) {
+                throw new Error(
+                  "duplicate key value violates unique constraint vault_note_revisions_note_parent_unique",
+                );
+              }
               txnRevisions!.push(row);
               return Promise.resolve();
             }
@@ -238,6 +271,7 @@ function createMockVaultDb(options?: {
         };
       },
     };
+    return tx;
   }
 
   const db = {
@@ -267,12 +301,14 @@ function createMockVaultDb(options?: {
       txnNotes = cloneNotes(notes);
       txnRevisions = cloneRevisions(revisions);
       vanishHeadUpdatesRemaining = options?.vanishRowOnUpdate ? 1 : 0;
+      const tx = buildTx();
       try {
-        const result = await fn(buildTx());
+        const result = await fn(tx);
         notes = txnNotes;
         revisions = txnRevisions;
         return result;
       } finally {
+        tx.releaseAdvisoryLocks();
         txnNotes = null;
         txnRevisions = null;
       }
@@ -409,6 +445,47 @@ describe("DatabaseVaultStorage Codex regressions", () => {
     const revs = await storage.listRevisions(userId, noteId);
     const restoreRev = revs.find((r) => r.meta?.restoredFromRevisionId === createRevisionId);
     expect(restoreRev?.parentRevisionIds).toEqual([updateRevisionId]);
+  });
+
+  test("overlapping restores on deleted note chain parents sequentially", async () => {
+    const userId = `db-concurrent-restore-${randomUUID()}`;
+    const noteId = randomUUID();
+    const createRevisionId = randomUUID();
+    const deleteRevisionId = randomUUID();
+    const mock = createMockVaultDb();
+    mock.seedRevision({
+      revisionId: createRevisionId,
+      userId,
+      noteId,
+      parentRevisionIds: "[]",
+      operation: "create",
+      content: "v1",
+      path: "gone.md",
+      schemaVersion: 1,
+      meta: null,
+    });
+    mock.seedRevision({
+      revisionId: deleteRevisionId,
+      userId,
+      noteId,
+      parentRevisionIds: JSON.stringify([createRevisionId]),
+      operation: "delete",
+      content: "v1",
+      path: "gone.md",
+      schemaVersion: 1,
+      meta: null,
+    });
+
+    const storage = new DatabaseVaultStorage(async () => mock.db as never);
+    await storage.restoreRevision(userId, createRevisionId);
+    await storage.restoreRevision(userId, createRevisionId);
+
+    const revs = await storage.listRevisions(userId, noteId);
+    const restores = revs.filter((r) => r.meta?.restoredFromRevisionId === createRevisionId);
+    expect(restores).toHaveLength(2);
+    expect(restores[0]?.parentRevisionIds).toEqual([deleteRevisionId]);
+    expect(restores[1]?.parentRevisionIds).toEqual([restores[0]!.revisionId]);
+    expect(validateLinearRevisionChain(revs)).toBe(true);
   });
 
   test("restore rolls back revision when vault_notes upsert fails", async () => {

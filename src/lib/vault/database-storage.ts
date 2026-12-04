@@ -19,6 +19,10 @@ import {
   headFromRevisionGraph,
   resolveParentHeadForRestore,
 } from "./note-revision-engine";
+import {
+  acquireVaultNoteAdvisoryLock,
+  acquireVaultPathAdvisoryLock,
+} from "./vault-postgres-locks";
 
 type DbResolver = typeof getDb;
 type DbClient = NonNullable<Awaited<ReturnType<DbResolver>>>;
@@ -182,6 +186,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         .for("update");
 
       if (existing[0]) {
+        await acquireVaultNoteAdvisoryLock(tx, userId, existing[0].noteId);
         const head = rowToHead(existing[0]);
         const revision = createNoteRevision({
           noteId: head.noteId,
@@ -205,6 +210,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         }
       }
 
+      await acquireVaultPathAdvisoryLock(tx, userId, normalizedPath);
       const proposedNoteId = newNoteId();
       const upserted = await tx
         .insert(vaultNotes)
@@ -227,6 +233,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         .returning();
 
       const row = upserted[0]!;
+      await acquireVaultNoteAdvisoryLock(tx, userId, row.noteId);
       const revision = revisionAfterPathUpsert({
         proposedNoteId,
         winningNoteId: row.noteId,
@@ -263,6 +270,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         .for("update");
       if (!existing[0]) return;
 
+      await acquireVaultNoteAdvisoryLock(tx, userId, existing[0].noteId);
       const head = rowToHead(existing[0]);
       const revision = createNoteRevision({
         noteId: head.noteId,
@@ -293,6 +301,8 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     let movedHead: NoteHead | null = null;
 
     await db.transaction(async (tx) => {
+      await acquireVaultPathAdvisoryLock(tx, userId, to);
+
       const target = await tx
         .select()
         .from(vaultNotes)
@@ -313,6 +323,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         throw new Error(`Cannot move missing note: ${from}`);
       }
 
+      await acquireVaultNoteAdvisoryLock(tx, userId, existing[0].noteId);
       const head = rowToHead(existing[0]);
       const revision = createNoteRevision({
         noteId: head.noteId,
@@ -371,6 +382,9 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
       const content = resolveRestoreContent(revision);
       const historicalPath = normalizeVaultPath(revision.path);
 
+      await acquireVaultNoteAdvisoryLock(tx, userId, revision.noteId);
+      await acquireVaultPathAdvisoryLock(tx, userId, historicalPath);
+
       const lockedByNoteId = await tx
         .select()
         .from(vaultNotes)
@@ -402,11 +416,20 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         )
         .orderBy(asc(vaultNoteRevisions.createdAt));
       const history = historyRows.map(rowToRevision);
-      const historicalHead = headFromRevisionGraph(userId, revision.noteId, history);
+      const historicalHead = headFromRevisionGraph(
+        userId,
+        revision.noteId,
+        history,
+        liveHead?.currentRevisionId,
+      );
       const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
       const targetPath =
         parentHead && !parentHead.deleted ? parentHead.path : revision.path;
       const normalizedPath = normalizeVaultPath(targetPath);
+
+      if (normalizedPath !== historicalPath) {
+        await acquireVaultPathAdvisoryLock(tx, userId, normalizedPath);
+      }
 
       const liveAtPath =
         normalizedPath === historicalPath

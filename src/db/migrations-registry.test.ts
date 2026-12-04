@@ -49,6 +49,7 @@ describe("drizzle migrations registry", () => {
     const sql = readFileSync(sqlPath, "utf8");
     expect(sql).toContain("vault_note_revisions");
     expect(sql).toContain("note_id");
+    expect(sql).toContain("vault_note_revisions_note_parent_unique");
     expect(sql.toLowerCase()).not.toContain("drop table");
   });
 
@@ -77,7 +78,7 @@ describe("drizzle migrations registry", () => {
         executeCount += 1;
       },
     });
-    expect(executeCount).toBe(10);
+    expect(executeCount).toBe(11);
   });
 
   test("ensureNostrIdentityTables runs post-migrate DDL for links and challenges", async () => {

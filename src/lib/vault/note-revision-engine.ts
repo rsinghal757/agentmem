@@ -91,7 +91,10 @@ export function sortRevisionsChronologically(revisions: NoteRevision[]): NoteRev
 }
 
 /** Pick the revision that no other revision lists as a parent (DAG head). */
-export function findHeadRevision(revisions: NoteRevision[]): NoteRevision | null {
+export function findHeadRevision(
+  revisions: NoteRevision[],
+  options?: { preferredRevisionId?: string | null },
+): NoteRevision | null {
   if (revisions.length === 0) return null;
   const byId = new Set(revisions.map((revision) => revision.revisionId));
   const referencedAsParent = new Set(
@@ -104,7 +107,15 @@ export function findHeadRevision(revisions: NoteRevision[]): NoteRevision | null
   );
   if (heads.length === 0) return null;
   if (heads.length === 1) return heads[0]!;
-  return [...heads].sort((a, b) => a.revisionId.localeCompare(b.revisionId)).at(-1)!;
+
+  if (options?.preferredRevisionId) {
+    const preferred = heads.find((h) => h.revisionId === options.preferredRevisionId);
+    if (preferred) return preferred;
+  }
+
+  const nonDelete = heads.filter((revision) => revision.operation !== "delete");
+  const pool = nonDelete.length > 0 ? nonDelete : heads;
+  return [...pool].sort((a, b) => a.revisionId.localeCompare(b.revisionId)).at(-1)!;
 }
 
 /** Order revisions parent-before-child using the revision graph (deterministic on ties). */
@@ -149,10 +160,13 @@ export function headFromRevisionGraph(
   userId: string,
   noteId: string,
   revisions: NoteRevision[],
+  preferredHeadRevisionId?: string | null,
 ): NoteHead | null {
   if (revisions.length === 0) return null;
   const ordered = sortRevisionsByAncestry(revisions);
-  const headRevision = findHeadRevision(revisions);
+  const headRevision = findHeadRevision(revisions, {
+    preferredRevisionId: preferredHeadRevisionId,
+  });
   if (!headRevision) return null;
   const root = ordered[0] ?? headRevision;
   return {

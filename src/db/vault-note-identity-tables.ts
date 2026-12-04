@@ -71,6 +71,11 @@ export async function ensureVaultNoteIdentityAndRevisionsTables(
   `);
 
   await database.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS vault_note_revisions_note_parent_unique
+    ON vault_note_revisions (user_id, note_id, parent_revision_ids);
+  `);
+
+  await database.execute(sql`
     INSERT INTO vault_note_revisions (
       revision_id,
       user_id,

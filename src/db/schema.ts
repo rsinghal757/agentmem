@@ -48,6 +48,11 @@ export const vaultNoteRevisions = pgTable(
   (table) => [
     index("vault_note_revisions_user_note_idx").on(table.userId, table.noteId),
     index("vault_note_revisions_user_revision_idx").on(table.userId, table.revisionId),
+    unique("vault_note_revisions_note_parent_unique").on(
+      table.userId,
+      table.noteId,
+      table.parentRevisionIds,
+    ),
   ],
 );
 

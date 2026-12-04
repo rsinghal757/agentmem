@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import {
   createNoteRevision,
   findHeadRevision,
+  headFromRevisionGraph,
   sortRevisionsByAncestry,
   sortRevisionsChronologically,
   validateLinearRevisionChain,
@@ -44,6 +45,43 @@ describe("note-revision-engine", () => {
       timestamp: 3,
     });
     expect(validateLinearRevisionChain([create, update, orphan])).toBe(false);
+  });
+
+  test("findHeadRevision prefers non-delete tips when multiple heads exist", () => {
+    const tombstone = createNoteRevision({
+      noteId: "n",
+      path: "a.md",
+      markdown: "gone",
+      operation: "delete",
+      parentRevisionIds: ["create"],
+      revisionId: "delete-rev",
+      timestamp: 3,
+    });
+    const branch = createNoteRevision({
+      noteId: "n",
+      path: "a.md",
+      markdown: "restored",
+      operation: "update",
+      parentRevisionIds: ["create"],
+      revisionId: "restore-rev",
+      timestamp: 4,
+    });
+    const create = createNoteRevision({
+      noteId: "n",
+      path: "a.md",
+      markdown: "v1",
+      operation: "create",
+      parentRevisionIds: [],
+      revisionId: "create",
+      timestamp: 1,
+    });
+
+    expect(findHeadRevision([create, tombstone, branch])?.revisionId).toBe(
+      "restore-rev",
+    );
+    const head = headFromRevisionGraph("user", "n", [create, tombstone, branch]);
+    expect(head?.deleted).toBe(false);
+    expect(head?.currentRevisionId).toBe("restore-rev");
   });
 
   test("validateLinearRevisionChain orders by ancestry when timestamps tie", () => {

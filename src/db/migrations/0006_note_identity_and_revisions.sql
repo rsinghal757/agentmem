@@ -27,6 +27,8 @@ CREATE INDEX IF NOT EXISTS "vault_note_revisions_user_note_idx" ON "vault_note_r
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "vault_note_revisions_user_revision_idx" ON "vault_note_revisions" USING btree ("user_id","revision_id");
 --> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "vault_note_revisions_note_parent_unique" ON "vault_note_revisions" USING btree ("user_id","note_id","parent_revision_ids");
+--> statement-breakpoint
 INSERT INTO "vault_note_revisions" (
 	"revision_id",
 	"user_id",
