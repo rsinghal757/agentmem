@@ -3,6 +3,8 @@ import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import * as schema from "./schema";
+import { resolveMigrationsFolder } from "./migrations-folder";
+import { ensureUserInferenceSettingsTable } from "./user-inference-settings-table";
 
 const connectionString = process.env.DATABASE_URL;
 const shouldAutoMigrate = process.env.AUTO_DB_MIGRATE !== "false";
@@ -131,6 +133,8 @@ async function ensureSchemaTables(
     CREATE UNIQUE INDEX IF NOT EXISTS vault_notes_user_path_unique
     ON vault_notes (user_id, path);
   `);
+
+  await ensureUserInferenceSettingsTable(database);
 }
 
 async function ensureMigrations(
@@ -139,9 +143,12 @@ async function ensureMigrations(
   if (!shouldAutoMigrate || migrationsEnsured) return;
 
   if (!migrationPromise) {
-    migrationPromise = migrate(database, { migrationsFolder: "./src/db/migrations" })
-      .then(() => {
+    migrationPromise = migrate(database, {
+      migrationsFolder: resolveMigrationsFolder(),
+    })
+      .then(async () => {
         console.log("[DB] Auto-migrations complete");
+        await ensureUserInferenceSettingsTable(database);
       })
       .catch(async (error) => {
         const message =

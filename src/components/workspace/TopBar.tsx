@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronRight, PanelLeft, PanelRight, Sparkles } from "lucide-react";
+import { ChevronRight, PanelLeft, PanelRight, Settings, Sparkles } from "lucide-react";
 import { SignedIn, SignedOut, SignInButton, UserButton } from "@clerk/nextjs";
 import { BrandMark } from "@/components/workspace/BrandMark";
 import { ThemeToggle } from "@/components/workspace/ThemeToggle";
@@ -15,6 +15,10 @@ type Crumb = { label: string; href?: string };
 
 function useCrumbs(): Crumb[] {
   const pathname = usePathname();
+
+  if (pathname === "/settings/inference") {
+    return [{ label: "Settings", href: "/settings/inference" }, { label: "Inference" }];
+  }
 
   if (pathname === "/vault/graph") {
     return [{ label: "Graph" }];
@@ -128,6 +132,15 @@ export function TopBar({
           {isLocalVaultFeatureEnabled() ? <VaultModeIndicator /> : null}
         </SignedIn>
         <ThemeToggle />
+
+        <Link
+          href="/settings/inference"
+          className="sq-control focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
+          aria-label="Inference settings"
+          title="Inference settings"
+        >
+          <Settings className="h-4 w-4" strokeWidth={1.5} />
+        </Link>
 
         <Button
           type="button"
