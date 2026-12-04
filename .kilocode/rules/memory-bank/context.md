@@ -5,7 +5,7 @@
 - Documentation-only PR: `docs/roadmap/` (master plan through progress) and `docs/adr/` (001–012) per bot-store master spec; targets evolving AgentMem into local-first 0xMem.
 - Baseline on agent VM: `typecheck`/`lint`/`bun test` pass; `bun run build` blocked without valid Clerk publishable key at static prerender.
 - **0xMem PR 07** merged to `dev` (#63, `cde80e84`): Nostr signer abstraction, optional Clerk link, migration `0004_nostr_identity`.
-- **0xMem PR 15** (intelligent local retrieval) on `cursor/intelligent-local-retrieval-f8a5` → `dev` (#65, head `176f797`): incremental IDB/PG search index, local embeddings, hybrid mode; search tokenizer preserves C++/C#/R; hosted backfill uses `refreshSearchDerivedFields`; migration `0005_vault_search_index` (PR 06 #66 renumbers to `0006`).
+- **0xMem PR 15** (intelligent local retrieval) on `cursor/intelligent-local-retrieval-f8a5` → `dev` (#65, head `b17af68`): merged `dev` with PR 13 (#67); incremental IDB/PG search index with atomic rebuild CAS; `0005` mirrored in DB bootstrap fallback; migration `0005_vault_search_index` (PR 06 #66 → `0006`).
 
 ## Current State
 
