@@ -1,3 +1,4 @@
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import { buildSearchDocument } from "@/lib/vault/retrieval/search-document";
 import { createNoteRevision, newNoteId } from "./note-revision-engine";
 import { vaultStorageKey } from "./storage-keys";
@@ -22,8 +23,8 @@ export const VAULT_IDB_META_STORE = "meta";
 
 export const VAULT_IDB_NAME = "agentmem-vault";
 
-/** v4 = search + meta (PR 15) on top of v3 revisions + note ids (PR 06). */
-export const VAULT_IDB_VERSION = 4;
+/** v4 = search + meta (PR 15); v5 = purge ciphertext from search index (PR 08 encryption). */
+export const VAULT_IDB_VERSION = 5;
 
 export const VAULT_IDB_STORE = "notes";
 
@@ -166,6 +167,11 @@ export function backfillSearchDocsFromNotes(
         cursor.continue();
         return;
       }
+      if (isEncryptedNoteEnvelope(note.content)) {
+        searchStore.delete(vaultStorageKey(note.userId, note.path));
+        cursor.continue();
+        return;
+      }
       const doc = buildSearchDocument(note.userId, note.path, note.content, {
         updatedAt: note.updatedAt ?? Date.now(),
         embeddingsEnabled: false,
@@ -196,12 +202,39 @@ export function runVaultIdbUpgrade(
 ): void {
   ensureVaultNotesStore(db, transaction);
   ensureRevisionsStore(db);
-  if (oldVersion < 3 && transaction) {
+  if (oldVersion > 0 && oldVersion < 3 && transaction) {
     backfillNoteIdentityFromLegacyNotes(transaction);
   }
   ensureSearchDocsStore(db, transaction);
   ensureMetaStore(db, transaction);
-  if (oldVersion < VAULT_IDB_VERSION && transaction) {
-    backfillSearchDocsFromNotes(transaction);
+  if (!transaction || oldVersion === 0) {
+    return;
   }
+  if (oldVersion < 4) {
+    backfillSearchDocsFromNotes(transaction);
+    return;
+  }
+  if (oldVersion < 5) {
+    purgeEncryptedSearchDocs(transaction);
+  }
+}
+
+/** Remove search rows that were derived from ciphertext note bodies. */
+export function purgeEncryptedSearchDocs(transaction: IDBTransaction): void {
+  if (!transaction.db.objectStoreNames.contains(VAULT_IDB_STORE)) return;
+  if (!transaction.db.objectStoreNames.contains(VAULT_SEARCH_IDB_STORE)) return;
+
+  const noteStore = transaction.objectStore(VAULT_IDB_STORE);
+  const searchStore = transaction.objectStore(VAULT_SEARCH_IDB_STORE);
+  const cursorReq = noteStore.openCursor();
+
+  cursorReq.onsuccess = () => {
+    const cursor = cursorReq.result;
+    if (!cursor) return;
+    const note = cursor.value as LegacyNoteRow;
+    if (!note.deleted && note.path && isEncryptedNoteEnvelope(note.content)) {
+      searchStore.delete(vaultStorageKey(note.userId, note.path));
+    }
+    cursor.continue();
+  };
 }

@@ -32,7 +32,7 @@ export function deriveVaultNoteFields(
     noteType: frontmatter?.type ?? null,
     wikilinks: wikilinksSerialized,
     wordCount: countWords(content),
-    searchBody: doc?.corpus ?? "",
+    searchBody: doc?.corpus ?? null,
     embeddingJson: serializeEmbedding(doc?.embedding),
   };
 }

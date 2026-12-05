@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { resolveMigrationsFolder } from "./migrations-folder";
 import { ensureNostrIdentityTables } from "./nostr-identity-tables";
+import { ensureUserVaultEncryptionSettingsTable } from "./user-vault-encryption-settings-table";
 import { ensureVaultNoteIdentityAndRevisionsTables } from "./vault-note-identity-tables";
 import { ensureUserAgentSettingsTable } from "./user-agent-settings-table";
 
@@ -32,7 +33,7 @@ describe("drizzle migrations registry", () => {
     expect(agentEntry?.idx).toBe(7);
     expect(
       journal.entries.map((entry) => entry.idx),
-    ).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    ).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
     const noteEntry = journal.entries.find(
       (entry) => entry.tag === "0006_note_identity_and_revisions",
     );
@@ -80,6 +81,19 @@ describe("drizzle migrations registry", () => {
     expect(sql.toLowerCase()).not.toContain("drop table");
   });
 
+  test("journal registers vault encryption settings as migration 0009 after agent settings", () => {
+    const journal = readJournal();
+    const encryptionEntry = journal.entries.find(
+      (entry) => entry.tag === "0009_user_vault_encryption_settings",
+    );
+    expect(encryptionEntry).toBeDefined();
+    expect(encryptionEntry?.idx).toBe(8);
+    const agentEntry = journal.entries.find(
+      (entry) => entry.tag === "0008_user_agent_settings",
+    );
+    expect(agentEntry?.idx).toBeLessThan(encryptionEntry!.idx);
+  });
+
   test("0004 SQL creates nostr tables idempotently", () => {
     const sql = readFileSync(path.join(migrationsFolder, "0004_nostr_identity.sql"), "utf8");
     expect(sql).toContain('CREATE TABLE IF NOT EXISTS "nostr_identity_links"');
@@ -103,6 +117,25 @@ describe("drizzle migrations registry", () => {
     expect(sql.toLowerCase()).not.toContain("drop table");
   });
 
+  test("0009 SQL is idempotent CREATE TABLE IF NOT EXISTS", () => {
+    const sql = readFileSync(
+      path.join(migrationsFolder, "0009_user_vault_encryption_settings.sql"),
+      "utf8",
+    );
+    expect(sql).toContain("user_vault_encryption_settings");
+    expect(sql).toContain("CREATE TABLE IF NOT EXISTS");
+    expect(sql.toLowerCase()).not.toContain("drop table");
+  });
+
+  test("ensureUserVaultEncryptionSettingsTable matches migration 0009", async () => {
+    let executeCalls = 0;
+    await ensureUserVaultEncryptionSettingsTable({
+      execute: async () => {
+        executeCalls += 1;
+      },
+    });
+    expect(executeCalls).toBe(1);
+  });
   test("ensureVaultNoteIdentityAndRevisionsTables mirrors migration 0006 idempotently", async () => {
     let executeCount = 0;
     await ensureVaultNoteIdentityAndRevisionsTables({

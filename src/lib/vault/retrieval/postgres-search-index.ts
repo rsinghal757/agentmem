@@ -1,6 +1,7 @@
 import { getDb } from "@/db";
 import { vaultNotes } from "@/db/schema";
 import { and, eq, isNull, lte, sql } from "drizzle-orm";
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import { extractBody } from "@/lib/vault/markdown";
 import { parseEmbeddingJson } from "./embeddings";
 import { hashVaultNoteContent } from "./content-hash";
@@ -29,11 +30,12 @@ function mapVaultNoteRowToSearchDocument(
   row: VaultNoteSearchRow,
 ): VaultSearchDocument | null {
   if (!row.path.endsWith(".md")) return null;
+  if (isEncryptedNoteEnvelope(row.content)) return null;
 
   const tags = row.tags ? row.tags.split(",").filter(Boolean) : [];
   const wikilinks = row.wikilinks ? row.wikilinks.split(",").filter(Boolean) : [];
   const corpus =
-    row.searchBody ?? [row.title ?? "", tags.join(" "), row.content].join("\n").toLowerCase();
+    row.searchBody ?? [row.title ?? "", tags.join(" ")].join("\n").toLowerCase();
   const updatedAt = row.updatedAt ? row.updatedAt.getTime() : Date.now();
 
   return {

@@ -1,11 +1,7 @@
 import { NextResponse } from "next/server";
-import { getVaultStorage } from "@/lib/vault/storage";
+import { getPolicyVaultStorage, getVaultStorage } from "@/lib/vault/storage";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
-import {
-  parseFrontmatter,
-  extractWikilinks,
-  countWords,
-} from "@/lib/vault/markdown";
+import { hostedVaultReadMetadata } from "@/lib/vault/server/encryption-policy";
 import { requireUserId } from "@/lib/auth";
 import { normalizeVaultPath } from "@/lib/vault/paths";
 
@@ -53,9 +49,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "File not found" }, { status: 404 });
     }
 
-    const frontmatter = parseFrontmatter(content);
-    const wikilinks = extractWikilinks(content);
-    const wordCount = countWords(content);
+    const meta = hostedVaultReadMetadata(content);
 
     const storage = getVaultStorage();
     const noteHead =
@@ -68,9 +62,10 @@ export async function POST(request: Request) {
       noteId: noteHead?.noteId ?? null,
       currentRevisionId: noteHead?.currentRevisionId ?? null,
       content,
-      frontmatter,
-      wikilinks,
-      wordCount,
+      encrypted: meta.encrypted,
+      frontmatter: meta.frontmatter,
+      wikilinks: meta.wikilinks,
+      wordCount: meta.wordCount,
     });
   } catch (error) {
     console.error("[Vault Files] Error reading:", error);
@@ -100,9 +95,16 @@ export async function PUT(request: Request) {
   const normalizedPath = normalizeVaultPath(path);
 
   try {
-    await getVaultStorage().write(userId, normalizedPath, content);
+    await getPolicyVaultStorage(userId).write(userId, normalizedPath, content);
     return NextResponse.json({ success: true, path: normalizedPath });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.name === "HostedPlaintextVaultWriteError" ||
+        error.name === "VaultEncryptedPlaintextOverwriteError")
+    ) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     console.error("[Vault Files] Error writing:", error);
     return NextResponse.json(
       { error: "Failed to write vault file" },

@@ -15,7 +15,6 @@ const TEST_DB = `${VAULT_IDB_NAME}-schema-test`;
 describe("vault IndexedDB schema upgrade", () => {
   beforeEach(async () => {
     await deleteDb(TEST_DB);
-    await deleteDb(VAULT_IDB_NAME);
   });
 
   test("fresh install creates notes, revisions, and search stores with indexes", async () => {

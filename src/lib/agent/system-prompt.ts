@@ -3,7 +3,7 @@ import type {
   AgentContextDisclosure,
   AgentPermissionPolicy,
 } from "@/types/agent-permissions";
-import { getVaultStorage } from "../vault/storage";
+import { getPolicyVaultStorage } from "../vault/storage";
 import { resolveCoreContextForAgent } from "./context-disclosure";
 import {
   DEFAULT_AGENT_CONTEXT_DISCLOSURE,
@@ -32,17 +32,24 @@ export function formatCoreVaultContextSection(
 /** Build agent instructions using the user's own markdown vault as context. */
 export async function buildVaultSystemPrompt(
   userId: string,
-  storage: VaultStorage = getVaultStorage(),
+  storage?: VaultStorage,
   options?: BuildVaultSystemPromptOptions,
 ): Promise<string> {
   const disclosure =
     options?.contextDisclosure ?? DEFAULT_AGENT_CONTEXT_DISCLOSURE;
   const permissionPolicy =
     options?.permissionPolicy ?? DEFAULT_AGENT_PERMISSION_POLICY;
-  const coreFromVault =
-    options?.coreContextOverride !== undefined
-      ? options.coreContextOverride
-      : (await storage.read(userId, "_core.md")) || "";
+  const resolvedStorage = storage ?? getPolicyVaultStorage(userId);
+  let coreFromVault = "";
+  if (options?.coreContextOverride !== undefined) {
+    coreFromVault = options.coreContextOverride;
+  } else {
+    try {
+      coreFromVault = (await resolvedStorage.read(userId, "_core.md")) || "";
+    } catch {
+      coreFromVault = "";
+    }
+  }
   const coreResolution = resolveCoreContextForAgent(
     disclosure,
     coreFromVault,

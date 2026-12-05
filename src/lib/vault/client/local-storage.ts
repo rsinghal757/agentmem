@@ -1,16 +1,44 @@
+import { EncryptedVaultStorage, buildVaultCryptoAccess } from "@/lib/crypto/encrypted-vault-storage";
+import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
+import type { VaultStorage } from "@/types/vault";
 
-let clientVaultStorage: IndexedDbVaultStorage | null = null;
+let innerVaultStorage: IndexedDbVaultStorage | null = null;
+let clientVaultStorage: VaultStorage | null = null;
 
-/** Process-wide browser IndexedDB vault (one per tab). */
-export function getClientVaultStorage(): IndexedDbVaultStorage {
+function buildClientVaultStorage(): VaultStorage {
+  if (!innerVaultStorage) {
+    innerVaultStorage = new IndexedDbVaultStorage();
+  }
+  const session = getVaultKeySession();
+  return new EncryptedVaultStorage(innerVaultStorage, buildVaultCryptoAccess(session));
+}
+
+/** Process-wide browser IndexedDB vault (one per tab) with optional encryption decorator. */
+export function getClientVaultStorage(): VaultStorage {
   if (!clientVaultStorage) {
-    clientVaultStorage = new IndexedDbVaultStorage();
+    clientVaultStorage = buildClientVaultStorage();
   }
   return clientVaultStorage;
 }
 
+/** Raw IndexedDB storage without encryption decorator (rotation / tests). */
+export function getInnerClientVaultStorage(): IndexedDbVaultStorage {
+  if (!innerVaultStorage) {
+    innerVaultStorage = new IndexedDbVaultStorage();
+  }
+  return innerVaultStorage;
+}
+
 /** Test hook to replace the browser storage singleton. */
-export function setClientVaultStorage(storage: IndexedDbVaultStorage | null): void {
+export function setClientVaultStorage(storage: VaultStorage | null): void {
   clientVaultStorage = storage;
+  if (storage instanceof IndexedDbVaultStorage) {
+    innerVaultStorage = storage;
+  } else if (storage instanceof EncryptedVaultStorage) {
+    const underlying = storage.getUnderlyingStorage();
+    if (underlying instanceof IndexedDbVaultStorage) {
+      innerVaultStorage = underlying;
+    }
+  }
 }

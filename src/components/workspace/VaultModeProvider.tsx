@@ -19,6 +19,10 @@ import {
   VaultModeContext,
   type VaultModeContextValue,
 } from "@/lib/vault/client/vault-mode-context";
+import { useVaultLockEpoch } from "@/lib/vault/client/use-vault-lock-epoch";
+import { ensureVaultLockPurgeRegistered } from "@/lib/vault/client/register-vault-lock-purge";
+
+ensureVaultLockPurgeRegistered();
 
 async function resolveEditGuardBeforeVaultChange(): Promise<boolean> {
   const guard = getVaultEditGuard();
@@ -72,11 +76,12 @@ export function VaultModeProvider({ children }: { children: ReactNode }) {
     setModeState(next);
   }, [mode]);
 
-  const vaultCacheKey = `${mode}:${userId ?? "signed-out"}`;
+  const lockEpoch = useVaultLockEpoch();
+  const vaultCacheKey = `${mode}:${userId ?? "signed-out"}:lk${lockEpoch}`;
 
   const value = useMemo<VaultModeContextValue>(
-    () => ({ mode, setMode, userId: userId ?? null, vaultCacheKey }),
-    [mode, setMode, userId, vaultCacheKey],
+    () => ({ mode, setMode, userId: userId ?? null, vaultCacheKey, vaultLockEpoch: lockEpoch }),
+    [mode, setMode, userId, vaultCacheKey, lockEpoch],
   );
 
   return (

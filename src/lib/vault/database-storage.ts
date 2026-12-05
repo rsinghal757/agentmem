@@ -341,6 +341,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     userId: string,
     fromPath: string,
     toPath: string,
+    overrides?: { noteContent: string; revisionMarkdown: string },
   ): Promise<NoteHead> {
     const from = normalizeVaultPath(fromPath);
     const to = normalizeVaultPath(toPath);
@@ -363,19 +364,22 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
       }
 
       const head = rowToHead(existing);
+      const noteContent = overrides?.noteContent ?? existing.content;
+      const revisionMarkdown = overrides?.revisionMarkdown ?? existing.content;
       const revision = createNoteRevision({
         noteId: head.noteId,
         path: to,
-        markdown: existing.content,
+        markdown: revisionMarkdown,
         operation: "move",
         parentRevisionIds: revisionParentIds(head),
         meta: { fromPath: from },
       });
-      const moveDerived = this.searchDerivedColumns(existing.content);
+      const moveDerived = this.searchDerivedColumns(noteContent);
       const updated = await tx
         .update(vaultNotes)
         .set({
           path: to,
+          content: noteContent,
           currentRevisionId: revision.revisionId,
           updatedAt: new Date(),
           title: moveDerived.title,
@@ -653,5 +657,40 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
       )
       .limit(1);
     return result.length > 0;
+  }
+
+  async listAllRevisionsForUser(userId: string): Promise<NoteRevision[]> {
+    const db = await this.requireDb();
+    const rows = await db
+      .select()
+      .from(vaultNoteRevisions)
+      .where(eq(vaultNoteRevisions.userId, userId));
+    return rows.map(rowToRevision);
+  }
+
+  async patchRevisionMarkdown(
+    userId: string,
+    revisionId: string,
+    markdown: string,
+  ): Promise<void> {
+    const db = await this.requireDb();
+    await db
+      .update(vaultNoteRevisions)
+      .set({ content: markdown })
+      .where(
+        and(
+          eq(vaultNoteRevisions.userId, userId),
+          eq(vaultNoteRevisions.revisionId, revisionId),
+        ),
+      );
+  }
+
+  async patchNoteContentAtPath(userId: string, path: string, content: string): Promise<void> {
+    const db = await this.requireDb();
+    const normalizedPath = normalizeVaultPath(path);
+    await db
+      .update(vaultNotes)
+      .set({ content })
+      .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)));
   }
 }

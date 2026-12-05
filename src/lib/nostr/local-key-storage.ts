@@ -4,7 +4,7 @@ import { bytesToHex, hexToBytes } from "nostr-tools/utils";
 
 export const LOCAL_NOSTR_KEY_STORAGE_KEY = "0xmem.nostr.local-secret";
 
-// TODO(PR-08): replace plaintext localStorage with wrapped vault key material per ADR 006.
+// Signing keys stay here (separate from vault encryption key — see src/lib/crypto/vault-key-storage.ts).
 
 export type LocalNostrKeyRecord = {
   /** Hex-encoded private key — never transmitted to servers. */

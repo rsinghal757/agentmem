@@ -1,3 +1,4 @@
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import { extractBody, extractWikilinks, parseFrontmatter } from "@/lib/vault/markdown";
 import { countWords } from "@/lib/vault/markdown";
 import { localTextEmbedding } from "./embeddings";
@@ -17,6 +18,7 @@ export function buildSearchDocument(
   options: BuildSearchDocumentOptions = {},
 ): VaultSearchDocument | null {
   if (!path.endsWith(".md")) return null;
+  if (isEncryptedNoteEnvelope(content)) return null;
 
   const frontmatter = parseFrontmatter(content);
   const body = extractBody(content);

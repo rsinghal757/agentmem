@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR #69 — restore chat vault mode after refresh; terminal tool errors on IDB failures)
+**Last updated**: 2026-12-05 (PR 08 merged with `dev` through `f07d371`; migration `0009_user_vault_encryption_settings`, CI sync-test fix)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -14,25 +14,25 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |-------|--------|-------|
 | 0 Research & architecture | **Done** | Merged #58 |
 | 1 Modular foundations | **In progress** | PR 02 merged (#59); PR 03 merged to `dev` (#61) |
-| 2 Local-first workspace | **In progress** | PR 04 merged (#60); PR 05 merged (#64); **PR 06 merged (#66)** — UUID `noteId`, revision store, graph stable ids |
-| 3 Nostr sync | **In progress** | PR 07 merged (#63) — signer abstraction, optional Clerk linking; migration `0004_nostr_identity` |
-| 4 Chutes inference | **In progress** | PR 12 merged (#62) — Chutes provider, catalogue, consent, settings UI; migration `0003_user_inference_settings` |
-| 5 Local agent | **In progress** | PR 13 merged (#67); PR 14 — permissions, approvals, audit log, context disclosure (`0008_user_agent_settings`) |
+| 2 Local-first workspace | **In progress** | PR 04 (#60); PR 05 (#64); PR 06 merged (#66) — UUID `noteId`, revision store |
+| 3 Nostr sync | **In progress** | PR 07 merged (#63); PR 08 — vault key wrap, at-rest + hosted ciphertext |
+| 4 Chutes inference | **In progress** | PR 12 merged (#62); migration `0003_user_inference_settings` |
+| 5 Local agent | **In progress** | PR 13 (#67); PR 14 on `dev` (#69) — permissions, `0008_user_agent_settings` |
 | 6 Product & migration | Not started | |
 | 7–8 Post-MVP | Not started | |
 
-## Baseline command results (2026-12-05, PR #69 head `4894cdc`)
+## Baseline command results (2026-12-05, PR 08 branch after merge with `dev`)
 
-Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
+Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK; `bunfig.toml` preloads `fake-indexedDB` for tests.
 
 | Command | Exit | Output summary |
 |---------|------|----------------|
 | `bun run typecheck` | 0 | Clean |
 | `bun run lint` | 0 | Clean |
-| `bun test` | 0 | Agent permissions (policy sweep + path-scope matrix), revisions, vault tools, Nostr, inference, PWA |
+| `bun test` | 0 | **653** tests, **142** files — merge with `dev` (agent permissions + encryption) |
 | `bun run build` | 0 | Pass |
 
-**Migration ordering on `dev`:** through `0004_nostr_identity`. PR 15 ([#65](https://github.com/rsinghal757/agentmem/pull/65)) reserves **`0005_vault_search_index`** and IndexedDB **v2** (`search_docs`). PR 06 uses **`0006_note_identity_and_revisions`** and IndexedDB **v3**. PR 14 adds **`0008_user_agent_settings`** (journal idx 6; **`0007` reserved for PR #68**).
+**Migration ordering on `dev` (after merge):** `0005_vault_search_index`; **`0006_note_identity_and_revisions`**; **`0008_user_agent_settings`** (idx 7, PR 14/#69); **`0009_user_vault_encryption_settings`** (idx 8, PR 08). IndexedDB **v5** on PR 08 branch (v4 on `dev` through PR 15 path + PR 08 v5 search ciphertext purge).
 
 No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests.
 
@@ -43,13 +43,13 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 | 001 | Web/PWA first, Tauri later | Proposed |
 | 002 | Markdown + YAML canonical | Proposed |
 | 003 | IndexedDB first persistence | Proposed |
-| 004 | UUID stable note IDs | **Implemented (PR 06)** |
+| 004 | UUID stable note IDs | **Implemented (PR 06 on dev)** |
 | 005 | Nostr signers + separate vault key | **Partial (PR 07 on dev)** |
-| 006 | Encryption & recovery | Proposed |
+| 006 | Encryption & recovery | **In progress (PR 08)** |
 | 007 | NIP-78 event wire format | Proposed |
 | 008 | Revision DAG conflicts | **Partial (linear chain + restore in PR 06)** |
 | 009 | Inference provider registry | Proposed |
-| 010 | Client-side agent tools (private mode) | **Partial (PR 13 on dev)** |
+| 010 | Client-side agent tools (private mode) | **Partial (PR 13–14 on dev)** |
 | 011 | Legacy hosted migration | Proposed |
 | 012 | Public knowledge interop (Phase 7) | Proposed |
 
@@ -58,7 +58,7 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 | Item | Owner | Mitigation |
 |------|-------|------------|
 | Clerk keys for `next build` | Eng | GH secrets or dynamic rendering |
-| Encryption design review | Rohit | Before PR 08 merge |
+| Encryption design review | Rohit | Before PR 08 merge to `main` (implementation on `dev`) |
 | CORS on Chutes from browser | Eng | Hosted mode uses server route; local gateway fallback if needed |
 
 ## Open questions for Rohit
@@ -72,15 +72,15 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 
 ## Next actions
 
-1. Land **PR 14** on `dev`: permissions & edit transparency (`14-permissions-and-edit-transparency.md`).
-2. Land **PR 15** (#65) — coordinate IndexedDB v2→v3 with PR 06 upgrade helpers.
-3. Continue PR 08 encryption per `00b-implementation-plan.md`.
+1. Land **PR 08** on `dev`: encryption & key management (`docs/roadmap/08-encryption-key-management.md`).
+2. Land **PR 15** (#65) — coordinate IndexedDB v2→v3→v4→v5 with PR 06/08 upgrade helpers.
+3. Continue per `00b-implementation-plan.md`.
 
 ## Open PRs
 
 | Branch | Title | Status |
 |--------|-------|--------|
-| `cursor/agent-permissions-pr14-4375` | 0xMem PR 14: Permissions and agent edit transparency | Open → `dev` |
+| `cursor/pr-08-encryption-key-management-c47a` | 0xMem PR 08: Encryption & key management | Open → `dev` |
 | `cursor/intelligent-local-retrieval-f8a5` | 0xMem PR 15: Intelligent local retrieval (#65) | Open → `dev` |
 
 ## Research notes (verified / unverified)

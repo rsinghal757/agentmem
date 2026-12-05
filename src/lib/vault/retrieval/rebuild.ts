@@ -1,7 +1,7 @@
 import type { VaultStorage } from "@/types/vault";
+import { readVaultNoteForAggregate } from "@/lib/vault/safe-vault-read";
 import { buildSearchDocument } from "./search-document";
 import { loadVaultUpdatedAtMap, resolveVaultNoteUpdatedAt } from "./note-timestamps";
-import { isVaultNoteContentMissing } from "./vault-note-content";
 import { upsertSearchIndexFromRebuild } from "./search-index-upsert";
 import type { VaultSearchIndex } from "./types";
 
@@ -31,11 +31,12 @@ export async function rebuildVaultSearchIndex(
   let indexed = 0;
 
   for (const path of mdPaths) {
-    const content = await storage.read(userId, path);
-    if (isVaultNoteContentMissing(content)) {
+    const read = await readVaultNoteForAggregate(storage, userId, path);
+    if (read.kind === "missing" || read.kind === "encrypted_locked") {
       await index.remove(userId, path);
       continue;
     }
+    const content = read.content;
 
     const updatedAt = await resolveVaultNoteUpdatedAt(
       storage,

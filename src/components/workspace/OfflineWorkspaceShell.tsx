@@ -16,10 +16,15 @@ import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
 import { useVaultMode } from "@/lib/vault/client/vault-mode-context";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
 import { cn } from "@/lib/utils";
+import { VaultUnlockPanel } from "@/components/vault/VaultUnlockPanel";
+import { getVaultKeySession } from "@/lib/crypto/vault-session";
+import { useVaultSessionUnlocked } from "@/lib/vault/client/use-vault-session-unlocked";
 
 function OfflineWorkspaceBody() {
   const searchParams = useSearchParams();
   const { userId, vaultCacheKey } = useVaultMode();
+  const session = getVaultKeySession();
+  const vaultUnlocked = useVaultSessionUnlocked();
   const notePath = activeVaultPathFromOfflineSearch(searchParams);
   const [railDrawerOpen, setRailDrawerOpen] = useState(false);
   const mobileLayout = resolveOfflineMobileLayout(
@@ -42,6 +47,17 @@ function OfflineWorkspaceBody() {
       <OfflineMessage>
         Sign in once while online so this browser can open your local vault offline.
       </OfflineMessage>
+    );
+  }
+
+  if (session.isEncryptionEnabled() && !vaultUnlocked) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center px-6 py-10">
+        <VaultUnlockPanel
+          variant="offline"
+          className="w-full max-w-md rounded-lg border border-border bg-card p-6 shadow-sm"
+        />
+      </div>
     );
   }
 

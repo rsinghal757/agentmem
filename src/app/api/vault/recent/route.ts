@@ -3,6 +3,7 @@ import { desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { vaultNotes } from "@/db/schema";
 import { requireUserId } from "@/lib/auth";
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import { countWords, extractBody, parseFrontmatter } from "@/lib/vault/markdown";
 
 const EXCERPT_LENGTH = 150;
@@ -48,6 +49,19 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       notes: rows.map((row) => {
+        const updatedAt =
+          row.updatedAt instanceof Date
+            ? row.updatedAt.toISOString()
+            : row.updatedAt
+              ? String(row.updatedAt)
+              : null;
+        if (isEncryptedNoteEnvelope(row.content)) {
+          return {
+            path: row.path,
+            updatedAt,
+            encrypted: true as const,
+          };
+        }
         const frontmatter = parseFrontmatter(row.content);
         const fallbackTitle =
           row.path.split("/").pop()?.replace(/\.md$/, "") || row.path;
@@ -59,7 +73,7 @@ export async function GET(request: Request) {
           tags: frontmatter?.tags || [],
           excerpt: buildExcerpt(row.content),
           wordCount: countWords(row.content),
-          updatedAt: row.updatedAt,
+          updatedAt,
         };
       }),
     });

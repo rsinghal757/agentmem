@@ -1,12 +1,20 @@
-import type {
-  GraphNode,
-  GraphEdge,
-  VaultGraph,
-  VaultStorage,
-} from "@/types/vault";
+import type { GraphNode, GraphEdge, VaultGraph, VaultStorage } from "@/types/vault";
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
+import { readVaultNoteForAggregate } from "@/lib/vault/safe-vault-read";
 import { parseFrontmatter, extractWikilinks } from "./markdown";
 import { resolveVaultLinkTarget } from "./links";
 import { isRevisionCapableStorage } from "./note-revision-engine";
+
+function metadataGraphNode(filePath: string): GraphNode {
+  return {
+    id: filePath,
+    path: filePath,
+    title: filePath.split("/").pop()?.replace(".md", "") || filePath,
+    type: null,
+    tags: [],
+    backlinks: 0,
+  };
+}
 
 /** Build a graph from all vault files for a user */
 export async function buildVaultGraph(
@@ -29,8 +37,17 @@ export async function buildVaultGraph(
   const backlinkCounts: Record<string, number> = {};
 
   for (const filePath of mdFiles) {
-    const content = await storage.read(userId, filePath);
-    if (!content) continue;
+    const read = await readVaultNoteForAggregate(storage, userId, filePath);
+    if (read.kind === "missing") continue;
+    if (read.kind === "encrypted_locked") {
+      nodes.push(metadataGraphNode(filePath));
+      continue;
+    }
+    const content = read.content;
+    if (isEncryptedNoteEnvelope(content)) {
+      nodes.push(metadataGraphNode(filePath));
+      continue;
+    }
 
     const frontmatter = parseFrontmatter(content);
     const wikilinks = extractWikilinks(content);
@@ -77,8 +94,10 @@ export async function getBacklinks(
   for (const filePath of mdFiles) {
     if (filePath === targetPath) continue;
 
-    const content = await storage.read(userId, filePath);
-    if (!content) continue;
+    const read = await readVaultNoteForAggregate(storage, userId, filePath);
+    if (read.kind !== "plaintext") continue;
+    const content = read.content;
+    if (isEncryptedNoteEnvelope(content)) continue;
 
     const wikilinks = extractWikilinks(content);
     const linksToTarget = wikilinks.some(

@@ -1,5 +1,7 @@
 import type { VaultStorage } from "@/types/vault";
+import { VaultLockedError } from "@/lib/crypto/vault-session";
 import type { VaultMarkdownSource } from "./vault-markdown-source";
+import { vaultClientReadFile } from "./vault-client";
 import { getClientVaultStorage } from "./local-storage";
 
 export function createLocalVaultMarkdownSource(userId: string): VaultMarkdownSource {
@@ -15,7 +17,7 @@ export function createLocalVaultMarkdownSource(userId: string): VaultMarkdownSou
   };
 }
 
-export function createHostedVaultMarkdownSource(): VaultMarkdownSource {
+export function createHostedVaultMarkdownSource(userId: string): VaultMarkdownSource {
   return {
     async listMarkdownPaths() {
       const listResponse = await fetch("/api/vault/files?path=&recursive=true");
@@ -29,16 +31,18 @@ export function createHostedVaultMarkdownSource(): VaultMarkdownSource {
       return (listPayload.files || []).filter((path) => path.endsWith(".md"));
     },
     async readContent(path: string) {
-      const readResponse = await fetch("/api/vault/files", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path }),
-      });
-      if (!readResponse.ok) {
-        return null;
+      try {
+        const file = await vaultClientReadFile("hosted", userId, path);
+        return file.content;
+      } catch (error) {
+        if (error instanceof VaultLockedError) {
+          throw new Error("Unlock vault encryption to export or import hosted notes");
+        }
+        if (error instanceof Error && error.message === "File not found") {
+          return null;
+        }
+        throw error;
       }
-      const readPayload = (await readResponse.json()) as { content?: string };
-      return readPayload.content ?? null;
     },
   };
 }

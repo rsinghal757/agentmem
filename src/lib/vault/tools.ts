@@ -1,7 +1,7 @@
 import { tool } from "ai";
 import type { VaultStorage } from "@/types/vault";
 import type { AgentPermissionPolicy } from "@/types/agent-permissions";
-import { getVaultStorage } from "./storage";
+import { getPolicyVaultStorage } from "./storage";
 import {
   vaultDeleteInputSchema,
   vaultLinkInputSchema,
@@ -241,7 +241,7 @@ export function createVaultTools(
   if (options.execution === "client") {
     return clientVaultToolDefinitions(policy);
   }
-  const storage = options.storage ?? getVaultStorage();
+  const storage = options.storage ?? getPolicyVaultStorage(userId);
   return serverVaultTools(
     userId,
     storage,

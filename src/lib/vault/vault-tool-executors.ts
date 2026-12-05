@@ -7,6 +7,7 @@ import {
 } from "./markdown";
 import { vaultSearch } from "./search";
 import { normalizeVaultPath } from "./paths";
+import { VaultServerEncryptedNoteError } from "./server/vault-encryption-errors";
 import {
   vaultDeleteInputSchema,
   vaultLinkInputSchema,
@@ -82,19 +83,30 @@ export async function executeVaultRead(
   path: string,
 ) {
   const normalizedPath = normalizeVaultPath(path);
-  const content = await storage.read(userId, normalizedPath);
-  if (!content) {
-    return { found: false as const, path: normalizedPath };
+  try {
+    const content = await storage.read(userId, normalizedPath);
+    if (!content) {
+      return { found: false as const, path: normalizedPath };
+    }
+    const metadata = parseFrontmatter(content);
+    const wikilinks = extractWikilinks(content);
+    return {
+      found: true as const,
+      content,
+      metadata,
+      wikilinks,
+      path: normalizedPath,
+    };
+  } catch (error) {
+    if (error instanceof VaultServerEncryptedNoteError) {
+      return {
+        found: false as const,
+        path: normalizedPath,
+        error: error.message,
+      };
+    }
+    throw error;
   }
-  const metadata = parseFrontmatter(content);
-  const wikilinks = extractWikilinks(content);
-  return {
-    found: true as const,
-    content,
-    metadata,
-    wikilinks,
-    path: normalizedPath,
-  };
 }
 
 export async function executeVaultWrite(
@@ -165,29 +177,39 @@ export async function executeVaultLink(
 ) {
   const normalizedFromPath = normalizeVaultPath(input.fromPath);
   const normalizedToPath = normalizeVaultPath(input.toPath);
-  const content = await storage.read(userId, normalizedFromPath);
-  if (!content) {
+  try {
+    const content = await storage.read(userId, normalizedFromPath);
+    if (!content) {
+      return {
+        success: false,
+        error: `Note not found: ${normalizedFromPath}`,
+      };
+    }
+
+    const targetName =
+      normalizedToPath.split("/").pop()?.replace(".md", "") || normalizedToPath;
+    const updatedContent = addWikilinkToContent(
+      content,
+      targetName,
+      input.context,
+    );
+    await storage.write(userId, normalizedFromPath, updatedContent);
+
     return {
-      success: false,
-      error: `Note not found: ${normalizedFromPath}`,
+      success: true,
+      fromPath: normalizedFromPath,
+      toPath: normalizedToPath,
+      context: input.context,
     };
+  } catch (error) {
+    if (error instanceof VaultServerEncryptedNoteError) {
+      return { success: false, error: error.message };
+    }
+    if (error instanceof Error) {
+      return { success: false, error: error.message };
+    }
+    throw error;
   }
-
-  const targetName =
-    normalizedToPath.split("/").pop()?.replace(".md", "") || normalizedToPath;
-  const updatedContent = addWikilinkToContent(
-    content,
-    targetName,
-    input.context,
-  );
-  await storage.write(userId, normalizedFromPath, updatedContent);
-
-  return {
-    success: true,
-    fromPath: normalizedFromPath,
-    toPath: normalizedToPath,
-    context: input.context,
-  };
 }
 
 export async function executeVaultDelete(

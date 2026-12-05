@@ -1,5 +1,6 @@
 import { ToolLoopAgent, stepCountIs } from "ai";
 import { createVaultTools } from "../vault/tools";
+import { getPolicyVaultStorage } from "../vault/storage";
 import { getInferenceRegistry } from "../inference/registry";
 import { buildVaultSystemPrompt } from "./system-prompt";
 import type {
@@ -45,6 +46,7 @@ export function createAgent(userId: string, options?: CreateAgentOptions) {
   const model = provider.createLanguageModel(modelId);
 
   const localVaultMode = options?.localVaultMode === true;
+  const policyStorage = getPolicyVaultStorage(userId);
   const permissionPolicy =
     options?.permissionPolicy ?? DEFAULT_AGENT_PERMISSION_POLICY;
   const contextDisclosure =
@@ -62,6 +64,7 @@ export function createAgent(userId: string, options?: CreateAgentOptions) {
     model,
     tools: createVaultTools(userId, {
       execution: localVaultMode ? "client" : "server",
+      storage: policyStorage,
       permissionPolicy,
       contextDisclosure,
       embeddingsEnabled: options?.localEmbeddingsEnabled,
@@ -76,7 +79,7 @@ export function createAgent(userId: string, options?: CreateAgentOptions) {
             contextDisclosure,
             permissionPolicy,
           })
-        : await buildVaultSystemPrompt(userId, undefined, {
+        : await buildVaultSystemPrompt(userId, policyStorage, {
             contextDisclosure,
             permissionPolicy,
           }),
