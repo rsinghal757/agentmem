@@ -1,16 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
 import { randomUUID } from "node:crypto";
+import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
+import { MemoryNostrSigner } from "@/lib/nostr/signers/memory-signer";
+import { deriveSyncVaultIdFromPubkey } from "@/lib/nostr/relay/local-vault-id";
 import { createTestSyncOutboxStorage } from "./outbox-storage";
 import { reconcileSyncVaultIdentity, resetSyncCoordinatorForTests } from "./sync-coordinator";
 import {
   resetVaultKeySessionForTests,
   VaultKeySession,
 } from "@/lib/crypto/vault-session";
-import {
-  VAULT_ENCRYPTION_ENABLED_KEY,
-  WRAPPED_VAULT_KEY_STORAGE_KEY,
-} from "@/lib/crypto/constants";
 
 describe("reconcileSyncVaultIdentity", () => {
   const previousLocalStorage = globalThis.localStorage;
@@ -24,25 +23,13 @@ describe("reconcileSyncVaultIdentity", () => {
     });
   });
 
-  test("rekeys outbox rows when offline vault id differs from encryption vault id", async () => {
+  test("rekeys outbox rows from legacy offline id to signer-derived id and invalidates publication", async () => {
     resetSyncCoordinatorForTests();
+    const secret = generateSecretKey();
+    const signer = new MemoryNostrSigner(secret);
+    const signerVaultId = await deriveSyncVaultIdFromPubkey(getPublicKey(secret));
     const outbox = createTestSyncOutboxStorage(indexedDB, `outbox-rekey-${randomUUID()}`);
-    const driver = new Map<string, string>([
-      ["0xmem.offline.vaultId", "offline-id"],
-      [VAULT_ENCRYPTION_ENABLED_KEY, "1"],
-      [
-        WRAPPED_VAULT_KEY_STORAGE_KEY,
-        JSON.stringify({
-          version: 1,
-          vaultId: "encryption-vault-id",
-          keyId: "k",
-          kdf: { name: "PBKDF2", hash: "SHA-256", iterations: 1, saltB64: "c2FsdA==" },
-          wrap: { ivB64: "aXY=", ciphertextB64: "Y2lw" },
-          createdAt: new Date().toISOString(),
-          acknowledgedLockout: true,
-        }),
-      ],
-    ]);
+    const driver = new Map<string, string>([["0xmem.offline.vaultId", "offline-id"]]);
     const ls = {
       getItem: (key: string) => driver.get(key) ?? null,
       setItem: (key: string, value: string) => void driver.set(key, value),
@@ -52,19 +39,30 @@ describe("reconcileSyncVaultIdentity", () => {
     resetVaultKeySessionForTests(new VaultKeySession(ls));
 
     const userId = "rekey-user";
+    const relay = "ws://r";
     await outbox.enqueue({
       userId,
       revisionId: "r1",
       vaultId: "offline-id",
-      status: "pending",
-      attemptCount: 0,
-      nextAttemptAt: Date.now(),
-      relayAcks: { "ws://r": "pending" },
+      status: "published",
+      attemptCount: 1,
+      nextAttemptAt: 0,
+      relayAcks: { [relay]: "ok" },
     });
-    const canonical = await reconcileSyncVaultIdentity({ userId, outbox, driver: ls, signer: null });
-    expect(canonical).toBe("encryption-vault-id");
-    expect(ls.getItem("0xmem.offline.vaultId")).toBe("encryption-vault-id");
+    await outbox.markPublished({
+      userId,
+      revisionId: "r1",
+      nostrEventId: "evt",
+      relayAcks: { [relay]: "ok" },
+    });
+
+    const canonical = await reconcileSyncVaultIdentity({ userId, outbox, driver: ls, signer });
+    expect(canonical).toBe(signerVaultId);
+    expect(ls.getItem("0xmem.offline.vaultId")).toBe(signerVaultId);
     const row = await outbox.getEntry(userId, "r1");
-    expect(row?.vaultId).toBe("encryption-vault-id");
+    expect(row?.vaultId).toBe(signerVaultId);
+    expect(row?.status).toBe("pending");
+    expect(row?.relayAcks[relay]).toBe("pending");
+    expect(await outbox.getPublishedEventId(userId, "r1")).toBeNull();
   });
 });

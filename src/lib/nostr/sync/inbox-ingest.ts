@@ -104,25 +104,26 @@ export function revisionWouldApplyToHead(
   return false;
 }
 
-function revisionAlreadyIntegrated(
-  head: NoteHead | null,
-  graphHead: NoteHead | null,
+function revisionAlreadyIntegrated(head: NoteHead | null, revision: NoteRevision): boolean {
+  return head?.currentRevisionId === revision.revisionId;
+}
+
+async function revisionInAppliedAncestry(
+  storage: RevisionCapableVaultStorage,
+  userId: string,
   revision: NoteRevision,
-): boolean {
-  if (head?.currentRevisionId === revision.revisionId) {
-    return true;
-  }
-  if (graphHead?.deleted && graphHead.currentRevisionId === revision.revisionId) {
-    return true;
-  }
-  if (
-    !head &&
-    revision.operation !== "create" &&
-    graphHead &&
-    !graphHead.deleted &&
-    graphHead.currentRevisionId === revision.revisionId
-  ) {
-    return true;
+  head: NoteHead | null,
+): Promise<boolean> {
+  if (!head?.currentRevisionId) return false;
+  if (head.currentRevisionId === revision.revisionId) return true;
+  const revisions = await storage.listRevisions(userId, revision.noteId);
+  const byId = new Map(revisions.map((row) => [row.revisionId, row]));
+  let cursor: string | undefined = head.currentRevisionId;
+  const seen = new Set<string>();
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    if (cursor === revision.revisionId) return true;
+    cursor = byId.get(cursor)?.parentRevisionIds[0];
   }
   return false;
 }
@@ -133,17 +134,18 @@ export async function ingestRemoteRevision(
   userId: string,
   revision: NoteRevision,
 ): Promise<"applied" | "stored" | "duplicate"> {
-  const graphHead = await storage.getNoteHeadById(userId, revision.noteId);
   const existing = await storage.getRevision(userId, revision.revisionId);
   const currentHead = await resolveHeadForIngest(storage, userId, revision);
 
   if (existing) {
-    const head = currentHead;
-    if (revisionAlreadyIntegrated(head, graphHead, revision)) {
+    if (revisionAlreadyIntegrated(currentHead, revision)) {
       return "duplicate";
     }
     if (!revisionWouldApplyToHead(currentHead, revision)) {
-      return "duplicate";
+      if (await revisionInAppliedAncestry(storage, userId, revision, currentHead)) {
+        return "duplicate";
+      }
+      return "stored";
     }
   }
 

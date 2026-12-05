@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR 09 Codex round 6: sync apply CAS, tombstone backfill)
+**Last updated**: 2026-12-05 (PR 09 Codex round 7: applied heads, wire vault id)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
@@ -26,7 +26,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |---------|--------|
 | `bun run typecheck` | See PR #70 CI |
 | `bun run lint` | See PR #70 CI |
-| `CI=true bun test` | **704 pass**, 0 fail (170 files) |
+| `CI=true bun test` | **708 pass**, 0 fail (172 files) |
 | `bun run build` | See PR #70 CI |
 | `bunx drizzle-kit check` | See PR #70 CI |
 
@@ -50,6 +50,11 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 - Inbox batch: head advancement-only progress, duplicate skips re-archive, bounded passes.
 - Inbound path collisions archive to orphans (encrypted at rest); `applySyncedRevision` guards on IDB/memory.
 - Outbox retry / lifecycle flush re-read sync settings + relays at fire time via `relay-sync-context`.
+
+### Codex round 7 (applied heads + wire vault id)
+
+- `getNoteHeadById` / sync apply CAS use **materialized** heads only; tombstones kept as `deleted` rows; ingest re-applies orphans when parents land; ancestry-aware duplicate skips re-archiving.
+- Nostr wire `vaultId` stays **signer-derived** when encryption is enabled; legacy offline id → signer rekey clears published ledger and resets outbox relay acks.
 
 ### Codex round 6 (sync CAS + tombstone backfill)
 

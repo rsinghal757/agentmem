@@ -140,13 +140,43 @@ export class SyncOutboxStorage {
   async rekeyVaultId(userId: string, fromVaultId: string, toVaultId: string): Promise<number> {
     if (fromVaultId === toVaultId) return 0;
     const rows = await this.listAllEntriesForUser(userId);
+    const revisionIds: string[] = [];
     let updated = 0;
     for (const row of rows) {
       if (row.vaultId !== fromVaultId) continue;
-      await this.updateEntry({ ...row, vaultId: toVaultId });
+      revisionIds.push(row.revisionId);
+      const relayAcks = Object.fromEntries(
+        Object.keys(row.relayAcks).map((relayUrl) => [relayUrl, "pending" as const]),
+      ) as Record<string, RelayAckState>;
+      const next: OutboxEntryV1 = {
+        ...row,
+        vaultId: toVaultId,
+        status: "pending",
+        relayAcks,
+        nextAttemptAt: Date.now(),
+      };
+      delete next.nostrEventId;
+      delete next.lastError;
+      await this.updateEntry(next);
       updated += 1;
     }
+    if (revisionIds.length > 0) {
+      await this.clearPublishedRecords(userId, revisionIds);
+    }
     return updated;
+  }
+
+  async clearPublishedRecords(userId: string, revisionIds: string[]): Promise<void> {
+    const targets = new Set(revisionIds);
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_SYNC_PUBLISHED_STORE, "readwrite");
+    const store = tx.objectStore(VAULT_IDB_SYNC_PUBLISHED_STORE);
+    const all = await idbGetAll<PublishedRevisionRecordV1>(store);
+    for (const row of all) {
+      if (row.userId !== userId || !targets.has(row.revisionId)) continue;
+      await idbRequest(store.delete(row.key));
+    }
+    await idbTransactionDone(tx);
   }
 
   async listDueEntries(userId: string, now = Date.now()): Promise<OutboxEntryV1[]> {

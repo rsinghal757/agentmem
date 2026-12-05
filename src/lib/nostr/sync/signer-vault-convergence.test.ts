@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { generateSecretKey } from "nostr-tools/pure";
+import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
+import { deriveSyncVaultIdFromPubkey } from "@/lib/nostr/relay/local-vault-id";
 import { MemoryNostrSigner } from "@/lib/nostr/signers/memory-signer";
 import { InMemoryVaultStorage } from "@/lib/vault/memory-storage";
 import { reconcileSyncVaultIdentity, resetSyncCoordinatorForTests } from "./sync-coordinator";
@@ -64,18 +65,18 @@ describe("signer-derived vault identity convergence", () => {
     expect(await storageA.read("u", "shared.md")).toBe("same signer");
   });
 
-  test("encrypted vault still uses encryption vault id for reconcile", async () => {
+  test("encrypted vault keeps signer-derived wire vault id for reconcile", async () => {
     resetSyncCoordinatorForTests();
     const driver = memoryDriver();
     const session = new VaultKeySession(driver);
     resetVaultKeySessionForTests(session);
     await session.enableEncryption({ passphrase: "signer-conv-passphrase", acknowledgedLockout: true });
-    const signer = new MemoryNostrSigner(generateSecretKey());
+    const secret = generateSecretKey();
+    const signer = new MemoryNostrSigner(secret);
     const outbox = createTestSyncOutboxStorage(indexedDB, `enc-conv-${randomUUID()}`);
     const vaultId = await reconcileSyncVaultIdentity({ userId: "enc-u", outbox, signer, driver });
-    const encryptionVaultId = session.getWrappedRecord()?.vaultId;
-    expect(encryptionVaultId).toBeDefined();
-    expect(vaultId).toBe(encryptionVaultId!);
+    expect(vaultId).toBe(await deriveSyncVaultIdFromPubkey(getPublicKey(secret)));
+    expect(vaultId).not.toBe(session.getWrappedRecord()?.vaultId);
 
     const inner = new InMemoryVaultStorage();
     const storage = new EncryptedVaultStorage(inner, buildVaultCryptoAccess(session));

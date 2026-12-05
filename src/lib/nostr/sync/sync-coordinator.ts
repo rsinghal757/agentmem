@@ -72,8 +72,6 @@ export function resolveEncryptionVaultIdForSync(): string | null {
 
 /** @deprecated Use {@link resolveVaultIdForSyncWithSigner} for publish/pull paths. */
 export function resolveVaultIdForSync(driver: VaultIdDriver | null = resolveVaultIdDriver()): string | null {
-  const encryptionVaultId = resolveEncryptionVaultIdForSync();
-  if (encryptionVaultId) return encryptionVaultId;
   if (driver && typeof driver.getItem === "function") {
     return readLocalVaultId(driver);
   }
@@ -82,13 +80,11 @@ export function resolveVaultIdForSync(driver: VaultIdDriver | null = resolveVaul
 
 export async function resolveVaultIdForSyncWithSigner(
   signer: NostrSigner | null | undefined,
-  driver: VaultIdDriver | null = resolveVaultIdDriver(),
+  _driver: VaultIdDriver | null = resolveVaultIdDriver(),
 ): Promise<string | null> {
-  const encryptionVaultId = resolveEncryptionVaultIdForSync();
-  if (encryptionVaultId) return encryptionVaultId;
-  if (!signer || !driver) return null;
+  if (!signer) return null;
   const pubkey = await signer.getPublicKey();
-  return deriveSyncVaultIdFromPubkey(pubkey);
+  return await deriveSyncVaultIdFromPubkey(pubkey);
 }
 
 /** Reconcile local vault id with encryption or signer-derived identity (rekeys outbox rows). */
@@ -99,8 +95,9 @@ export async function reconcileSyncVaultIdentity(input: {
   signer?: NostrSigner | null;
 }): Promise<string | null> {
   const driver = input.driver ?? resolveVaultIdDriver();
-  const canonical = await resolveVaultIdForSyncWithSigner(input.signer ?? null, driver);
-  if (!canonical || !driver) return null;
+  if (!driver || !input.signer) return null;
+  const pubkey = await input.signer.getPublicKey();
+  const canonical = await deriveSyncVaultIdFromPubkey(pubkey);
   const stored = readLocalVaultId(driver);
   if (stored && stored !== canonical) {
     await input.outbox.rekeyVaultId(input.userId, stored, canonical);

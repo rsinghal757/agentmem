@@ -89,17 +89,13 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
 
   async getNoteHead(userId: string, path: string): Promise<NoteHead | null> {
     const note = this.getStoredAtPath(userId, normalizeVaultPath(path));
-    return note ? headFromStored(note) : null;
+    if (!note || note.deleted) return null;
+    return headFromStored(note);
   }
 
   async getNoteHeadById(userId: string, noteId: string): Promise<NoteHead | null> {
     const note = this.notesById.get(noteIdentityKey(userId, noteId));
-    if (note) {
-      return headFromStored(note);
-    }
-
-    const revisions = await this.listRevisions(userId, noteId);
-    return headFromRevisionGraph(userId, noteId, revisions);
+    return note ? headFromStored(note) : null;
   }
 
   async listNoteHeads(userId: string): Promise<NoteHead[]> {
@@ -129,11 +125,7 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
 
   private resolveLiveHeadForApply(userId: string, noteId: string): NoteHead | null {
     const note = this.notesById.get(noteIdentityKey(userId, noteId));
-    if (note) {
-      return headFromStored(note);
-    }
-    const revisions = this.revisionsByNote.get(noteIdentityKey(userId, noteId)) ?? [];
-    return headFromRevisionGraph(userId, noteId, revisions);
+    return note ? headFromStored(note) : null;
   }
 
   async storeOrphanRevision(userId: string, revision: NoteRevision): Promise<void> {
@@ -168,8 +160,21 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
       }
       this.appendRevision(userId, revision);
       if (existing) {
-        this.notesByPath.delete(vaultStorageKey(userId, normalizedPath));
-        this.notesById.delete(noteIdentityKey(userId, existing.noteId));
+        existing.deleted = true;
+        existing.currentRevisionId = revision.revisionId;
+        existing.updatedAt = timestamp;
+        this.putStored(existing);
+      } else {
+        this.putStored({
+          userId,
+          noteId: revision.noteId,
+          path: normalizedPath,
+          content: revision.markdown,
+          currentRevisionId: revision.revisionId,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          deleted: true,
+        });
       }
       await this.searchIndex.remove(userId, normalizedPath);
       return "applied";
@@ -342,8 +347,7 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     existing.deleted = true;
     existing.currentRevisionId = revision.revisionId;
     existing.updatedAt = now;
-    this.notesByPath.delete(vaultStorageKey(userId, normalizedPath));
-    this.notesById.delete(noteIdentityKey(userId, existing.noteId));
+    this.putStored(existing);
     await this.searchIndex.remove(userId, normalizedPath);
   }
 
