@@ -18,6 +18,7 @@ import {
   headFromRevisionGraph,
   resolveParentHeadForRestore,
 } from "./note-revision-engine";
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import {
   VAULT_IDB_NAME,
   VAULT_IDB_REVISIONS_STORE,
@@ -413,13 +414,42 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     return this.restoreRevisionSnapshot(userId, revision, revisionId);
   }
 
-  /** Restore using a revision snapshot (plaintext markdown). Used by encryption decorator. */
+  /** Target vault path for a restore (readonly). */
+  async previewRestoreTargetPath(userId: string, revision: NoteRevision): Promise<string> {
+    const db = await this.openDatabase();
+    const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readonly");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const historicalPath = normalizeVaultPath(revision.path);
+    const liveByNoteId = await idbRequest<VaultNoteRecord | undefined>(
+      notes.index("by_user_note_id").get([userId, revision.noteId]),
+    );
+    const liveHead =
+      liveByNoteId && !liveByNoteId.deleted ? headFromRecord(liveByNoteId) : null;
+
+    const historyRecords = await idbRequest<VaultRevisionRecord[]>(
+      revisions.index("by_user_note").getAll([userId, revision.noteId]),
+    );
+    const history = historyRecords.map(
+      ({ key: _key, userId: _userId, ...rev }) => rev,
+    );
+    const historicalHead = headFromRevisionGraph(userId, revision.noteId, history);
+    const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
+    const targetPath = parentHead && !parentHead.deleted ? parentHead.path : revision.path;
+    await idbTransactionDone(tx);
+    return normalizeVaultPath(targetPath);
+  }
+
+  /** Restore using a revision snapshot. Used by encryption decorator. */
   async restoreRevisionSnapshot(
     userId: string,
     revision: NoteRevision,
     revisionId = revision.revisionId,
+    overrides?: { noteContent: string; revisionMarkdown: string },
   ): Promise<NoteHead> {
-    const content = resolveRestoreContent(revision);
+    const content = overrides?.noteContent ?? resolveRestoreContent(revision);
+    const revisionMarkdown = overrides?.revisionMarkdown ?? content;
 
     const db = await this.openDatabase();
     const now = Date.now();
@@ -471,7 +501,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     const restoreEntry = createNoteRevision({
       noteId: revision.noteId,
       path: normalizedPath,
-      markdown: content,
+      markdown: revisionMarkdown,
       operation: "update",
       parentRevisionIds: revisionParentIds(parentHead),
       meta: { restoredFromRevisionId: revisionId },
@@ -491,7 +521,11 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     notes.put(record);
     await this.putRevision(userId, restoreEntry, { notes, revisions });
     await idbTransactionDone(tx);
-    await syncSearchAfterMutation(this.searchIndex, userId, normalizedPath, content, now);
+    const skipSearch =
+      overrides != null && isEncryptedNoteEnvelope(overrides.noteContent);
+    if (!skipSearch) {
+      await syncSearchAfterMutation(this.searchIndex, userId, normalizedPath, content, now);
+    }
     return headFromRecord(record);
   }
 

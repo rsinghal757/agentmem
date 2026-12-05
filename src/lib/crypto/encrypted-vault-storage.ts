@@ -11,7 +11,7 @@ import {
   isEncryptedNoteEnvelope,
 } from "./note-envelope";
 import { VaultLockedError, type UnlockedVaultSession } from "./vault-session";
-import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
+import { isRevisionCapableStorage, resolveRestoreContent } from "@/lib/vault/note-revision-engine";
 import { normalizeVaultPath } from "@/lib/vault/paths";
 import {
   GuardedVolatileVaultSearchIndex,
@@ -29,10 +29,12 @@ export type VaultCryptoAccess = {
 };
 
 type RevisionPatchableStorage = RevisionCapableVaultStorage & {
+  previewRestoreTargetPath?: (userId: string, revision: NoteRevision) => Promise<string>;
   restoreRevisionSnapshot?: (
     userId: string,
     revision: NoteRevision,
     revisionId?: string,
+    overrides?: { noteContent: string; revisionMarkdown: string },
   ) => Promise<NoteHead>;
   patchRevisionMarkdown?: (userId: string, revisionId: string, markdown: string) => Promise<void>;
   patchNoteContentAtPath?: (userId: string, path: string, content: string) => Promise<void>;
@@ -290,71 +292,51 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
   }
 
   async restoreRevision(userId: string, revisionId: string): Promise<NoteHead> {
-    const raw = await this.revisionInner().getRevision(userId, revisionId);
+    const inner = this.revisionInner();
+    const raw = await inner.getRevision(userId, revisionId);
     if (!raw) {
       throw new Error(`Revision not found: ${revisionId}`);
     }
-    if (this.access.encryptionEnabled()) {
-      this.requireSession();
+
+    if (!this.access.encryptionEnabled()) {
+      const decrypted = await this.decryptRevisionBody(userId, raw);
+      if (typeof inner.restoreRevisionSnapshot !== "function") {
+        throw new Error("underlying_storage_no_restore_snapshot");
+      }
+      return inner.restoreRevisionSnapshot(userId, decrypted, revisionId);
     }
+
+    this.requireSession();
     const decrypted = await this.decryptRevisionBody(userId, raw);
-    const inner = this.revisionInner();
     if (typeof inner.restoreRevisionSnapshot !== "function") {
       throw new Error("underlying_storage_no_restore_snapshot");
     }
-    const head = await inner.restoreRevisionSnapshot(userId, decrypted, revisionId);
-    await this.sealNoteAndRevisionAtRest(userId, head.path, head.currentRevisionId);
-    const plaintext = await this.read(userId, head.path);
-    if (plaintext && this.access.encryptionEnabled()) {
-      await syncVolatileEncryptedSearchDocument(
-        this.volatileSearchIndex,
-        this.inner,
-        userId,
-        head.path,
-        plaintext,
-        head.updatedAt,
-      );
+    if (typeof inner.previewRestoreTargetPath !== "function") {
+      throw new Error("underlying_storage_no_restore_preview");
     }
-    return head;
-  }
 
-  private async sealNoteAndRevisionAtRest(
-    userId: string,
-    path: string,
-    revisionId: string | null,
-  ): Promise<void> {
-    if (!this.access.encryptionEnabled() || !revisionId) return;
-    const session = this.access.getUnlockedSession();
-    if (!session) return;
-    const inner = this.revisionInner();
-    const rawNote = await inner.read(userId, path);
-    if (rawNote && !isEncryptedNoteEnvelope(rawNote)) {
-      const envelope = await encryptNoteContent({
-        vaultKey: session.vaultKey,
-        keyId: session.keyId,
-        userId,
-        path,
-        plaintext: rawNote,
-      });
-      if (inner.patchNoteContentAtPath) {
-        await inner.patchNoteContentAtPath(userId, path, envelope);
-      } else {
-        await inner.write(userId, path, envelope);
-      }
-    }
-    const rawRev = await inner.getRevision(userId, revisionId);
-    if (rawRev && !isEncryptedNoteEnvelope(rawRev.markdown)) {
-      const envelope = await encryptNoteContent({
-        vaultKey: session.vaultKey,
-        keyId: session.keyId,
-        userId,
-        path: rawRev.path,
-        plaintext: rawRev.markdown,
-      });
-      if (inner.patchRevisionMarkdown) {
-        await inner.patchRevisionMarkdown(userId, revisionId, envelope);
-      }
-    }
+    const plaintext = resolveRestoreContent(decrypted);
+    const targetPath = await inner.previewRestoreTargetPath(userId, decrypted);
+    const sealed = await this.sealPlaintextBlob({
+      userId,
+      path: targetPath,
+      plaintext,
+    });
+
+    const head = await inner.restoreRevisionSnapshot(userId, decrypted, revisionId, {
+      noteContent: sealed,
+      revisionMarkdown: sealed,
+    });
+
+    await syncVolatileEncryptedSearchDocument(
+      this.volatileSearchIndex,
+      this.inner,
+      userId,
+      head.path,
+      plaintext,
+      head.updatedAt,
+    );
+    return head;
   }
 
   /** Delegates to IndexedDB metadata for recent-note ordering (no decryption). */

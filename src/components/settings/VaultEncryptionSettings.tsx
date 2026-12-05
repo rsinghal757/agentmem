@@ -10,6 +10,7 @@ import { exportWrappedVaultKeyJson } from "@/lib/crypto/vault-key-storage";
 import { useUser } from "@clerk/nextjs";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { prepareLocalVaultEncryptionAtRest } from "@/lib/vault/client/encrypted-vault-at-rest";
+import { useVaultSessionUnlocked } from "@/lib/vault/client/use-vault-session-unlocked";
 import {
   fetchHostedEncryptionPolicy,
   hostedPolicyOutOfSync,
@@ -21,7 +22,7 @@ export function VaultEncryptionSettings() {
   const { user } = useUser();
   const session = getVaultKeySession();
   const [enabled, setEnabled] = useState(false);
-  const [unlocked, setUnlocked] = useState(false);
+  const unlocked = useVaultSessionUnlocked();
   const [passphrase, setPassphrase] = useState("");
   const [confirmPassphrase, setConfirmPassphrase] = useState("");
   const [ackLockout, setAckLockout] = useState(false);
@@ -33,7 +34,6 @@ export function VaultEncryptionSettings() {
 
   const refresh = useCallback(() => {
     setEnabled(session.isEncryptionEnabled());
-    setUnlocked(session.isUnlocked());
   }, [session]);
 
   const loadServerPolicy = useCallback(async () => {

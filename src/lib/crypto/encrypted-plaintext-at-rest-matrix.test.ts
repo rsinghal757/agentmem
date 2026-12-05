@@ -93,6 +93,19 @@ describe("encrypted vault no plaintext at rest", () => {
       paths: [],
     },
     {
+      label: "hosted-import",
+      run: async (storage: EncryptedVaultStorage) => {
+        const { importHostedVaultIntoLocal } = await import(
+          "@/lib/vault/client/import-from-hosted"
+        );
+        await importHostedVaultIntoLocal(userId, storage, {
+          listMarkdownPaths: async () => ["imported.md"],
+          readContent: async () => `---\ntitle: I\n---\n${SECRET}`,
+        });
+      },
+      paths: ["imported.md"],
+    },
+    {
       label: "rotate-reencrypt",
       run: async (storage: EncryptedVaultStorage, session: VaultKeySession) => {
         await storage.write(userId, "m.md", SECRET);
