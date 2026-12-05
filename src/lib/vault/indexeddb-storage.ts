@@ -19,6 +19,12 @@ import {
   resolveParentHeadForRestore,
 } from "./note-revision-engine";
 import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
+import type {
+  EncryptedMoveCommit,
+  EncryptedRestoreCommit,
+  MoveNoteCasResult,
+  RestoreSnapshotCasResult,
+} from "@/lib/vault/revision-cas";
 import {
   VAULT_IDB_NAME,
   VAULT_IDB_REVISIONS_STORE,
@@ -352,6 +358,62 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     await this.searchIndex.remove(userId, normalizedPath);
   }
 
+  async moveNoteCas(
+    userId: string,
+    fromPath: string,
+    toPath: string,
+    commit: EncryptedMoveCommit,
+  ): Promise<MoveNoteCasResult> {
+    const from = normalizeVaultPath(fromPath);
+    const to = normalizeVaultPath(toPath);
+
+    const db = await this.openDatabase();
+    const now = Date.now();
+    const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const existing = await this.getRecordFromStore(notes, userId, from);
+    if (!existing || existing.deleted) {
+      await idbTransactionDone(tx);
+      return { ok: false, reason: "missing_source" };
+    }
+    if (existing.content !== commit.expectedSourceContent) {
+      await idbTransactionDone(tx);
+      return { ok: false, reason: "source_conflict" };
+    }
+
+    const targetOccupant = await this.getRecordFromStore(notes, userId, to);
+    if (targetOccupant && !targetOccupant.deleted) {
+      await idbTransactionDone(tx);
+      return { ok: false, reason: "target_exists" };
+    }
+
+    const revision = createNoteRevision({
+      noteId: existing.noteId,
+      path: to,
+      markdown: commit.revisionMarkdown,
+      operation: "move",
+      parentRevisionIds: revisionParentIds(headFromRecord(existing)),
+      meta: { fromPath: from },
+    });
+    notes.delete(vaultStorageKey(userId, from));
+    const moved: VaultNoteRecord = {
+      ...existing,
+      key: vaultStorageKey(userId, to),
+      path: to,
+      content: commit.noteContent,
+      currentRevisionId: revision.revisionId,
+      updatedAt: now,
+    };
+    notes.put(moved);
+    await this.putRevision(userId, revision, { notes, revisions });
+    await idbTransactionDone(tx);
+    await this.searchIndex.remove(userId, from);
+    await syncSearchAfterMutation(this.searchIndex, userId, to, moved.content, now);
+    return { ok: true, head: headFromRecord(moved) };
+  }
+
   async moveNote(
     userId: string,
     fromPath: string,
@@ -442,6 +504,102 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
   }
 
   /** Restore using a revision snapshot. Used by encryption decorator. */
+  async restoreRevisionSnapshotCas(
+    userId: string,
+    revision: NoteRevision,
+    revisionId: string,
+    commit: EncryptedRestoreCommit,
+  ): Promise<RestoreSnapshotCasResult> {
+    const db = await this.openDatabase();
+    const now = Date.now();
+    const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const historicalPath = normalizeVaultPath(revision.path);
+    const occupantAtHistorical = await this.getRecordFromStore(
+      notes,
+      userId,
+      historicalPath,
+    );
+
+    const liveByNoteId = await idbRequest<VaultNoteRecord | undefined>(
+      notes.index("by_user_note_id").get([userId, revision.noteId]),
+    );
+    const liveHead =
+      liveByNoteId && !liveByNoteId.deleted ? headFromRecord(liveByNoteId) : null;
+
+    const historyRecords = await idbRequest<VaultRevisionRecord[]>(
+      revisions.index("by_user_note").getAll([userId, revision.noteId]),
+    );
+    const history = historyRecords.map(
+      ({ key: _key, userId: _userId, ...rev }) => rev,
+    );
+    const historicalHead = headFromRevisionGraph(userId, revision.noteId, history);
+    const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
+    const targetPath = parentHead && !parentHead.deleted ? parentHead.path : revision.path;
+    const normalizedPath = normalizeVaultPath(targetPath);
+
+    const expectedTarget = normalizeVaultPath(commit.expectedTargetPath);
+    const expectedAad = normalizeVaultPath(commit.aadPath);
+    if (expectedTarget !== normalizedPath || expectedAad !== normalizedPath) {
+      await idbTransactionDone(tx);
+      return {
+        ok: false,
+        reason: "target_mismatch",
+        actualTargetPath: normalizedPath,
+      };
+    }
+
+    const occupantAtTarget =
+      normalizedPath === historicalPath
+        ? occupantAtHistorical
+        : await this.getRecordFromStore(notes, userId, normalizedPath);
+
+    const occupantNoteId = (path: string) => {
+      const record =
+        path === historicalPath
+          ? occupantAtHistorical
+          : path === normalizedPath
+            ? occupantAtTarget
+            : undefined;
+      return record?.deleted ? undefined : record?.noteId;
+    };
+
+    try {
+      assertRestorePathsAvailable(revision.noteId, [historicalPath, normalizedPath], occupantNoteId);
+    } catch (error) {
+      await idbTransactionDone(tx);
+      throw error;
+    }
+
+    const restoreEntry = createNoteRevision({
+      noteId: revision.noteId,
+      path: normalizedPath,
+      markdown: commit.revisionMarkdown,
+      operation: "update",
+      parentRevisionIds: revisionParentIds(parentHead),
+      meta: { restoredFromRevisionId: revisionId },
+    });
+
+    const record: VaultNoteRecord = {
+      key: vaultStorageKey(userId, normalizedPath),
+      userId,
+      path: normalizedPath,
+      content: commit.noteContent,
+      noteId: revision.noteId,
+      currentRevisionId: restoreEntry.revisionId,
+      createdAt: parentHead?.createdAt ?? now,
+      updatedAt: now,
+      deleted: false,
+    };
+    notes.put(record);
+    await this.putRevision(userId, restoreEntry, { notes, revisions });
+    await idbTransactionDone(tx);
+    await syncSearchAfterMutation(this.searchIndex, userId, normalizedPath, commit.noteContent, now);
+    return { ok: true, head: headFromRecord(record) };
+  }
+
   async restoreRevisionSnapshot(
     userId: string,
     revision: NoteRevision,
