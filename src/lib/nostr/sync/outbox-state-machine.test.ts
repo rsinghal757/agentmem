@@ -8,6 +8,7 @@ import { createTestSyncOutboxStorage } from "./outbox-storage";
 import { flushOutboxEntry, enqueueRevisionOutbox } from "./outbox-engine";
 import type { RelayPublisher } from "./relay-publisher";
 import { computeNextBackoffMs, OUTBOX_BACKOFF_MAX_MS } from "./outbox-types";
+import { resetVaultKeySessionForTests, VaultKeySession } from "@/lib/crypto/vault-session";
 
 const userId = "user-sm";
 const vaultId = "vault-sm";
@@ -31,6 +32,7 @@ describe("outbox state machine", () => {
   let pubkey: string;
 
   beforeEach(async () => {
+    resetVaultKeySessionForTests(new VaultKeySession(null));
     outbox = createTestSyncOutboxStorage(indexedDB, dbName);
     const secret = generateSecretKey();
     signer = new MemoryNostrSigner(secret);
