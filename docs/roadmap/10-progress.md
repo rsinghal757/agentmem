@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-04 (PR 06 merged #66 → `dev` at `3d9ea1a2`; PR 14 agent permissions open → `dev`; PR 13 merged #67)
+**Last updated**: 2026-12-05 (PR #69 agent permissions — vault-mode approval binding, local delete/link deferral UI, folder-scope root list)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -29,7 +29,7 @@ Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 |---------|------|----------------|
 | `bun run typecheck` | 0 | Clean |
 | `bun run lint` | 0 | Clean |
-| `bun test` | 0 | Agent permissions, revisions, vault tools, Nostr, inference, PWA |
+| `bun test` | 0 | Agent permissions (policy sweep + path-scope matrix), revisions, vault tools, Nostr, inference, PWA |
 | `bun run build` | 0 | Pass |
 
 **Migration ordering on `dev`:** through `0004_nostr_identity`. PR 15 ([#65](https://github.com/rsinghal757/agentmem/pull/65)) reserves **`0005_vault_search_index`** and IndexedDB **v2** (`search_docs`). PR 06 uses **`0006_note_identity_and_revisions`** and IndexedDB **v3**. PR 14 adds **`0008_user_agent_settings`** (journal idx 6; **`0007` reserved for PR #68**).

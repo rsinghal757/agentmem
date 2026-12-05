@@ -158,5 +158,40 @@ export function canExecutePendingWriteApproval(
   return { ok: true };
 }
 
+export function canExecutePendingLocalToolApproval(
+  pending: {
+    originVaultMode: VaultPersistenceMode | null;
+    originUserId: string;
+    originVaultCacheKey: string;
+  },
+  current: VaultSessionContext,
+): { ok: true } | { ok: false; reason: string } {
+  if (pending.originVaultMode === null) {
+    return {
+      ok: false,
+      reason:
+        "Approval is missing vault mode metadata and cannot be executed after reload.",
+    };
+  }
+  const origin: AgentToolCallOrigin = {
+    vaultMode: pending.originVaultMode,
+    userId: pending.originUserId,
+    vaultCacheKey: pending.originVaultCacheKey,
+  };
+  if (!originsMatch(origin, current)) {
+    return {
+      ok: false,
+      reason: `Approval expired (started in ${pending.originVaultMode} mode).`,
+    };
+  }
+  if (pending.originVaultMode !== "local") {
+    return {
+      ok: false,
+      reason: "This approval must be completed in local vault mode.",
+    };
+  }
+  return { ok: true };
+}
+
 export const APPROVAL_VAULT_MODE_EXPIRED_ERROR =
   "Approval expired because vault mode changed or origin metadata was lost.";

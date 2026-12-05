@@ -38,6 +38,11 @@ import {
   stripToolCallOrigin,
   type AgentToolCallOrigin,
 } from "./tool-call-origin";
+import {
+  describePendingLocalToolApproval,
+  isDeferredLocalApprovalTool,
+  type PendingLocalToolApproval,
+} from "./pending-local-tool-approval";
 
 type AddToolOutput = {
   (options: {
@@ -73,6 +78,11 @@ export interface ClientVaultToolHandlerOptions {
   onPendingWriteApproval?: (
     update:
       | { kind: "set"; pending: PendingWriteApproval }
+      | { kind: "clear"; threadId: string; toolCallId: string },
+  ) => void;
+  onPendingLocalToolApproval?: (
+    update:
+      | { kind: "set"; pending: PendingLocalToolApproval }
       | { kind: "clear"; threadId: string; toolCallId: string },
   ) => void;
 }
@@ -200,6 +210,7 @@ export function createClientVaultToolOnToolCall({
   onRegisterToolCallOrigin,
   onNotePathsUsed,
   onPendingWriteApproval,
+  onPendingLocalToolApproval,
 }: ClientVaultToolHandlerOptions): ChatOnToolCallCallback {
   return async ({ toolCall }) => {
     if (toolCall.dynamic) {
@@ -291,7 +302,46 @@ export function createClientVaultToolOnToolCall({
               "Deferred write could not show an approval prompt (invalid path or content)",
           });
         }
+        return;
       }
+
+      if (isDeferredLocalApprovalTool(toolName)) {
+        if (onPendingLocalToolApproval) {
+          onPendingLocalToolApproval({
+            kind: "set",
+            pending: {
+              threadId,
+              toolCallId: toolCall.toolCallId,
+              toolName,
+              originVaultMode: requestOrigin.vaultMode,
+              originUserId: requestOrigin.userId,
+              originVaultCacheKey: requestOrigin.vaultCacheKey,
+              input: toolCall.input,
+              reason: deferral.reason ?? "Approval required",
+              detail: describePendingLocalToolApproval(toolName, toolCall.input),
+            },
+          });
+        } else {
+          addToolOutput({
+            state: "output-error",
+            tool: toolName,
+            toolCallId: toolCall.toolCallId,
+            errorText:
+              deferral.reason ??
+              "This vault action requires approval but no approval UI is available",
+          });
+        }
+        return;
+      }
+
+      addToolOutput({
+        state: "output-error",
+        tool: toolName,
+        toolCallId: toolCall.toolCallId,
+        errorText:
+          deferral.reason ??
+          "This vault action requires approval but could not be deferred safely",
+      });
       return;
     }
 
@@ -359,6 +409,11 @@ export function createClientVaultToolOnToolCall({
       }
 
       onPendingWriteApproval?.({
+        kind: "clear",
+        threadId,
+        toolCallId: toolCall.toolCallId,
+      });
+      onPendingLocalToolApproval?.({
         kind: "clear",
         threadId,
         toolCallId: toolCall.toolCallId,

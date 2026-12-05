@@ -90,6 +90,9 @@ export function listDirectoryWithinReadScope(
     return true;
   }
   const normalizedDir = directory.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  if (normalizedDir.length === 0 || normalizedDir === ".") {
+    return true;
+  }
   return readScope.folders.some((folder) => {
     const trimmed = folder.trim().replace(/^\/+/, "").replace(/\/+$/, "");
     if (trimmed.length === 0) {
