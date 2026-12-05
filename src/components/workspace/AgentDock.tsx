@@ -82,6 +82,15 @@ import {
   type PendingLocalToolApproval,
 } from "@/lib/agent/pending-local-tool-approval";
 import { reconstructPendingLocalToolApprovalsFromMessages } from "@/lib/agent/reconstruct-pending-local-tool-approvals";
+import {
+  customLocalApprovalApplies,
+  omitThreadPendingEntries,
+  reconcilePendingLocalToolApprovals,
+  reconcilePendingWriteApprovals,
+  resetToolCallExecutionClaims,
+  hasClaimedToolCallExecution,
+  tryClaimToolCallExecution,
+} from "@/lib/agent/approval-reconciliation";
 import { AgentNotesUsedStrip } from "@/components/workspace/AgentNotesUsedStrip";
 
 type ThreadSummary = {
@@ -119,6 +128,18 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     Record<string, PendingLocalToolApproval>
   >({});
   const executedApprovalToolCalls = useRef<Set<string>>(new Set());
+
+  const prunePendingApprovals = useCallback(
+    (threadMessages: UIMessage[], threadId: string) => {
+      setPendingWriteApprovals((current) =>
+        reconcilePendingWriteApprovals(current, threadMessages, threadId),
+      );
+      setPendingLocalToolApprovals((current) =>
+        reconcilePendingLocalToolApprovals(current, threadMessages, threadId),
+      );
+    },
+    [],
+  );
   const setInferenceGateRef = useRef(setInferenceGate);
   setInferenceGateRef.current = setInferenceGate;
 
@@ -313,12 +334,19 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   }, [status]);
 
   useEffect(() => {
+    prunePendingApprovals(messages, activeThreadId);
+  }, [messages, activeThreadId, prunePendingApprovals]);
+
+  useEffect(() => {
     if (!userId) {
       return;
     }
     const currentSession = makeToolCallOrigin(vaultMode, userId, vaultCacheKey);
     for (const invocation of collectApprovedVaultToolsAwaitingOutput(messages)) {
-      if (executedApprovalToolCalls.current.has(invocation.toolCallId)) {
+      if (
+        executedApprovalToolCalls.current.has(invocation.toolCallId) ||
+        hasClaimedToolCallExecution(invocation.toolCallId)
+      ) {
         continue;
       }
       const origin =
@@ -333,8 +361,10 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
       if (resolution.action === "wait_hosted") {
         continue;
       }
-      executedApprovalToolCalls.current.add(invocation.toolCallId);
       if (resolution.action === "refuse") {
+        if (!tryClaimToolCallExecution(invocation.toolCallId)) {
+          continue;
+        }
         void addToolOutput({
           state: "output-error",
           tool: invocation.toolName,
@@ -506,16 +536,18 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
               policy: settings.policy,
               storage,
             });
-          setPendingWriteApprovals(
-            Object.fromEntries(
+          setPendingWriteApprovals((current) => ({
+            ...omitThreadPendingEntries(current, threadId),
+            ...Object.fromEntries(
               restoredWrites.map((pending) => [
                 pendingWriteApprovalStorageKey(pending.threadId, pending.toolCallId),
                 pending,
               ]),
             ),
-          );
-          setPendingLocalToolApprovals(
-            Object.fromEntries(
+          }));
+          setPendingLocalToolApprovals((current) => ({
+            ...omitThreadPendingEntries(current, threadId),
+            ...Object.fromEntries(
               restoredTools.map((pending) => [
                 pendingLocalToolApprovalStorageKey(
                   pending.threadId,
@@ -524,7 +556,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                 pending,
               ]),
             ),
-          );
+          }));
         } else {
           setPendingWriteApprovals({});
           setPendingLocalToolApprovals({});
@@ -649,11 +681,20 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   }, [messages]);
 
   async function clearThread() {
-    await fetch(`/api/chat/history?threadId=${encodeURIComponent(activeThreadId)}`, {
+    const threadId = activeThreadId;
+    await fetch(`/api/chat/history?threadId=${encodeURIComponent(threadId)}`, {
       method: "DELETE",
     });
     setMessages([]);
     persistedSnapshots.current = new Map();
+    setPendingWriteApprovals((current) =>
+      omitThreadPendingEntries(current, threadId),
+    );
+    setPendingLocalToolApprovals((current) =>
+      omitThreadPendingEntries(current, threadId),
+    );
+    resetToolCallExecutionClaims();
+    executedApprovalToolCalls.current.clear();
     await loadThreads();
   }
 
@@ -865,7 +906,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           ) : (
             <div className="flex flex-col pb-2">
               {Object.values(pendingWriteApprovals)
-                .filter((pending) => pending.threadId === activeThreadId)
+                .filter(
+                  (pending) =>
+                    pending.threadId === activeThreadId &&
+                    customLocalApprovalApplies(messages, pending.toolCallId),
+                )
                 .map((pending) => (
                 <AgentLocalWriteApproval
                   key={pendingWriteApprovalStorageKey(
@@ -896,6 +941,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                   }}
                   onApprove={() => {
                     if (!userId) {
+                      return;
+                    }
+                    if (
+                      !customLocalApprovalApplies(messages, pending.toolCallId)
+                    ) {
                       return;
                     }
                     const vaultSession = {
@@ -974,7 +1024,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                 />
               ))}
               {Object.values(pendingLocalToolApprovals)
-                .filter((pending) => pending.threadId === activeThreadId)
+                .filter(
+                  (pending) =>
+                    pending.threadId === activeThreadId &&
+                    customLocalApprovalApplies(messages, pending.toolCallId),
+                )
                 .map((pending) => (
                   <AgentLocalToolApproval
                     key={pendingLocalToolApprovalStorageKey(
@@ -1005,6 +1059,14 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                     }}
                     onApprove={() => {
                       if (!userId) {
+                        return;
+                      }
+                      if (
+                        !customLocalApprovalApplies(
+                          messages,
+                          pending.toolCallId,
+                        )
+                      ) {
                         return;
                       }
                       const vaultSession = {

@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR #69 agent permissions — vault-mode approval binding, local delete/link deferral UI, folder-scope root list)
+**Last updated**: 2026-12-05 (PR #69 — approval reconciliation: SDK vs local UI dedupe, thread clear, single-execute guard)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 

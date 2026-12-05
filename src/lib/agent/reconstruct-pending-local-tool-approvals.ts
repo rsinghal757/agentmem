@@ -8,6 +8,10 @@ import {
   type PendingLocalToolApproval,
 } from "./pending-local-tool-approval";
 import { parseToolCallOrigin, stripToolCallOrigin } from "./tool-call-origin";
+import {
+  customLocalApprovalApplies,
+  sdkOwnsToolApprovalLifecycle,
+} from "./approval-reconciliation";
 
 function toolPartHasTerminalOutput(part: {
   state?: string;
@@ -48,7 +52,10 @@ export async function reconstructPendingLocalToolApprovalsFromMessages(options: 
       if (toolPartHasTerminalOutput(part)) {
         continue;
       }
-      if (part.state === "approval-requested") {
+      if (sdkOwnsToolApprovalLifecycle(options.messages, part.toolCallId)) {
+        continue;
+      }
+      if (!customLocalApprovalApplies(options.messages, part.toolCallId)) {
         continue;
       }
       const bareInput = stripToolCallOrigin(part.input);

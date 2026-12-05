@@ -22,6 +22,10 @@ import {
   shouldDeferLocalVaultToolExecution,
   toolCallHasApprovedApproval,
 } from "./local-tool-approval";
+import {
+  sdkOwnsToolApprovalLifecycle,
+  tryClaimToolCallExecution,
+} from "./approval-reconciliation";
 import { recordAgentEditAudit } from "./record-agent-edit";
 import { trackNotePathUsage } from "./context-disclosure";
 import {
@@ -273,6 +277,9 @@ export function createClientVaultToolOnToolCall({
     }
 
     if (deferral.defer) {
+      if (sdkOwnsToolApprovalLifecycle(messages, toolCall.toolCallId)) {
+        return;
+      }
       if (toolName === "vault_write") {
         const snapshot = await captureWriteSnapshot(userId, toolCall.input);
         if (snapshot.path && snapshot.next !== null) {
@@ -342,6 +349,10 @@ export function createClientVaultToolOnToolCall({
           deferral.reason ??
           "This vault action requires approval but could not be deferred safely",
       });
+      return;
+    }
+
+    if (!tryClaimToolCallExecution(toolCall.toolCallId)) {
       return;
     }
 
@@ -452,6 +463,10 @@ export async function executeApprovedLocalVaultTool(options: {
   addToolOutput: AddToolOutput;
   onNotePathsUsed?: (paths: string[]) => void;
 }): Promise<void> {
+  if (!tryClaimToolCallExecution(options.toolCallId)) {
+    return;
+  }
+
   const storage = getClientVaultStorage();
   const preMutationContent = isVaultToolMutation(options.toolName)
     ? await capturePreMutationContent(

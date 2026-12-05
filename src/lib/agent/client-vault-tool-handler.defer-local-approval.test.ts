@@ -1,12 +1,18 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, beforeEach } from "bun:test";
 import { InMemoryVaultStorage } from "@/lib/vault/memory-storage";
 import { setClientVaultStorage } from "@/lib/vault/client/local-storage";
 import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { DEFAULT_AGENT_SETTINGS } from "./permissions/defaults";
 import { createClientVaultToolOnToolCall } from "./client-vault-tool-handler";
+import { resetToolCallExecutionClaims } from "./approval-reconciliation";
+import type { UIMessage } from "ai";
 
 /** Regression: policy enabled delete approval after request started (needsApproval false on server). */
 describe("deferred delete/link local approval prompts", () => {
+  beforeEach(() => {
+    resetToolCallExecutionClaims();
+  });
+
   it("shows local approval instead of stalling when delete requires approval at execution time", async () => {
     const storage = new InMemoryVaultStorage();
     setClientVaultStorage(storage as unknown as IndexedDbVaultStorage);
