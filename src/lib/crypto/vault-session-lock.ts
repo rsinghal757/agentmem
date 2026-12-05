@@ -54,25 +54,35 @@ export function refreshVaultLockEpochConsumers(): void {
   }
 }
 
-/** Advance epoch after a peer-tab vault session change so SWR keys remount. */
-export function bumpVaultLockEpochFromPeerTab(): number {
-  let next = lockEpoch + 1;
+/** Local tab: bump epoch and publish so other tabs remount (unlock / local remount). */
+export function bumpVaultLockEpochForLocalRemount(): number {
+  lockEpoch += 1;
   if (typeof globalThis.localStorage !== "undefined") {
-    const raw = globalThis.localStorage.getItem(VAULT_LOCK_EPOCH_STORAGE_KEY);
-    const stored = raw ? Number.parseInt(raw, 10) : 0;
-    if (Number.isFinite(stored)) {
-      next = Math.max(next, stored + 1);
-    }
-    lockEpoch = next;
     globalThis.localStorage.setItem(VAULT_LOCK_EPOCH_STORAGE_KEY, String(lockEpoch));
-  } else {
-    lockEpoch = next;
   }
   void purgeDecryptedVaultCaches();
   for (const listener of listeners) {
     listener(lockEpoch);
   }
   return lockEpoch;
+}
+
+/** Peer tab: advance in-memory epoch only — never write localStorage (avoids ping-pong). */
+export function bumpVaultLockEpochFromPeerTab(): number {
+  lockEpoch += 1;
+  void purgeDecryptedVaultCaches();
+  for (const listener of listeners) {
+    listener(lockEpoch);
+  }
+  return lockEpoch;
+}
+
+/** Cross-tab storage event: adopt peer epoch for SWR remount without locking. */
+export function adoptVaultLockEpochFromPeerStorage(): number | null {
+  const synced = syncVaultLockEpochFromStorage();
+  if (synced === null) return null;
+  refreshVaultLockEpochConsumers();
+  return synced;
 }
 
 export function resetVaultLockEpochForTests(): void {

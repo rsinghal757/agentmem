@@ -5,7 +5,7 @@
 - Documentation-only PR: `docs/roadmap/` (master plan through progress) and `docs/adr/` (001–012) per bot-store master spec; targets evolving AgentMem into local-first 0xMem.
 - Baseline on agent VM: `typecheck`/`lint`/`bun test` pass; `bun run build` blocked without valid Clerk publishable key at static prerender.
 - **0xMem PR 15** merged to `dev` (`6338a81e`): Drizzle `0005_vault_search_index` + `0006` revisions; IDB v5 upgrade (search/meta + encrypted-index purge); local retrieval index.
-- **0xMem PR 08** (`cursor/pr-08-encryption-key-management-c47a`): `0007_user_vault_encryption_settings`; encryption composes with retrieval (no ciphertext in search index; plaintext index only when unlocked); `EncryptedVaultStorage` revision snapshots + cross-tab `vault-session-sync`.
+- **0xMem PR 08** (`cursor/pr-08-encryption-key-management-c47a`): `0007_user_vault_encryption_settings`; encrypted local search is volatile-only (IDB `search_docs` purged on enable); `EncryptedVaultStorage` validate-then-mutate moves + cross-tab `vault-session-sync` with deduped peer events (no epoch ping-pong). Crypto/vault tests use `createTestIndexedDbVaultStorage()` for parallel CI isolation.
 
 ## Current State
 

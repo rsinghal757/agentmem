@@ -1,5 +1,6 @@
 import { getVaultKeySession } from "./vault-session";
 import {
+  adoptVaultLockEpochFromPeerStorage,
   bumpVaultLockEpochFromPeerTab,
   refreshVaultLockEpochConsumers,
   syncVaultLockEpochFromStorage,
@@ -7,29 +8,42 @@ import {
 
 export const VAULT_SESSION_SYNC_STORAGE_KEY = "0xmem.vault.session-sync";
 
+function newSyncMessageId(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+const LOCAL_VAULT_TAB_ID = newSyncMessageId();
+
 export type VaultSessionSyncMessage =
-  | { v: 1; type: "lock"; at: number }
-  | { v: 1; type: "unlocked"; at: number }
-  | { v: 1; type: "rotation_started"; at: number }
-  | { v: 1; type: "rotation_completed"; at: number }
-  | { v: 1; type: "rotation_cancelled"; at: number }
-  | { v: 1; type: "passphrase_changed"; at: number }
-  | { v: 1; type: "encryption_enabled"; at: number }
-  | { v: 1; type: "encryption_disabled"; at: number };
+  | { v: 1; id: string; tabId: string; type: "lock"; at: number }
+  | { v: 1; id: string; tabId: string; type: "unlocked"; at: number }
+  | { v: 1; id: string; tabId: string; type: "rotation_started"; at: number }
+  | { v: 1; id: string; tabId: string; type: "rotation_completed"; at: number }
+  | { v: 1; id: string; tabId: string; type: "rotation_cancelled"; at: number }
+  | { v: 1; id: string; tabId: string; type: "passphrase_changed"; at: number }
+  | { v: 1; id: string; tabId: string; type: "encryption_enabled"; at: number }
+  | { v: 1; id: string; tabId: string; type: "encryption_disabled"; at: number };
 
 let applyingPeerSessionSync = false;
+const appliedSyncMessageIds = new Set<string>();
+const MAX_APPLIED_SYNC_IDS = 64;
 
 export function isApplyingPeerVaultSessionSync(): boolean {
   return applyingPeerSessionSync;
 }
 
 export function broadcastVaultSessionSync(
-  message: Omit<VaultSessionSyncMessage, "v" | "at">,
+  message: Omit<VaultSessionSyncMessage, "v" | "at" | "id" | "tabId">,
 ): void {
   if (applyingPeerSessionSync) return;
   if (typeof globalThis.localStorage === "undefined") return;
   const payload: VaultSessionSyncMessage = {
     v: 1,
+    id: newSyncMessageId(),
+    tabId: LOCAL_VAULT_TAB_ID,
     ...message,
     at: Date.now(),
   } as VaultSessionSyncMessage;
@@ -40,11 +54,27 @@ function parseVaultSessionSyncMessage(raw: string | null): VaultSessionSyncMessa
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as VaultSessionSyncMessage;
-    if (parsed.v !== 1) return null;
+    if (parsed.v !== 1 || typeof parsed.id !== "string" || typeof parsed.tabId !== "string") {
+      return null;
+    }
     return parsed;
   } catch {
     return null;
   }
+}
+
+function rememberAppliedSyncMessage(id: string): void {
+  appliedSyncMessageIds.add(id);
+  if (appliedSyncMessageIds.size > MAX_APPLIED_SYNC_IDS) {
+    const oldest = appliedSyncMessageIds.values().next().value;
+    if (oldest) appliedSyncMessageIds.delete(oldest);
+  }
+}
+
+function shouldSkipVaultSessionSyncMessage(message: VaultSessionSyncMessage): boolean {
+  if (message.tabId === LOCAL_VAULT_TAB_ID) return true;
+  if (appliedSyncMessageIds.has(message.id)) return true;
+  return false;
 }
 
 function advanceEpochAfterPeerSync(): number {
@@ -58,6 +88,9 @@ function advanceEpochAfterPeerSync(): number {
 
 /** Apply a cross-tab vault session signal without rebroadcasting lock side-effects. */
 export function applyVaultSessionSyncMessage(message: VaultSessionSyncMessage): void {
+  if (shouldSkipVaultSessionSyncMessage(message)) return;
+  rememberAppliedSyncMessage(message.id);
+
   applyingPeerSessionSync = true;
   try {
     const session = getVaultKeySession();
@@ -95,10 +128,10 @@ export function handleVaultSessionSyncStorageValue(raw: string | null): void {
 }
 
 export function handleVaultLockEpochStorageEvent(): void {
-  getVaultKeySession().lockFromPeerTab();
-  advanceEpochAfterPeerSync();
+  adoptVaultLockEpochFromPeerStorage();
 }
 
 export function resetVaultSessionSyncForTests(): void {
   applyingPeerSessionSync = false;
+  appliedSyncMessageIds.clear();
 }

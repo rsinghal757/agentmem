@@ -79,7 +79,11 @@ describe("listRecentVaultNotes with EncryptedVaultStorage", () => {
     const graph = await buildVaultGraph(USER, storage);
     expect(graph.nodes.length).toBe(2);
 
-    const search = await vaultSearch(USER, "visible", "fulltext", 5, storage);
-    expect(search.some((r) => r.path === "legacy.md")).toBe(true);
+    const searchLocked = await vaultSearch(USER, "visible", "fulltext", 5, storage);
+    expect(searchLocked.some((r) => r.path === "legacy.md")).toBe(false);
+
+    await session.unlock("pw");
+    const searchUnlocked = await vaultSearch(USER, "visible", "fulltext", 5, storage);
+    expect(searchUnlocked.some((r) => r.path === "legacy.md")).toBe(true);
   });
 });

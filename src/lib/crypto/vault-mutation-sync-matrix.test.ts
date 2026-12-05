@@ -10,11 +10,11 @@ import {
   resetVaultLockEpochForTests,
 } from "./vault-session-lock";
 import {
-  VaultSessionSyncMessage,
   applyVaultSessionSyncMessage,
   broadcastVaultSessionSync,
   resetVaultSessionSyncForTests,
 } from "./vault-session-sync";
+import { testVaultSessionSyncMessage } from "./vault-session-sync-helpers";
 import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
 import {
@@ -179,8 +179,7 @@ describe("cross-tab vault session sync matrix", () => {
     { type: "encryption_disabled" as const },
   ])("epoch advances on peer $type", ({ type }) => {
     const epochBefore = getVaultLockEpoch();
-    const message: VaultSessionSyncMessage = { v: 1, type, at: Date.now() };
-    applyVaultSessionSyncMessage(message);
+    applyVaultSessionSyncMessage(testVaultSessionSyncMessage(type));
     expect(getVaultLockEpoch()).toBeGreaterThan(epochBefore);
   });
 
@@ -194,7 +193,12 @@ describe("cross-tab vault session sync matrix", () => {
     await tabB.unlock("pw");
     const raw = ls.getItem("0xmem.vault.session-sync");
     expect(raw).not.toBeNull();
-    applyVaultSessionSyncMessage(JSON.parse(raw!) as VaultSessionSyncMessage);
+    const parsed = JSON.parse(raw!) as ReturnType<typeof testVaultSessionSyncMessage>;
+    applyVaultSessionSyncMessage({
+      ...parsed,
+      tabId: "simulated-peer-tab",
+      id: `sim-${parsed.id}`,
+    });
     expect(getVaultLockEpoch()).toBeGreaterThan(epochBefore);
   });
 });

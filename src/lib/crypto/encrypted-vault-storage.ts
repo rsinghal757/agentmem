@@ -13,8 +13,14 @@ import {
 import { VaultLockedError, type UnlockedVaultSession } from "./vault-session";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import { normalizeVaultPath } from "@/lib/vault/paths";
-import { upsertSearchDocument } from "@/lib/vault/retrieval/index-sync";
-import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
+import {
+  GuardedVolatileVaultSearchIndex,
+  createVolatileVaultSearchIndex,
+  purgePersistedVaultSearchIndex,
+  removeEncryptedSearchArtifacts,
+  syncVolatileEncryptedSearchDocument,
+} from "./encrypted-vault-search";
+import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { vaultStorageProvidesSearchIndex } from "@/lib/vault/retrieval/types";
 
 export type VaultCryptoAccess = {
@@ -37,10 +43,41 @@ type RevisionPatchableStorage = RevisionCapableVaultStorage & {
  * Legacy plaintext blobs are preserved until rewritten while encryption is enabled.
  */
 export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVaultStorage {
+  private readonly volatileSearchBacking = createVolatileVaultSearchIndex();
+  private readonly volatileSearchIndex: GuardedVolatileVaultSearchIndex;
+
   constructor(
     private readonly inner: VaultStorage,
     private readonly access: VaultCryptoAccess,
-  ) {}
+  ) {
+    this.volatileSearchIndex = new GuardedVolatileVaultSearchIndex(
+      this.volatileSearchBacking,
+      () => this.access.getUnlockedSession() != null,
+    );
+    if (typeof globalThis.window !== "undefined") {
+      void import("./vault-session-lock").then(({ subscribeVaultSessionLocked }) => {
+        subscribeVaultSessionLocked(() => {
+          this.volatileSearchBacking.clear();
+        });
+      });
+    }
+  }
+
+  /** Drop persisted search plaintext/embeddings when encryption is turned on. */
+  async prepareEncryptionAtRest(userId: string): Promise<void> {
+    this.volatileSearchBacking.clear();
+    await purgePersistedVaultSearchIndex(this.inner, userId);
+  }
+
+  getSearchIndex(): VaultSearchIndex {
+    if (!this.access.encryptionEnabled()) {
+      if (!vaultStorageProvidesSearchIndex(this.inner)) {
+        throw new Error("underlying_storage_no_search_index");
+      }
+      return this.inner.getSearchIndex();
+    }
+    return this.volatileSearchIndex;
+  }
 
   private revisionInner(): RevisionPatchableStorage {
     if (!isRevisionCapableStorage(this.inner)) {
@@ -67,20 +104,6 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       envelope: revision.markdown,
     });
     return { ...revision, markdown };
-  }
-
-  private async syncPlaintextSearchIndex(
-    userId: string,
-    path: string,
-    plaintext: string,
-    updatedAt?: number,
-  ): Promise<void> {
-    if (!vaultStorageProvidesSearchIndex(this.inner)) return;
-    const retrieval = readVaultRetrievalSettings();
-    await upsertSearchDocument(this.inner.getSearchIndex(), userId, path, plaintext, {
-      updatedAt: updatedAt ?? Date.now(),
-      embeddingsEnabled: retrieval.localEmbeddingsEnabled,
-    });
   }
 
   private requireSession(): UnlockedVaultSession {
@@ -117,6 +140,21 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     });
   }
 
+  private async sealPlaintextBlob(params: {
+    userId: string;
+    path: string;
+    plaintext: string;
+  }): Promise<string> {
+    const session = this.requireSession();
+    return encryptNoteContent({
+      vaultKey: session.vaultKey,
+      keyId: session.keyId,
+      userId: params.userId,
+      path: params.path,
+      plaintext: params.plaintext,
+    });
+  }
+
   async read(userId: string, filePath: string): Promise<string | null> {
     const raw = await this.inner.read(userId, filePath);
     if (raw == null) return null;
@@ -140,10 +178,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       await this.inner.write(userId, filePath, content);
       return;
     }
-    const session = this.access.getUnlockedSession();
-    if (!session) {
-      throw new VaultLockedError("Unlock vault encryption to save notes");
-    }
+    const session = this.requireSession();
     const envelope = await encryptNoteContent({
       vaultKey: session.vaultKey,
       keyId: session.keyId,
@@ -152,11 +187,20 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       plaintext: content,
     });
     await this.inner.write(userId, filePath, envelope);
-    await this.syncPlaintextSearchIndex(userId, filePath, content);
+    await syncVolatileEncryptedSearchDocument(
+      this.volatileSearchIndex,
+      this.inner,
+      userId,
+      filePath,
+      content,
+    );
   }
 
   async delete(userId: string, filePath: string): Promise<void> {
     await this.inner.delete(userId, filePath);
+    if (this.access.encryptionEnabled()) {
+      await removeEncryptedSearchArtifacts(this.volatileSearchIndex, this.inner, userId, filePath);
+    }
   }
 
   async list(
@@ -186,50 +230,50 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
   async moveNote(userId: string, fromPath: string, toPath: string): Promise<NoteHead> {
     const from = normalizeVaultPath(fromPath);
     const to = normalizeVaultPath(toPath);
-    const inner = this.revisionInner();
-    const head = await inner.moveNote(userId, from, to);
 
     if (!this.access.encryptionEnabled()) {
-      return head;
+      return this.revisionInner().moveNote(userId, from, to);
     }
 
-    const rawAtDest = await inner.read(userId, to);
-    if (rawAtDest && isEncryptedNoteEnvelope(rawAtDest)) {
-      const rewrapped = await this.rewrapCiphertextPathBinding({
+    this.requireSession();
+    const inner = this.revisionInner();
+    const rawAtSource = await inner.read(userId, from);
+    if (!rawAtSource) {
+      throw new Error(`Cannot move missing note: ${from}`);
+    }
+
+    let noteContent = rawAtSource;
+    let revisionMarkdown = rawAtSource;
+    if (isEncryptedNoteEnvelope(rawAtSource)) {
+      noteContent = await this.rewrapCiphertextPathBinding({
         userId,
-        blob: rawAtDest,
+        blob: rawAtSource,
         fromPath: from,
         toPath: to,
       });
-      if (inner.patchNoteContentAtPath) {
-        await inner.patchNoteContentAtPath(userId, to, rewrapped);
-      } else {
-        await inner.write(userId, to, rewrapped);
-      }
+      revisionMarkdown = noteContent;
+    } else {
+      noteContent = await this.sealPlaintextBlob({ userId, path: to, plaintext: rawAtSource });
+      revisionMarkdown = noteContent;
     }
 
-    if (head.currentRevisionId) {
-      const moveRevision = await inner.getRevision(userId, head.currentRevisionId);
-      if (moveRevision?.markdown && isEncryptedNoteEnvelope(moveRevision.markdown)) {
-        const rewrappedRevision = await this.rewrapCiphertextPathBinding({
-          userId,
-          blob: moveRevision.markdown,
-          fromPath: from,
-          toPath: to,
-        });
-        if (inner.patchRevisionMarkdown) {
-          await inner.patchRevisionMarkdown(userId, head.currentRevisionId, rewrappedRevision);
-        }
-      }
-    }
+    const head = await inner.moveNote(userId, from, to, {
+      noteContent,
+      revisionMarkdown,
+    });
 
     const plaintext = await this.read(userId, to);
     if (plaintext) {
-      await this.syncPlaintextSearchIndex(userId, to, plaintext, head.updatedAt);
+      await syncVolatileEncryptedSearchDocument(
+        this.volatileSearchIndex,
+        this.inner,
+        userId,
+        to,
+        plaintext,
+        head.updatedAt,
+      );
     }
-    if (vaultStorageProvidesSearchIndex(this.inner)) {
-      await this.inner.getSearchIndex().remove(userId, from);
-    }
+    await removeEncryptedSearchArtifacts(this.volatileSearchIndex, this.inner, userId, from);
 
     return head;
   }
@@ -250,6 +294,9 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     if (!raw) {
       throw new Error(`Revision not found: ${revisionId}`);
     }
+    if (this.access.encryptionEnabled()) {
+      this.requireSession();
+    }
     const decrypted = await this.decryptRevisionBody(userId, raw);
     const inner = this.revisionInner();
     if (typeof inner.restoreRevisionSnapshot !== "function") {
@@ -258,8 +305,15 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     const head = await inner.restoreRevisionSnapshot(userId, decrypted, revisionId);
     await this.sealNoteAndRevisionAtRest(userId, head.path, head.currentRevisionId);
     const plaintext = await this.read(userId, head.path);
-    if (plaintext) {
-      await this.syncPlaintextSearchIndex(userId, head.path, plaintext, head.updatedAt);
+    if (plaintext && this.access.encryptionEnabled()) {
+      await syncVolatileEncryptedSearchDocument(
+        this.volatileSearchIndex,
+        this.inner,
+        userId,
+        head.path,
+        plaintext,
+        head.updatedAt,
+      );
     }
     return head;
   }

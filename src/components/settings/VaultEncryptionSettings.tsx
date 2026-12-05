@@ -7,7 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { VaultUnlockPanel } from "@/components/vault/VaultUnlockPanel";
 import { exportWrappedVaultKeyJson } from "@/lib/crypto/vault-key-storage";
+import { useUser } from "@clerk/nextjs";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
+import { prepareLocalVaultEncryptionAtRest } from "@/lib/vault/client/encrypted-vault-at-rest";
 import {
   fetchHostedEncryptionPolicy,
   hostedPolicyOutOfSync,
@@ -16,6 +18,7 @@ import {
 } from "@/lib/vault/client/hosted-encryption-policy";
 
 export function VaultEncryptionSettings() {
+  const { user } = useUser();
   const session = getVaultKeySession();
   const [enabled, setEnabled] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
@@ -81,6 +84,9 @@ export function VaultEncryptionSettings() {
     setBusy(true);
     try {
       await session.enableEncryption({ passphrase, acknowledgedLockout: true });
+      if (user?.id) {
+        await prepareLocalVaultEncryptionAtRest(user.id);
+      }
       const sync = await syncHostedEncryptionPolicy(true);
       if (!sync.ok) {
         setServerSyncError(sync.message);

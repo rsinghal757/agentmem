@@ -213,6 +213,7 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     userId: string,
     fromPath: string,
     toPath: string,
+    overrides?: { noteContent: string; revisionMarkdown: string },
   ): Promise<NoteHead> {
     const from = normalizeVaultPath(fromPath);
     const to = normalizeVaultPath(toPath);
@@ -225,10 +226,12 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     }
 
     const now = Date.now();
+    const noteContent = overrides?.noteContent ?? existing.content;
+    const revisionMarkdown = overrides?.revisionMarkdown ?? existing.content;
     const revision = createNoteRevision({
       noteId: existing.noteId,
       path: to,
-      markdown: existing.content,
+      markdown: revisionMarkdown,
       operation: "move",
       parentRevisionIds: revisionParentIds(headFromStored(existing)),
       meta: { fromPath: from },
@@ -237,6 +240,7 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
 
     this.notesByPath.delete(vaultStorageKey(userId, from));
     existing.path = to;
+    existing.content = noteContent;
     existing.currentRevisionId = revision.revisionId;
     existing.updatedAt = now;
     this.putStored(existing);

@@ -355,6 +355,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     userId: string,
     fromPath: string,
     toPath: string,
+    overrides?: { noteContent: string; revisionMarkdown: string },
   ): Promise<NoteHead> {
     const from = normalizeVaultPath(fromPath);
     const to = normalizeVaultPath(toPath);
@@ -377,10 +378,12 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       throw new Error(`Target path already exists: ${to}`);
     }
 
+    const noteContent = overrides?.noteContent ?? existing.content;
+    const revisionMarkdown = overrides?.revisionMarkdown ?? existing.content;
     const revision = createNoteRevision({
       noteId: existing.noteId,
       path: to,
-      markdown: existing.content,
+      markdown: revisionMarkdown,
       operation: "move",
       parentRevisionIds: revisionParentIds(headFromRecord(existing)),
       meta: { fromPath: from },
@@ -390,6 +393,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       ...existing,
       key: vaultStorageKey(userId, to),
       path: to,
+      content: noteContent,
       currentRevisionId: revision.revisionId,
       updatedAt: now,
     };
