@@ -20,6 +20,7 @@ import {
   bumpVaultLockEpochForLocalRemount,
 } from "./vault-session-lock";
 import { testVaultSessionSyncMessage } from "./vault-session-sync-helpers";
+import { resetVaultKeyMutationLockForTests } from "./vault-crypto-setup-lock";
 
 function sharedLocalStorage() {
   const driver = new Map<string, string>();
@@ -40,6 +41,7 @@ describe("vault session cross-tab sync", () => {
   const userId = "cross-tab-user";
 
   beforeEach(() => {
+    resetVaultKeyMutationLockForTests();
     resetVaultLockEpochForTests();
     resetVaultSessionSyncForTests();
   });

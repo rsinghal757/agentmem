@@ -10,6 +10,11 @@ export type VaultEncryptionServerSettings = {
 export type VaultEncryptionSettingsStorage = {
   getSettings(userId: string): Promise<VaultEncryptionServerSettings | null>;
   setAtRestEncryptionEnabled(userId: string, enabled: boolean): Promise<void>;
+  /**
+   * Enable hosted ciphertext transport flag only when not already enabled (compare-and-set).
+   * Returns false when the user already had encryption enabled.
+   */
+  tryEnableAtRestEncryption(userId: string): Promise<boolean>;
 };
 
 export class DatabaseVaultEncryptionSettingsStorage implements VaultEncryptionSettingsStorage {
@@ -49,6 +54,31 @@ export class DatabaseVaultEncryptionSettingsStorage implements VaultEncryptionSe
         },
       });
   }
+
+  async tryEnableAtRestEncryption(userId: string): Promise<boolean> {
+    const db = await getDb();
+    if (!db) {
+      throw new Error("database_unavailable");
+    }
+    const existing = await this.getSettings(userId);
+    if (existing?.atRestEncryptionEnabled) {
+      return false;
+    }
+    const inserted = await db
+      .insert(userVaultEncryptionSettings)
+      .values({
+        userId,
+        atRestEncryptionEnabled: true,
+        updatedAt: new Date(),
+      })
+      .onConflictDoNothing()
+      .returning({ userId: userVaultEncryptionSettings.userId });
+    if (inserted.length > 0) {
+      return true;
+    }
+    const after = await this.getSettings(userId);
+    return after?.atRestEncryptionEnabled === true;
+  }
 }
 
 export class MemoryVaultEncryptionSettingsStorage implements VaultEncryptionSettingsStorage {
@@ -63,6 +93,18 @@ export class MemoryVaultEncryptionSettingsStorage implements VaultEncryptionSett
       atRestEncryptionEnabled: enabled,
       updatedAt: new Date(),
     });
+  }
+
+  async tryEnableAtRestEncryption(userId: string): Promise<boolean> {
+    const existing = await this.getSettings(userId);
+    if (existing?.atRestEncryptionEnabled) {
+      return false;
+    }
+    this.byUser.set(userId, {
+      atRestEncryptionEnabled: true,
+      updatedAt: new Date(),
+    });
+    return true;
   }
 }
 

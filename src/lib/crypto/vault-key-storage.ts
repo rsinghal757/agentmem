@@ -28,6 +28,25 @@ export function writeWrappedVaultKey(
   driver.setItem(WRAPPED_VAULT_KEY_STORAGE_KEY, JSON.stringify(record));
 }
 
+/**
+ * Compare-and-set for first-time vault key install (call inside {@link withVaultKeyMutationLock}).
+ * Returns false when another tab already persisted a wrap.
+ */
+export function commitInitialWrappedVaultKeyIfAbsent(
+  driver: VaultKeyStorageDriver,
+  record: WrappedVaultKeyRecordV1,
+): boolean {
+  if (readWrappedVaultKey(driver) != null) {
+    return false;
+  }
+  writeWrappedVaultKey(driver, record);
+  if (readWrappedVaultKey(driver)?.keyId !== record.keyId) {
+    return false;
+  }
+  writeVaultEncryptionEnabled(driver, true);
+  return true;
+}
+
 export function clearWrappedVaultKey(driver: VaultKeyStorageDriver): void {
   driver.removeItem(WRAPPED_VAULT_KEY_STORAGE_KEY);
 }

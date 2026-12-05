@@ -11,11 +11,13 @@ import {
   registerVaultLockPurgeHandler,
   resetVaultLockEpochForTests,
 } from "./vault-session-lock";
+import { resetVaultKeyMutationLockForTests } from "./vault-crypto-setup-lock";
 
 describe("vault session lock cache purge", () => {
   let session: VaultKeySession;
 
   beforeEach(() => {
+    resetVaultKeyMutationLockForTests();
     resetVaultLockEpochForTests();
     registerVaultLockPurgeHandler(() => purgeDecryptedVaultCaches());
     const driver = new Map<string, string>();

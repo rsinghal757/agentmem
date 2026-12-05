@@ -8,6 +8,7 @@ import { reencryptAllEnvelopesForNewKey } from "./note-migration";
 import { readVaultRotationState } from "./vault-rotation-storage";
 import { peekEnvelopeKeyId } from "./note-envelope";
 import { readWrappedVaultKey } from "./vault-key-storage";
+import { resetVaultKeyMutationLockForTests } from "./vault-crypto-setup-lock";
 
 describe("vault session rotation guards", () => {
   const userId = "guard-user";
@@ -20,6 +21,7 @@ describe("vault session rotation guards", () => {
   let storage: EncryptedVaultStorage;
 
   beforeEach(async () => {
+    resetVaultKeyMutationLockForTests();
     const driver = new Map<string, string>();
     ls = {
       getItem: (k: string) => driver.get(k) ?? null,
