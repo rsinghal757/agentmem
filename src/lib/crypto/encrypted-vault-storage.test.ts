@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
-import { EncryptedVaultStorage } from "./encrypted-vault-storage";
+import { EncryptedVaultStorage, buildVaultCryptoAccess } from "./encrypted-vault-storage";
 import { generateVaultKeyMaterial } from "./vault-key";
-import { VaultKeySession, resetVaultKeySessionForTests } from "./vault-session";
+import { VaultKeySession, VaultLockedError, resetVaultKeySessionForTests } from "./vault-session";
 import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
 import { reencryptAllEnvelopesForNewKey } from "./note-migration";
@@ -31,10 +31,7 @@ describe("EncryptedVaultStorage", () => {
     resetVaultKeySessionForTests(session);
     inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
-    storage = new EncryptedVaultStorage(inner, {
-      encryptionEnabled: () => session.isEncryptionEnabled(),
-      getUnlockedSession: () => session.getUnlocked(),
-    });
+    storage = new EncryptedVaultStorage(inner, buildVaultCryptoAccess(session));
   });
 
   test("legacy plaintext readable when encryption enabled but locked", async () => {
@@ -48,7 +45,7 @@ describe("EncryptedVaultStorage", () => {
     await session.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
     await storage.write(userId, "secret.md", "classified");
     session.lock();
-    await expect(storage.read(userId, "secret.md")).rejects.toThrow(/Unlock vault encryption/i);
+    await expect(storage.read(userId, "secret.md")).rejects.toBeInstanceOf(VaultLockedError);
     await session.unlock("pw");
     expect(await storage.read(userId, "secret.md")).toBe("classified");
   });
@@ -105,10 +102,7 @@ describe("EncryptedVaultStorage", () => {
     const resumed = new VaultKeySession(ls);
     resetVaultKeySessionForTests(resumed);
     await resumed.unlock("pw", { rotationPassphrase: "pw2" });
-    const resumedStorage = new EncryptedVaultStorage(inner, {
-      encryptionEnabled: () => resumed.isEncryptionEnabled(),
-      getUnlockedSession: () => resumed.getUnlocked(),
-    });
+    const resumedStorage = new EncryptedVaultStorage(inner, buildVaultCryptoAccess(resumed));
     expect(await resumedStorage.read(userId, "note.md")).toBe("still-readable");
     expect(resumed.hasPendingKeyRotation()).toBe(true);
 

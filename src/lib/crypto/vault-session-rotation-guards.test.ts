@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
-import { EncryptedVaultStorage } from "./encrypted-vault-storage";
+import { EncryptedVaultStorage, buildVaultCryptoAccess } from "./encrypted-vault-storage";
 import { VaultKeySession, resetVaultKeySessionForTests } from "./vault-session";
 import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
@@ -8,6 +8,9 @@ import { reencryptAllEnvelopesForNewKey } from "./note-migration";
 import { readVaultRotationState } from "./vault-rotation-storage";
 import { peekEnvelopeKeyId } from "./note-envelope";
 import { readWrappedVaultKey } from "./vault-key-storage";
+import { resetVaultKeyMutationLockForTests } from "./vault-crypto-setup-lock";
+import { resetVaultRotationCancelCoordinatorForTests } from "./vault-rotation-cancel-coordinator";
+import { setBeforeRevertRoundHookForTests } from "./note-migration";
 
 describe("vault session rotation guards", () => {
   const userId = "guard-user";
@@ -20,6 +23,9 @@ describe("vault session rotation guards", () => {
   let storage: EncryptedVaultStorage;
 
   beforeEach(async () => {
+    resetVaultKeyMutationLockForTests();
+    resetVaultRotationCancelCoordinatorForTests();
+    setBeforeRevertRoundHookForTests(null);
     const driver = new Map<string, string>();
     ls = {
       getItem: (k: string) => driver.get(k) ?? null,
@@ -30,10 +36,7 @@ describe("vault session rotation guards", () => {
     resetVaultKeySessionForTests(session);
     const inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
-    storage = new EncryptedVaultStorage(inner, {
-      encryptionEnabled: () => session.isEncryptionEnabled(),
-      getUnlockedSession: () => session.getUnlocked(),
-    });
+    storage = new EncryptedVaultStorage(inner, buildVaultCryptoAccess(session));
   });
 
   test("rejects second rotation while one is pending", async () => {

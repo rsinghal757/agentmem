@@ -131,7 +131,12 @@ export interface RevisionCapableVaultStorage extends VaultStorage {
   getNoteHead(userId: string, path: string): Promise<NoteHead | null>;
   getNoteHeadById(userId: string, noteId: string): Promise<NoteHead | null>;
   listNoteHeads(userId: string): Promise<NoteHead[]>;
-  moveNote(userId: string, fromPath: string, toPath: string): Promise<NoteHead>;
+  moveNote(
+    userId: string,
+    fromPath: string,
+    toPath: string,
+    overrides?: { noteContent: string; revisionMarkdown: string },
+  ): Promise<NoteHead>;
   listRevisions(userId: string, noteId: string): Promise<NoteRevision[]>;
   getRevision(userId: string, revisionId: string): Promise<NoteRevision | null>;
   restoreRevision(userId: string, revisionId: string): Promise<NoteHead>;

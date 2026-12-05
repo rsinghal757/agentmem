@@ -56,20 +56,38 @@ export async function syncHostedEncryptionPolicy(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ atRestEncryptionEnabled }),
     });
+    const data = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      atRestEncryptionEnabled?: boolean;
+    };
     if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
       return {
         ok: false,
         kind: "http",
         status: response.status,
-        message:
-          (data as { error?: string }).error ||
-          `Hosted policy sync failed (${response.status})`,
+        message: data.error || `Hosted policy sync failed (${response.status})`,
+      };
+    }
+    const serverFlag = data.atRestEncryptionEnabled === true;
+    if (atRestEncryptionEnabled && !serverFlag) {
+      return {
+        ok: false,
+        kind: "http",
+        status: response.status,
+        message: data.error || "Hosted encryption policy did not persist as enabled.",
+      };
+    }
+    if (!atRestEncryptionEnabled && serverFlag) {
+      return {
+        ok: false,
+        kind: "http",
+        status: response.status,
+        message: data.error || "Hosted encryption policy did not persist as disabled.",
       };
     }
     return {
       ok: true,
-      state: { atRestEncryptionEnabled },
+      state: { atRestEncryptionEnabled: serverFlag },
     };
   } catch {
     return {

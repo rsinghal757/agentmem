@@ -8,6 +8,7 @@ import type { RelaySettingsV1 } from "@/lib/nostr/relay/relay-settings";
 import { SyncOutboxStorage } from "./outbox-storage";
 import type { RelayPublisher } from "./relay-publisher";
 import { computeNextBackoffMs } from "./outbox-types";
+import { assertRevisionSafeForRelayPublish } from "./relay-publish-guard";
 
 export type OutboxFlushResult =
   | { outcome: "skipped"; reason: string }
@@ -82,6 +83,7 @@ export async function flushOutboxEntry(input: {
   });
 
   try {
+    assertRevisionSafeForRelayPublish(input.revision);
     const { event } = await buildSignedRevisionEvent({
       signer: input.signer,
       authorPubkeyHex: input.authorPubkeyHex,

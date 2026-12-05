@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
-import { EncryptedVaultStorage } from "./encrypted-vault-storage";
+import { EncryptedVaultStorage, buildVaultCryptoAccess } from "./encrypted-vault-storage";
 import { VaultKeySession, resetVaultKeySessionForTests } from "./vault-session";
 import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
 import { isEncryptedNoteEnvelope, peekEnvelopeKeyId } from "./note-envelope";
+import { VaultLockedError } from "./vault-session";
 
 describe("EncryptedVaultStorage moveNote path AAD", () => {
   const userId = "move-user";
@@ -33,10 +34,7 @@ describe("EncryptedVaultStorage moveNote path AAD", () => {
     resetVaultKeySessionForTests(session);
     inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
-    storage = new EncryptedVaultStorage(inner, {
-      encryptionEnabled: () => session.isEncryptionEnabled(),
-      getUnlockedSession: () => session.getUnlocked(),
-    });
+    storage = new EncryptedVaultStorage(inner, buildVaultCryptoAccess(session));
     await session.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
   });
 
@@ -49,6 +47,17 @@ describe("EncryptedVaultStorage moveNote path AAD", () => {
     expect(isEncryptedNoteEnvelope(raw!)).toBe(true);
 
     await expect(storage.read(userId, "notes/old.md")).resolves.toBeNull();
+  });
+
+  test("move while locked throws before mutating storage", async () => {
+    await storage.write(userId, "notes/old.md", "binding-body");
+    session.lock();
+    await expect(storage.moveNote(userId, "notes/old.md", "notes/new.md")).rejects.toBeInstanceOf(
+      VaultLockedError,
+    );
+    await session.unlock("pw");
+    expect(await storage.read(userId, "notes/old.md")).toBe("binding-body");
+    expect(await inner.read(userId, "notes/new.md")).toBeNull();
   });
 
   test("move revision snapshot uses destination path AAD", async () => {

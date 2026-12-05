@@ -1,4 +1,4 @@
-import { EncryptedVaultStorage } from "@/lib/crypto/encrypted-vault-storage";
+import { EncryptedVaultStorage, buildVaultCryptoAccess } from "@/lib/crypto/encrypted-vault-storage";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import type { VaultStorage } from "@/types/vault";
@@ -12,10 +12,10 @@ function buildClientVaultStorage(): VaultStorage {
     innerVaultStorage = new IndexedDbVaultStorage();
   }
   const session = getVaultKeySession();
-  const encrypted = new EncryptedVaultStorage(innerVaultStorage, {
-    encryptionEnabled: () => session.isEncryptionEnabled(),
-    getUnlockedSession: () => session.getUnlocked(),
-  });
+  const encrypted = new EncryptedVaultStorage(
+    innerVaultStorage,
+    buildVaultCryptoAccess(session),
+  );
   return new RelayOutboxVaultStorage(encrypted);
 }
 

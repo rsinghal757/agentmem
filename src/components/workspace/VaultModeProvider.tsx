@@ -20,6 +20,9 @@ import {
   type VaultModeContextValue,
 } from "@/lib/vault/client/vault-mode-context";
 import { useVaultLockEpoch } from "@/lib/vault/client/use-vault-lock-epoch";
+import { ensureVaultLockPurgeRegistered } from "@/lib/vault/client/register-vault-lock-purge";
+
+ensureVaultLockPurgeRegistered();
 
 async function resolveEditGuardBeforeVaultChange(): Promise<boolean> {
   const guard = getVaultEditGuard();

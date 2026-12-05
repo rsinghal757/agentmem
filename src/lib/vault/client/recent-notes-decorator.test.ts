@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
-import { EncryptedVaultStorage } from "@/lib/crypto/encrypted-vault-storage";
+import { EncryptedVaultStorage, buildVaultCryptoAccess } from "@/lib/crypto/encrypted-vault-storage";
 import { VaultKeySession, resetVaultKeySessionForTests } from "@/lib/crypto/vault-session";
 import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
@@ -26,10 +26,7 @@ describe("listRecentVaultNotes with EncryptedVaultStorage", () => {
     resetVaultKeySessionForTests(session);
     inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
-    storage = new EncryptedVaultStorage(inner, {
-      encryptionEnabled: () => session.isEncryptionEnabled(),
-      getUnlockedSession: () => session.getUnlocked(),
-    });
+    storage = new EncryptedVaultStorage(inner, buildVaultCryptoAccess(session));
   });
 
   test("edited older note sorts first using IndexedDB updatedAt through decorator", async () => {
@@ -79,7 +76,11 @@ describe("listRecentVaultNotes with EncryptedVaultStorage", () => {
     const graph = await buildVaultGraph(USER, storage);
     expect(graph.nodes.length).toBe(2);
 
-    const search = await vaultSearch(USER, "visible", "fulltext", 5, storage);
-    expect(search.some((r) => r.path === "legacy.md")).toBe(true);
+    const searchLocked = await vaultSearch(USER, "visible", "fulltext", 5, storage);
+    expect(searchLocked.some((r) => r.path === "legacy.md")).toBe(false);
+
+    await session.unlock("pw");
+    const searchUnlocked = await vaultSearch(USER, "visible", "fulltext", 5, storage);
+    expect(searchUnlocked.some((r) => r.path === "legacy.md")).toBe(true);
   });
 });

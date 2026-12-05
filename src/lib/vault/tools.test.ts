@@ -19,4 +19,23 @@ describe("createVaultTools", () => {
     expect(tools.vault_link.execute).toBeUndefined();
     expect(tools.vault_delete.execute).toBeUndefined();
   });
+
+  it("marks destructive client tools with needsApproval from policy", () => {
+    const tools = createVaultTools(userId, {
+      execution: "client",
+      permissionPolicy: {
+        readScope: { kind: "vault" },
+        allowCreate: true,
+        allowUpdate: true,
+        allowDelete: true,
+        allowLink: true,
+        requireApprovalForDelete: true,
+        requireApprovalForWriteOnExisting: false,
+        substantialNoteWordThreshold: 80,
+        requireApprovalForLink: true,
+      },
+    });
+    expect(tools.vault_delete.needsApproval).toBe(true);
+    expect(tools.vault_link.needsApproval).toBe(true);
+  });
 });

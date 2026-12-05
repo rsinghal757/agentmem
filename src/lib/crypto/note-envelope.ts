@@ -3,6 +3,7 @@ import {
   VAULT_NOTE_CIPHER_VERSION,
   VAULT_NOTE_ENVELOPE_PREFIX,
 } from "./constants";
+import { assertVaultKeyMaterialUsable } from "./vault-crypto-session-guard";
 import { aesGcmDecrypt, aesGcmEncrypt, importRawAesGcmKey, newAesGcmIv } from "./web-crypto";
 
 export type NoteEnvelopeJsonV1 = {
@@ -47,6 +48,7 @@ export async function encryptNoteContent(params: {
   path: string;
   plaintext: string;
 }): Promise<string> {
+  assertVaultKeyMaterialUsable(params.vaultKey);
   const aesKey = await importRawAesGcmKey(params.vaultKey);
   const iv = newAesGcmIv();
   const aad = noteAad(params.userId, params.path);
@@ -63,6 +65,14 @@ export async function encryptNoteContent(params: {
 
 export type VaultKeyRingEntry = { keyId: string; vaultKey: Uint8Array };
 
+type DecryptKeyRingHook = (run: () => Promise<string>) => Promise<string>;
+let decryptKeyRingHookForTests: DecryptKeyRingHook | null = null;
+
+/** Test hook to simulate peer locks between decrypt await points. */
+export function setDecryptKeyRingHookForTests(hook: DecryptKeyRingHook | null): void {
+  decryptKeyRingHookForTests = hook;
+}
+
 export async function decryptNoteContentWithKeyRing(params: {
   keyRing: VaultKeyRingEntry[];
   userId: string;
@@ -78,12 +88,17 @@ export async function decryptNoteContentWithKeyRing(params: {
   if (!entry) {
     throw new Error("vault_key_ring_empty");
   }
-  return decryptNoteContent({
-    vaultKey: entry.vaultKey,
-    userId: params.userId,
-    path: params.path,
-    envelope: params.envelope,
-  });
+  const run = () =>
+    decryptNoteContent({
+      vaultKey: entry.vaultKey,
+      userId: params.userId,
+      path: params.path,
+      envelope: params.envelope,
+    });
+  if (decryptKeyRingHookForTests) {
+    return decryptKeyRingHookForTests(run);
+  }
+  return run();
 }
 
 export async function decryptNoteContent(params: {
@@ -97,6 +112,7 @@ export async function decryptNoteContent(params: {
   if (params.expectedKeyId && inner.keyId !== params.expectedKeyId) {
     throw new Error("vault_key_id_mismatch");
   }
+  assertVaultKeyMaterialUsable(params.vaultKey);
   const aesKey = await importRawAesGcmKey(params.vaultKey);
   const aad = noteAad(params.userId, params.path);
   try {

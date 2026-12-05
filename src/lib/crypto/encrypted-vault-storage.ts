@@ -10,23 +10,71 @@ import {
   encryptNoteContent,
   isEncryptedNoteEnvelope,
 } from "./note-envelope";
-import { VaultLockedError, type UnlockedVaultSession } from "./vault-session";
-import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
+import { VaultCryptoEpochGuard } from "./vault-crypto-session-guard";
+import { VaultKeySession, VaultLockedError, type UnlockedVaultSession } from "./vault-session";
+import { isRevisionCapableStorage, resolveRestoreContent } from "@/lib/vault/note-revision-engine";
 import { normalizeVaultPath } from "@/lib/vault/paths";
-import { upsertSearchDocument } from "@/lib/vault/retrieval/index-sync";
-import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
+import {
+  GuardedVolatileVaultSearchIndex,
+  createVolatileVaultSearchIndex,
+  purgePersistedVaultSearchIndex,
+  removeEncryptedSearchArtifacts,
+  syncVolatileEncryptedSearchDocument,
+} from "./encrypted-vault-search";
+import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { vaultStorageProvidesSearchIndex } from "@/lib/vault/retrieval/types";
+import {
+  broadcastVaultMutationSync,
+  subscribeVaultMutationInvalidation,
+} from "./vault-volatile-search-sync";
+import { withEncryptWriteLifecycle } from "./vault-rotation-cancel-coordinator";
+import { compareAndSetRawVaultBlob } from "./vault-raw-blob-cas";
+import {
+  ENCRYPTED_REVISION_CAS_MAX_ATTEMPTS,
+  type RevisionCasCapableStorage,
+} from "@/lib/vault/revision-cas";
+
+let beforeEncryptedMoveCommitHookForTests: (() => void | Promise<void>) | null = null;
+let beforeEncryptedRestoreCommitHookForTests: (() => void | Promise<void>) | null = null;
+
+export function setBeforeEncryptedMoveCommitHookForTests(
+  hook: (() => void | Promise<void>) | null,
+): void {
+  beforeEncryptedMoveCommitHookForTests = hook;
+}
+
+export function setBeforeEncryptedRestoreCommitHookForTests(
+  hook: (() => void | Promise<void>) | null,
+): void {
+  beforeEncryptedRestoreCommitHookForTests = hook;
+}
+
+export function resetEncryptedVaultRevisionCasHooksForTests(): void {
+  beforeEncryptedMoveCommitHookForTests = null;
+  beforeEncryptedRestoreCommitHookForTests = null;
+}
 
 export type VaultCryptoAccess = {
   encryptionEnabled: () => boolean;
   getUnlockedSession: () => UnlockedVaultSession | null;
+  getCryptoEpoch: () => number;
 };
 
-type RevisionPatchableStorage = RevisionCapableVaultStorage & {
+export function buildVaultCryptoAccess(session: VaultKeySession): VaultCryptoAccess {
+  return {
+    encryptionEnabled: () => session.isEncryptionEnabled(),
+    getUnlockedSession: () => session.getUnlocked(),
+    getCryptoEpoch: () => session.getCryptoEpoch(),
+  };
+}
+
+type RevisionPatchableStorage = RevisionCapableVaultStorage & RevisionCasCapableStorage & {
+  previewRestoreTargetPath?: (userId: string, revision: NoteRevision) => Promise<string>;
   restoreRevisionSnapshot?: (
     userId: string,
     revision: NoteRevision,
     revisionId?: string,
+    overrides?: { noteContent: string; revisionMarkdown: string },
   ) => Promise<NoteHead>;
   patchRevisionMarkdown?: (userId: string, revisionId: string, markdown: string) => Promise<void>;
   patchNoteContentAtPath?: (userId: string, path: string, content: string) => Promise<void>;
@@ -37,50 +85,63 @@ type RevisionPatchableStorage = RevisionCapableVaultStorage & {
  * Legacy plaintext blobs are preserved until rewritten while encryption is enabled.
  */
 export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVaultStorage {
+  private readonly volatileSearchBacking = createVolatileVaultSearchIndex();
+  private readonly volatileSearchIndex: GuardedVolatileVaultSearchIndex;
+  private readonly cryptoGuard: VaultCryptoEpochGuard;
   constructor(
     private readonly inner: VaultStorage,
     private readonly access: VaultCryptoAccess,
-  ) {}
+  ) {
+    this.cryptoGuard = new VaultCryptoEpochGuard(this.access);
+    this.volatileSearchIndex = new GuardedVolatileVaultSearchIndex(
+      this.volatileSearchBacking,
+      () => this.access.getUnlockedSession() != null,
+    );
+    subscribeVaultMutationInvalidation((userId, paths) => {
+      void this.invalidateVolatileSearchFromPeer(userId, paths);
+    });
+    if (typeof globalThis.window !== "undefined") {
+      void import("./vault-session-lock").then(({ subscribeVaultSessionLocked }) => {
+        subscribeVaultSessionLocked(() => {
+          this.volatileSearchBacking.clear();
+        });
+      });
+    }
+  }
+
+  private async invalidateVolatileSearchFromPeer(userId: string, paths: string[]): Promise<void> {
+    await this.volatileSearchBacking.clearSearchIndexBackfillComplete(userId);
+    for (const path of paths) {
+      await this.volatileSearchBacking.remove(userId, path);
+    }
+  }
+
+  private announceMutation(userId: string, paths: string[]): void {
+    if (!this.access.encryptionEnabled()) return;
+    broadcastVaultMutationSync(userId, paths);
+  }
+
+  /** Drop persisted search plaintext/embeddings when encryption is turned on. */
+  async prepareEncryptionAtRest(userId: string): Promise<void> {
+    this.volatileSearchBacking.clear();
+    await purgePersistedVaultSearchIndex(this.inner, userId);
+  }
+
+  getSearchIndex(): VaultSearchIndex {
+    if (!this.access.encryptionEnabled()) {
+      if (!vaultStorageProvidesSearchIndex(this.inner)) {
+        throw new Error("underlying_storage_no_search_index");
+      }
+      return this.inner.getSearchIndex();
+    }
+    return this.volatileSearchIndex;
+  }
 
   private revisionInner(): RevisionPatchableStorage {
     if (!isRevisionCapableStorage(this.inner)) {
       throw new Error("underlying_storage_no_revisions");
     }
     return this.inner as RevisionPatchableStorage;
-  }
-
-  private async decryptRevisionBody(
-    userId: string,
-    revision: NoteRevision,
-  ): Promise<NoteRevision> {
-    if (!isEncryptedNoteEnvelope(revision.markdown)) {
-      return revision;
-    }
-    const session = this.access.getUnlockedSession();
-    if (!session) {
-      throw new VaultLockedError("Unlock vault encryption to read encrypted revisions");
-    }
-    const markdown = await decryptNoteContentWithKeyRing({
-      keyRing: session.decryptKeyRing,
-      userId,
-      path: revision.path,
-      envelope: revision.markdown,
-    });
-    return { ...revision, markdown };
-  }
-
-  private async syncPlaintextSearchIndex(
-    userId: string,
-    path: string,
-    plaintext: string,
-    updatedAt?: number,
-  ): Promise<void> {
-    if (!vaultStorageProvidesSearchIndex(this.inner)) return;
-    const retrieval = readVaultRetrievalSettings();
-    await upsertSearchDocument(this.inner.getSearchIndex(), userId, path, plaintext, {
-      updatedAt: updatedAt ?? Date.now(),
-      embeddingsEnabled: retrieval.localEmbeddingsEnabled,
-    });
   }
 
   private requireSession(): UnlockedVaultSession {
@@ -91,29 +152,65 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     return session;
   }
 
+  private async decryptRevisionBody(
+    userId: string,
+    revision: NoteRevision,
+  ): Promise<NoteRevision> {
+    if (!isEncryptedNoteEnvelope(revision.markdown)) {
+      return revision;
+    }
+    const { epoch, session } = this.cryptoGuard.begin();
+    const markdown = await decryptNoteContentWithKeyRing({
+      keyRing: session.decryptKeyRing,
+      userId,
+      path: revision.path,
+      envelope: revision.markdown,
+    });
+    this.cryptoGuard.assertEpochUnchanged(epoch);
+    return { ...revision, markdown };
+  }
+
   /** Decrypt with old path AAD and re-encrypt with new path AAD (note head or revision row). */
   private async rewrapCiphertextPathBinding(params: {
     userId: string;
     blob: string;
     fromPath: string;
     toPath: string;
+    epoch: number;
   }): Promise<string> {
     if (!isEncryptedNoteEnvelope(params.blob)) {
       return params.blob;
     }
-    const session = this.requireSession();
+    const decryptSession = this.cryptoGuard.assertEpochUnchanged(params.epoch);
     const plaintext = await decryptNoteContentWithKeyRing({
-      keyRing: session.decryptKeyRing,
+      keyRing: decryptSession.decryptKeyRing,
       userId: params.userId,
       path: params.fromPath,
       envelope: params.blob,
     });
-    return await encryptNoteContent({
-      vaultKey: session.vaultKey,
-      keyId: session.keyId,
+    const encryptSession = this.cryptoGuard.assertEpochUnchanged(params.epoch);
+    return encryptNoteContent({
+      vaultKey: encryptSession.vaultKey,
+      keyId: encryptSession.keyId,
       userId: params.userId,
       path: params.toPath,
       plaintext,
+    });
+  }
+
+  private async sealPlaintextBlob(params: {
+    userId: string;
+    path: string;
+    plaintext: string;
+    epoch: number;
+  }): Promise<string> {
+    const session = this.cryptoGuard.assertEpochUnchanged(params.epoch);
+    return encryptNoteContent({
+      vaultKey: session.vaultKey,
+      keyId: session.keyId,
+      userId: params.userId,
+      path: params.path,
+      plaintext: params.plaintext,
     });
   }
 
@@ -123,16 +220,15 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     if (!isEncryptedNoteEnvelope(raw)) {
       return raw;
     }
-    const session = this.access.getUnlockedSession();
-    if (!session) {
-      throw new VaultLockedError("Unlock vault encryption to read encrypted notes");
-    }
-    return decryptNoteContentWithKeyRing({
+    const { epoch, session } = this.cryptoGuard.begin();
+    const plaintext = await decryptNoteContentWithKeyRing({
       keyRing: session.decryptKeyRing,
       userId,
       path: filePath,
       envelope: raw,
     });
+    this.cryptoGuard.assertEpochUnchanged(epoch);
+    return plaintext;
   }
 
   async write(userId: string, filePath: string, content: string): Promise<void> {
@@ -140,23 +236,36 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       await this.inner.write(userId, filePath, content);
       return;
     }
-    const session = this.access.getUnlockedSession();
-    if (!session) {
-      throw new VaultLockedError("Unlock vault encryption to save notes");
-    }
-    const envelope = await encryptNoteContent({
-      vaultKey: session.vaultKey,
-      keyId: session.keyId,
-      userId,
-      path: filePath,
-      plaintext: content,
+    await withEncryptWriteLifecycle(async () => {
+      const { epoch, session } = this.cryptoGuard.begin();
+      const envelope = await encryptNoteContent({
+        vaultKey: session.vaultKey,
+        keyId: session.keyId,
+        userId,
+        path: filePath,
+        plaintext: content,
+      });
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+      await this.inner.write(userId, filePath, envelope);
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+      await syncVolatileEncryptedSearchDocument(
+        this.volatileSearchIndex,
+        this.inner,
+        userId,
+        filePath,
+        content,
+      );
+      this.announceMutation(userId, [filePath]);
     });
-    await this.inner.write(userId, filePath, envelope);
-    await this.syncPlaintextSearchIndex(userId, filePath, content);
   }
 
   async delete(userId: string, filePath: string): Promise<void> {
-    await this.inner.delete(userId, filePath);
+    const normalized = normalizeVaultPath(filePath);
+    await this.inner.delete(userId, normalized);
+    if (this.access.encryptionEnabled()) {
+      await removeEncryptedSearchArtifacts(this.volatileSearchIndex, this.inner, userId, normalized);
+      this.announceMutation(userId, [normalized]);
+    }
   }
 
   async list(
@@ -186,52 +295,96 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
   async moveNote(userId: string, fromPath: string, toPath: string): Promise<NoteHead> {
     const from = normalizeVaultPath(fromPath);
     const to = normalizeVaultPath(toPath);
-    const inner = this.revisionInner();
-    const head = await inner.moveNote(userId, from, to);
 
     if (!this.access.encryptionEnabled()) {
+      const head = await this.revisionInner().moveNote(userId, from, to);
       return head;
     }
 
-    const rawAtDest = await inner.read(userId, to);
-    if (rawAtDest && isEncryptedNoteEnvelope(rawAtDest)) {
-      const rewrapped = await this.rewrapCiphertextPathBinding({
-        userId,
-        blob: rawAtDest,
-        fromPath: from,
-        toPath: to,
-      });
-      if (inner.patchNoteContentAtPath) {
-        await inner.patchNoteContentAtPath(userId, to, rewrapped);
-      } else {
-        await inner.write(userId, to, rewrapped);
-      }
-    }
+    return withEncryptWriteLifecycle(async () => this.moveNoteEncrypted(userId, from, to));
+  }
 
-    if (head.currentRevisionId) {
-      const moveRevision = await inner.getRevision(userId, head.currentRevisionId);
-      if (moveRevision?.markdown && isEncryptedNoteEnvelope(moveRevision.markdown)) {
-        const rewrappedRevision = await this.rewrapCiphertextPathBinding({
+  private async moveNoteEncrypted(
+    userId: string,
+    from: string,
+    to: string,
+  ): Promise<NoteHead> {
+    const inner = this.revisionInner();
+    for (let attempt = 0; attempt < ENCRYPTED_REVISION_CAS_MAX_ATTEMPTS; attempt++) {
+      const { epoch } = this.cryptoGuard.begin();
+      const rawAtSource = await inner.read(userId, from);
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+      if (!rawAtSource) {
+        throw new Error(`Cannot move missing note: ${from}`);
+      }
+
+      let noteContent = rawAtSource;
+      let revisionMarkdown = rawAtSource;
+      if (isEncryptedNoteEnvelope(rawAtSource)) {
+        noteContent = await this.rewrapCiphertextPathBinding({
           userId,
-          blob: moveRevision.markdown,
+          blob: rawAtSource,
           fromPath: from,
           toPath: to,
+          epoch,
         });
-        if (inner.patchRevisionMarkdown) {
-          await inner.patchRevisionMarkdown(userId, head.currentRevisionId, rewrappedRevision);
-        }
+        revisionMarkdown = noteContent;
+      } else {
+        noteContent = await this.sealPlaintextBlob({
+          userId,
+          path: to,
+          plaintext: rawAtSource,
+          epoch,
+        });
+        revisionMarkdown = noteContent;
       }
-    }
 
-    const plaintext = await this.read(userId, to);
-    if (plaintext) {
-      await this.syncPlaintextSearchIndex(userId, to, plaintext, head.updatedAt);
-    }
-    if (vaultStorageProvidesSearchIndex(this.inner)) {
-      await this.inner.getSearchIndex().remove(userId, from);
-    }
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+      if (beforeEncryptedMoveCommitHookForTests) {
+        await beforeEncryptedMoveCommitHookForTests();
+      }
 
-    return head;
+      let head: NoteHead;
+      if (typeof inner.moveNoteCas === "function") {
+        const result = await inner.moveNoteCas(userId, from, to, {
+          expectedSourceContent: rawAtSource,
+          noteContent,
+          revisionMarkdown,
+        });
+        if (!result.ok) {
+          if (result.reason === "source_conflict") {
+            continue;
+          }
+          if (result.reason === "missing_source") {
+            throw new Error(`Cannot move missing note: ${from}`);
+          }
+          throw new Error(`Target path already exists: ${to}`);
+        }
+        head = result.head;
+      } else {
+        head = await inner.moveNote(userId, from, to, {
+          noteContent,
+          revisionMarkdown,
+        });
+      }
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+
+      const plaintext = await this.read(userId, to);
+      if (plaintext) {
+        await syncVolatileEncryptedSearchDocument(
+          this.volatileSearchIndex,
+          this.inner,
+          userId,
+          to,
+          plaintext,
+          head.updatedAt,
+        );
+      }
+      await removeEncryptedSearchArtifacts(this.volatileSearchIndex, this.inner, userId, from);
+      this.announceMutation(userId, [from, to]);
+      return head;
+    }
+    throw new Error("vault_encrypted_move_cas_exhausted");
   }
 
   async listRevisions(userId: string, noteId: string): Promise<NoteRevision[]> {
@@ -246,61 +399,98 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
   }
 
   async restoreRevision(userId: string, revisionId: string): Promise<NoteHead> {
-    const raw = await this.revisionInner().getRevision(userId, revisionId);
+    const inner = this.revisionInner();
+    const raw = await inner.getRevision(userId, revisionId);
     if (!raw) {
       throw new Error(`Revision not found: ${revisionId}`);
     }
-    const decrypted = await this.decryptRevisionBody(userId, raw);
-    const inner = this.revisionInner();
+
+    if (!this.access.encryptionEnabled()) {
+      const decrypted = await this.decryptRevisionBody(userId, raw);
+      if (typeof inner.restoreRevisionSnapshot !== "function") {
+        throw new Error("underlying_storage_no_restore_snapshot");
+      }
+      return inner.restoreRevisionSnapshot(userId, decrypted, revisionId);
+    }
+
+    return withEncryptWriteLifecycle(async () =>
+      this.restoreRevisionEncrypted(userId, revisionId, inner, raw),
+    );
+  }
+
+  private async restoreRevisionEncrypted(
+    userId: string,
+    revisionId: string,
+    inner: RevisionPatchableStorage,
+    raw: NoteRevision,
+  ): Promise<NoteHead> {
     if (typeof inner.restoreRevisionSnapshot !== "function") {
       throw new Error("underlying_storage_no_restore_snapshot");
     }
-    const head = await inner.restoreRevisionSnapshot(userId, decrypted, revisionId);
-    await this.sealNoteAndRevisionAtRest(userId, head.path, head.currentRevisionId);
-    const plaintext = await this.read(userId, head.path);
-    if (plaintext) {
-      await this.syncPlaintextSearchIndex(userId, head.path, plaintext, head.updatedAt);
+    if (typeof inner.previewRestoreTargetPath !== "function") {
+      throw new Error("underlying_storage_no_restore_preview");
     }
-    return head;
-  }
 
-  private async sealNoteAndRevisionAtRest(
-    userId: string,
-    path: string,
-    revisionId: string | null,
-  ): Promise<void> {
-    if (!this.access.encryptionEnabled() || !revisionId) return;
-    const session = this.access.getUnlockedSession();
-    if (!session) return;
-    const inner = this.revisionInner();
-    const rawNote = await inner.read(userId, path);
-    if (rawNote && !isEncryptedNoteEnvelope(rawNote)) {
-      const envelope = await encryptNoteContent({
-        vaultKey: session.vaultKey,
-        keyId: session.keyId,
+    for (let attempt = 0; attempt < ENCRYPTED_REVISION_CAS_MAX_ATTEMPTS; attempt++) {
+      const { epoch } = this.cryptoGuard.begin();
+      const decrypted = await this.decryptRevisionBody(userId, raw);
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+
+      const plaintext = resolveRestoreContent(decrypted);
+      const targetPath = await inner.previewRestoreTargetPath(userId, decrypted);
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+      const sealed = await this.sealPlaintextBlob({
         userId,
-        path,
-        plaintext: rawNote,
+        path: targetPath,
+        plaintext,
+        epoch,
       });
-      if (inner.patchNoteContentAtPath) {
-        await inner.patchNoteContentAtPath(userId, path, envelope);
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+
+      if (beforeEncryptedRestoreCommitHookForTests) {
+        await beforeEncryptedRestoreCommitHookForTests();
+      }
+
+      let head: NoteHead;
+      if (typeof inner.restoreRevisionSnapshotCas === "function") {
+        const result = await inner.restoreRevisionSnapshotCas(userId, decrypted, revisionId, {
+          expectedTargetPath: targetPath,
+          aadPath: targetPath,
+          noteContent: sealed,
+          revisionMarkdown: sealed,
+        });
+        if (!result.ok) {
+          if (result.reason === "target_mismatch") {
+            continue;
+          }
+          throw new Error(`restore_snapshot_cas_failed:${result.reason}`);
+        }
+        head = result.head;
       } else {
-        await inner.write(userId, path, envelope);
+        head = await inner.restoreRevisionSnapshot(userId, decrypted, revisionId, {
+          noteContent: sealed,
+          revisionMarkdown: sealed,
+        });
       }
-    }
-    const rawRev = await inner.getRevision(userId, revisionId);
-    if (rawRev && !isEncryptedNoteEnvelope(rawRev.markdown)) {
-      const envelope = await encryptNoteContent({
-        vaultKey: session.vaultKey,
-        keyId: session.keyId,
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+
+      const readBack = await this.read(userId, head.path);
+      if (readBack !== plaintext) {
+        continue;
+      }
+
+      await syncVolatileEncryptedSearchDocument(
+        this.volatileSearchIndex,
+        this.inner,
         userId,
-        path: rawRev.path,
-        plaintext: rawRev.markdown,
-      });
-      if (inner.patchRevisionMarkdown) {
-        await inner.patchRevisionMarkdown(userId, revisionId, envelope);
-      }
+        head.path,
+        plaintext,
+        head.updatedAt,
+      );
+      this.announceMutation(userId, [head.path]);
+      return head;
     }
+    throw new Error("vault_encrypted_restore_cas_exhausted");
   }
 
   /** Delegates to IndexedDB metadata for recent-note ordering (no decryption). */
@@ -330,6 +520,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     if (!raw || !isEncryptedNoteEnvelope(raw)) {
       return;
     }
+    const snapshot = raw;
     const plaintext = await decryptNoteContent({
       vaultKey: params.oldVaultKey,
       expectedKeyId: params.oldKeyId,
@@ -344,6 +535,12 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       path: params.path,
       plaintext,
     });
-    await this.inner.write(params.userId, params.path, envelope);
+    await compareAndSetRawVaultBlob(
+      this.inner,
+      params.userId,
+      params.path,
+      snapshot,
+      envelope,
+    );
   }
 }

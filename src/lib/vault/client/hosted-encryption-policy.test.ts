@@ -26,15 +26,27 @@ describe("hosted encryption policy client", () => {
     }
   });
 
-  test("syncHostedEncryptionPolicy succeeds on 2xx", async () => {
+  test("syncHostedEncryptionPolicy succeeds on 2xx with persisted flag", async () => {
     const result = await syncHostedEncryptionPolicy(true, async () => ({
       ok: true,
       status: 200,
-      json: async () => ({}),
+      json: async () => ({ atRestEncryptionEnabled: true }),
     }) as Response);
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.state.atRestEncryptionEnabled).toBe(true);
+    }
+  });
+
+  test("syncHostedEncryptionPolicy reports unsynced when body omits enabled flag", async () => {
+    const result = await syncHostedEncryptionPolicy(true, async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, atRestEncryptionEnabled: false }),
+    }) as Response);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.kind).toBe("http");
     }
   });
 

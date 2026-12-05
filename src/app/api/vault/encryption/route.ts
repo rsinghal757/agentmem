@@ -25,9 +25,29 @@ export async function PUT(request: Request) {
   if (typeof body.atRestEncryptionEnabled !== "boolean") {
     return NextResponse.json({ error: "atRestEncryptionEnabled required" }, { status: 400 });
   }
-  await getVaultEncryptionSettingsStorage().setAtRestEncryptionEnabled(
-    userId,
-    body.atRestEncryptionEnabled,
-  );
-  return NextResponse.json({ success: true, atRestEncryptionEnabled: body.atRestEncryptionEnabled });
+  const storage = getVaultEncryptionSettingsStorage();
+  if (body.atRestEncryptionEnabled) {
+    const enableResult = await storage.tryEnableAtRestEncryption(userId);
+    const settings = await storage.getSettings(userId);
+    if (enableResult.status === "persist_failed" || !settings?.atRestEncryptionEnabled) {
+      return NextResponse.json(
+        { error: "hosted_encryption_enable_failed" },
+        { status: 409 },
+      );
+    }
+    return NextResponse.json({
+      success: true,
+      atRestEncryptionEnabled: true,
+    });
+  }
+
+  await storage.setAtRestEncryptionEnabled(userId, false);
+  const settings = await storage.getSettings(userId);
+  if (settings?.atRestEncryptionEnabled === true) {
+    return NextResponse.json({ error: "hosted_encryption_disable_failed" }, { status: 409 });
+  }
+  return NextResponse.json({
+    success: true,
+    atRestEncryptionEnabled: settings?.atRestEncryptionEnabled ?? false,
+  });
 }

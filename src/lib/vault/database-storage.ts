@@ -341,6 +341,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     userId: string,
     fromPath: string,
     toPath: string,
+    overrides?: { noteContent: string; revisionMarkdown: string },
   ): Promise<NoteHead> {
     const from = normalizeVaultPath(fromPath);
     const to = normalizeVaultPath(toPath);
@@ -363,19 +364,22 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
       }
 
       const head = rowToHead(existing);
+      const noteContent = overrides?.noteContent ?? existing.content;
+      const revisionMarkdown = overrides?.revisionMarkdown ?? existing.content;
       const revision = createNoteRevision({
         noteId: head.noteId,
         path: to,
-        markdown: existing.content,
+        markdown: revisionMarkdown,
         operation: "move",
         parentRevisionIds: revisionParentIds(head),
         meta: { fromPath: from },
       });
-      const moveDerived = this.searchDerivedColumns(existing.content);
+      const moveDerived = this.searchDerivedColumns(noteContent);
       const updated = await tx
         .update(vaultNotes)
         .set({
           path: to,
+          content: noteContent,
           currentRevisionId: revision.revisionId,
           updatedAt: new Date(),
           title: moveDerived.title,

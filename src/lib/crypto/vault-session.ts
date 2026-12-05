@@ -6,15 +6,17 @@ import {
 } from "./vault-key";
 import {
   clearWrappedVaultKey,
+  commitInitialWrappedVaultKeyIfAbsent,
   readVaultEncryptionEnabled,
   readWrappedVaultKey,
   type VaultKeyStorageDriver,
   writeVaultEncryptionEnabled,
   writeWrappedVaultKey,
 } from "./vault-key-storage";
+import { withVaultKeyMutationLock } from "./vault-crypto-setup-lock";
 import { notifyVaultSessionLocked } from "./vault-session-lock";
 import { broadcastVaultSessionSync } from "./vault-session-sync";
-import { bumpVaultLockEpochFromPeerTab } from "./vault-session-lock";
+import { bumpVaultLockEpochForLocalUnlockRemount } from "./vault-session-lock";
 import type { VaultKeyRingEntry } from "./note-envelope";
 import {
   clearPendingWrappedVaultKey,
@@ -24,7 +26,15 @@ import {
   writePendingWrappedVaultKey,
   writeVaultRotationState,
 } from "./vault-rotation-storage";
-import { revertEnvelopesToPreviousKey } from "./note-migration";
+import { revertAllPendingKeyEnvelopes } from "./note-migration";
+import {
+  resetVaultRotationCancelCoordinatorForTests,
+  runVaultRotationCancelBarrier,
+} from "./vault-rotation-cancel-coordinator";
+import {
+  setAfterMigrateDecryptHookForTests,
+  setBeforeRevertRoundHookForTests,
+} from "./note-migration";
 import type { VaultStorage } from "@/types/vault";
 
 export class VaultLockedError extends Error {
@@ -43,15 +53,59 @@ export type UnlockedVaultSession = {
   decryptKeyRing: VaultKeyRingEntry[];
 };
 
+let beforeInitialWrappedKeyCommitHookForTests: (() => void | Promise<void>) | null = null;
+let afterUnwrapBeforeUnlockInstallHookForTests: (() => void | Promise<void>) | null = null;
+let beforeAdoptUnlockedSessionHookForTests: (() => void | Promise<void>) | null = null;
+
+/** Test hook — pause enableEncryption after wrap, before CAS commit. */
+export function setBeforeInitialWrappedKeyCommitHookForTests(
+  hook: (() => void | Promise<void>) | null,
+): void {
+  beforeInitialWrappedKeyCommitHookForTests = hook;
+}
+
+/** Test hook — pause unlock after unwrap, before installing session. */
+export function setAfterUnwrapBeforeUnlockInstallHookForTests(
+  hook: (() => void | Promise<void>) | null,
+): void {
+  afterUnwrapBeforeUnlockInstallHookForTests = hook;
+}
+
+/** Test hook — pause immediately before adoptUnlockedSession (enable / unlock / rotation). */
+export function setBeforeAdoptUnlockedSessionHookForTests(
+  hook: (() => void | Promise<void>) | null,
+): void {
+  beforeAdoptUnlockedSessionHookForTests = hook;
+}
+
+export function zeroUnlockedVaultSessionMaterial(session: UnlockedVaultSession): void {
+  session.vaultKey.fill(0);
+  for (const entry of session.decryptKeyRing) {
+    entry.vaultKey.fill(0);
+  }
+}
+
 /** In-memory vault key session (never persisted unwrapped). */
 export class VaultKeySession {
   private unlocked: UnlockedVaultSession | null = null;
+  private cryptoEpoch = 0;
 
   constructor(private readonly driver: VaultKeyStorageDriver | null) {}
 
+  getCryptoEpoch(): number {
+    return this.cryptoEpoch;
+  }
+
   isEncryptionEnabled(): boolean {
     if (!this.driver) return false;
+    const hasWrap = readWrappedVaultKey(this.driver) != null;
+    if (!hasWrap) return false;
     return readVaultEncryptionEnabled(this.driver);
+  }
+
+  /** At-rest encryption requires a persisted wrap and the enabled preference. */
+  shouldEncryptWrites(): boolean {
+    return this.isEncryptionEnabled();
   }
 
   hasWrappedKey(): boolean {
@@ -86,22 +140,53 @@ export class VaultKeySession {
 
   private zeroUnlocked(): void {
     if (!this.unlocked) return;
-    this.unlocked.vaultKey.fill(0);
-    for (const entry of this.unlocked.decryptKeyRing) {
-      entry.vaultKey.fill(0);
-    }
+    zeroUnlockedVaultSessionMaterial(this.unlocked);
     this.unlocked = null;
+    this.cryptoEpoch += 1;
+  }
+
+  private adoptUnlockedSession(session: UnlockedVaultSession): void {
+    this.unlocked = session;
+    this.cryptoEpoch += 1;
+  }
+
+  private async adoptExistingWrappedKey(passphrase: string): Promise<void> {
+    writeVaultEncryptionEnabled(this.driver!, true);
+    await this.unlock(passphrase);
+    broadcastVaultSessionSync({ type: "encryption_enabled" });
+  }
+
+  private async guardedAdoptUnlockedSession(
+    epochAfterClear: number,
+    session: UnlockedVaultSession,
+  ): Promise<void> {
+    if (beforeAdoptUnlockedSessionHookForTests) {
+      await beforeAdoptUnlockedSessionHookForTests();
+    }
+    if (this.cryptoEpoch !== epochAfterClear) {
+      zeroUnlockedVaultSessionMaterial(session);
+      throw new VaultLockedError("Vault encryption session changed during operation");
+    }
+    this.adoptUnlockedSession(session);
   }
 
   lock(): void {
-    this.zeroUnlocked();
+    if (this.unlocked) {
+      this.zeroUnlocked();
+    } else {
+      this.cryptoEpoch += 1;
+    }
     notifyVaultSessionLocked();
     broadcastVaultSessionSync({ type: "lock" });
   }
 
   /** Cross-tab lock: zero in-memory key material without rebroadcasting. */
   lockFromPeerTab(): void {
-    this.zeroUnlocked();
+    if (this.unlocked) {
+      this.zeroUnlocked();
+    } else {
+      this.cryptoEpoch += 1;
+    }
   }
 
   async enableEncryption(params: {
@@ -111,26 +196,42 @@ export class VaultKeySession {
     if (!this.driver) {
       throw new Error("vault_storage_unavailable");
     }
-    if (readWrappedVaultKey(this.driver)) {
-      throw new Error("vault_encryption_already_enabled");
-    }
-    const material = generateVaultKeyMaterial();
-    const record = await wrapVaultKey(material.vaultKey, params.passphrase, {
-      vaultId: material.vaultId,
-      keyId: material.keyId,
-      acknowledgedLockout: params.acknowledgedLockout,
+    await withVaultKeyMutationLock(async () => {
+      if (readWrappedVaultKey(this.driver!)) {
+        await this.adoptExistingWrappedKey(params.passphrase);
+        return;
+      }
+      const material = generateVaultKeyMaterial();
+      const record = await wrapVaultKey(material.vaultKey, params.passphrase, {
+        vaultId: material.vaultId,
+        keyId: material.keyId,
+        acknowledgedLockout: params.acknowledgedLockout,
+      });
+      if (beforeInitialWrappedKeyCommitHookForTests) {
+        await beforeInitialWrappedKeyCommitHookForTests();
+      }
+      if (readWrappedVaultKey(this.driver!)) {
+        material.vaultKey.fill(0);
+        await this.adoptExistingWrappedKey(params.passphrase);
+        return;
+      }
+      if (!commitInitialWrappedVaultKeyIfAbsent(this.driver!, record)) {
+        material.vaultKey.fill(0);
+        await this.adoptExistingWrappedKey(params.passphrase);
+        return;
+      }
+      clearVaultRotationArtifacts(this.driver!);
+      broadcastVaultSessionSync({ type: "encryption_enabled" });
+      this.zeroUnlocked();
+      const epochAfterClear = this.cryptoEpoch;
+      const session: UnlockedVaultSession = {
+        vaultKey: material.vaultKey,
+        vaultId: material.vaultId,
+        keyId: material.keyId,
+        decryptKeyRing: [{ keyId: material.keyId, vaultKey: material.vaultKey }],
+      };
+      await this.guardedAdoptUnlockedSession(epochAfterClear, session);
     });
-    writeWrappedVaultKey(this.driver, record);
-    writeVaultEncryptionEnabled(this.driver, true);
-    clearVaultRotationArtifacts(this.driver);
-    broadcastVaultSessionSync({ type: "encryption_enabled" });
-    this.zeroUnlocked();
-    this.unlocked = {
-      vaultKey: material.vaultKey,
-      vaultId: material.vaultId,
-      keyId: material.keyId,
-      decryptKeyRing: [{ keyId: material.keyId, vaultKey: material.vaultKey }],
-    };
   }
 
   private async tryUnwrap(
@@ -194,9 +295,23 @@ export class VaultKeySession {
     options?: { rotationPassphrase?: string },
   ): Promise<void> {
     this.zeroUnlocked();
-    this.unlocked = await this.buildUnlockedFromPassphrase(passphrase, options);
-    broadcastVaultSessionSync({ type: "unlocked" });
-    bumpVaultLockEpochFromPeerTab();
+    const epochAfterClear = this.cryptoEpoch;
+    let built: UnlockedVaultSession | null = null;
+    try {
+      built = await this.buildUnlockedFromPassphrase(passphrase, options);
+      if (afterUnwrapBeforeUnlockInstallHookForTests) {
+        await afterUnwrapBeforeUnlockInstallHookForTests();
+      }
+      await this.guardedAdoptUnlockedSession(epochAfterClear, built);
+      built = null;
+      broadcastVaultSessionSync({ type: "unlocked" });
+      bumpVaultLockEpochForLocalUnlockRemount();
+    } catch (error) {
+      if (built) {
+        zeroUnlockedVaultSessionMaterial(built);
+      }
+      throw error;
+    }
   }
 
   async changePassphrase(params: {
@@ -207,22 +322,24 @@ export class VaultKeySession {
     if (!this.driver) {
       throw new Error("vault_storage_unavailable");
     }
-    if (this.hasPendingKeyRotation()) {
-      throw new Error("vault_rotation_in_progress");
-    }
-    const record = readWrappedVaultKey(this.driver);
-    if (!record) {
-      throw new Error("vault_wrap_missing");
-    }
-    const vaultKey = await unwrapVaultKey(record, params.currentPassphrase);
-    const newRecord = await wrapVaultKey(vaultKey, params.newPassphrase, {
-      vaultId: record.vaultId,
-      keyId: record.keyId,
-      acknowledgedLockout: params.acknowledgedLockout,
+    await withVaultKeyMutationLock(async () => {
+      if (this.hasPendingKeyRotation()) {
+        throw new Error("vault_rotation_in_progress");
+      }
+      const record = readWrappedVaultKey(this.driver!);
+      if (!record) {
+        throw new Error("vault_wrap_missing");
+      }
+      const vaultKey = await unwrapVaultKey(record, params.currentPassphrase);
+      const newRecord = await wrapVaultKey(vaultKey, params.newPassphrase, {
+        vaultId: record.vaultId,
+        keyId: record.keyId,
+        acknowledgedLockout: params.acknowledgedLockout,
+      });
+      vaultKey.fill(0);
+      writeWrappedVaultKey(this.driver!, newRecord);
+      broadcastVaultSessionSync({ type: "passphrase_changed" });
     });
-    vaultKey.fill(0);
-    writeWrappedVaultKey(this.driver, newRecord);
-    broadcastVaultSessionSync({ type: "passphrase_changed" });
     await this.unlock(params.newPassphrase);
   }
 
@@ -243,11 +360,12 @@ export class VaultKeySession {
     if (!this.driver) {
       throw new Error("vault_storage_unavailable");
     }
-    const activeRecord = readWrappedVaultKey(this.driver);
+    return withVaultKeyMutationLock(async () => {
+    const activeRecord = readWrappedVaultKey(this.driver!);
     if (!activeRecord) {
       throw new Error("vault_wrap_missing");
     }
-    if (this.hasPendingKeyRotation() || readPendingWrappedVaultKey(this.driver)) {
+    if (this.hasPendingKeyRotation() || readPendingWrappedVaultKey(this.driver!)) {
       throw new Error("vault_rotation_already_pending");
     }
     const previousKeyId = activeRecord.keyId;
@@ -261,8 +379,8 @@ export class VaultKeySession {
       keyId: material.keyId,
       acknowledgedLockout: params.acknowledgedLockout,
     });
-    writePendingWrappedVaultKey(this.driver, pendingWrap);
-    writeVaultRotationState(this.driver, {
+    writePendingWrappedVaultKey(this.driver!, pendingWrap);
+    writeVaultRotationState(this.driver!, {
       version: 1,
       previousKeyId,
       newKeyId: material.keyId,
@@ -274,6 +392,7 @@ export class VaultKeySession {
     pendingKeyRaw.fill(0);
     material.vaultKey.fill(0);
     this.zeroUnlocked();
+    const epochAfterClear = this.cryptoEpoch;
     const newSession: UnlockedVaultSession = {
       vaultKey: pendingKey,
       vaultId: activeRecord.vaultId,
@@ -283,13 +402,14 @@ export class VaultKeySession {
         { keyId: material.keyId, vaultKey: new Uint8Array(pendingKey) },
       ],
     };
-    this.unlocked = newSession;
+    await this.guardedAdoptUnlockedSession(epochAfterClear, newSession);
     return {
       previousKeyId,
       newKeyId: material.keyId,
       previousVaultKey,
       newSession,
     };
+    });
   }
 
   /** Promote pending wrap after all envelopes use {@link newKeyId}. */
@@ -297,13 +417,19 @@ export class VaultKeySession {
     if (!this.driver) {
       throw new Error("vault_storage_unavailable");
     }
-    const pendingWrap = readPendingWrappedVaultKey(this.driver);
-    if (!pendingWrap) {
-      return;
-    }
-    writeWrappedVaultKey(this.driver, pendingWrap);
-    clearVaultRotationArtifacts(this.driver);
-    broadcastVaultSessionSync({ type: "rotation_completed" });
+    await withVaultKeyMutationLock(async () => {
+      const pendingWrap = readPendingWrappedVaultKey(this.driver!);
+      if (!pendingWrap) {
+        return;
+      }
+      const active = readWrappedVaultKey(this.driver!);
+      if (!active) {
+        throw new Error("vault_wrap_missing");
+      }
+      writeWrappedVaultKey(this.driver!, pendingWrap);
+      clearVaultRotationArtifacts(this.driver!);
+      broadcastVaultSessionSync({ type: "rotation_completed" });
+    });
     await this.unlock(passphrase);
   }
 
@@ -324,38 +450,46 @@ export class VaultKeySession {
       return;
     }
 
-    if (!this.isUnlocked()) {
-      await this.unlock(params.activePassphrase, {
-        rotationPassphrase: params.rotationPassphrase,
-      });
-    }
-    const unlocked = this.requireUnlocked();
+    await runVaultRotationCancelBarrier(async () =>
+      withVaultKeyMutationLock(async () => {
+        const rotationNow = readVaultRotationState(this.driver!);
+        const pendingNow = readPendingWrappedVaultKey(this.driver!);
+        if (!rotationNow || !pendingNow) {
+          return;
+        }
 
-    const previousEntry = unlocked.decryptKeyRing.find(
-      (e) => e.keyId === rotation.previousKeyId,
+        if (!this.isUnlocked()) {
+          await this.unlock(params.activePassphrase, {
+            rotationPassphrase: params.rotationPassphrase,
+          });
+        }
+        const unlocked = this.requireUnlocked();
+
+        const previousEntry = unlocked.decryptKeyRing.find(
+          (e) => e.keyId === rotationNow.previousKeyId,
+        );
+        const pendingEntry = unlocked.decryptKeyRing.find(
+          (e) => e.keyId === rotationNow.newKeyId,
+        );
+        if (!previousEntry || !pendingEntry) {
+          throw new Error("vault_rotation_cancel_requires_unlock");
+        }
+
+        await revertAllPendingKeyEnvelopes({
+          storage: params.storage,
+          userId: params.userId,
+          previousKeyId: rotationNow.previousKeyId,
+          pendingKeyId: rotationNow.newKeyId,
+          previousVaultKey: previousEntry.vaultKey,
+          pendingVaultKey: pendingEntry.vaultKey,
+        });
+
+        clearVaultRotationArtifacts(this.driver!);
+        broadcastVaultSessionSync({ type: "rotation_cancelled" });
+        this.zeroUnlocked();
+        await this.unlock(params.activePassphrase);
+      }),
     );
-    const pendingEntry = unlocked.decryptKeyRing.find(
-      (e) => e.keyId === rotation.newKeyId,
-    );
-    if (!previousEntry || !pendingEntry) {
-      throw new Error("vault_rotation_cancel_requires_unlock");
-    }
-
-    const paths = await params.storage.list(params.userId, "", true);
-    await revertEnvelopesToPreviousKey({
-      storage: params.storage,
-      userId: params.userId,
-      paths,
-      previousKeyId: rotation.previousKeyId,
-      pendingKeyId: rotation.newKeyId,
-      previousVaultKey: previousEntry.vaultKey,
-      pendingVaultKey: pendingEntry.vaultKey,
-    });
-
-    clearVaultRotationArtifacts(this.driver);
-    broadcastVaultSessionSync({ type: "rotation_cancelled" });
-    this.zeroUnlocked();
-    await this.unlock(params.activePassphrase);
   }
 
   /** Disables encryption flag only — does not delete wrapped key or re-encrypt notes. */
@@ -388,6 +522,9 @@ export function getVaultKeySession(): VaultKeySession {
 
 /** Test hook */
 export function resetVaultKeySessionForTests(session: VaultKeySession | null = null): void {
+  resetVaultRotationCancelCoordinatorForTests();
+  setBeforeRevertRoundHookForTests(null);
+  setAfterMigrateDecryptHookForTests(null);
   browserSession?.lock();
   browserSession = session;
 }

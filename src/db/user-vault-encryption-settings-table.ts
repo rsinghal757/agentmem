@@ -4,7 +4,7 @@ type SqlExecutor = {
   execute: (query: string | SQL) => Promise<unknown>;
 };
 
-/** Idempotent additive DDL for PR 08 encryption policy flag (also in migration 0007). */
+/** Idempotent additive DDL for PR 08 encryption policy flag (also in migration 0009). */
 export async function ensureUserVaultEncryptionSettingsTable(
   database: SqlExecutor,
 ): Promise<void> {

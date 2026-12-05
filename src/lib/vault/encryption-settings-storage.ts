@@ -7,9 +7,17 @@ export type VaultEncryptionServerSettings = {
   updatedAt: Date | null;
 };
 
+export type TryEnableAtRestEncryptionResult =
+  | { status: "enabled"; changed: boolean }
+  | { status: "persist_failed" };
+
 export type VaultEncryptionSettingsStorage = {
   getSettings(userId: string): Promise<VaultEncryptionServerSettings | null>;
   setAtRestEncryptionEnabled(userId: string, enabled: boolean): Promise<void>;
+  /**
+   * Upsert hosted ciphertext flag to enabled and verify persistence (including re-enable after disable).
+   */
+  tryEnableAtRestEncryption(userId: string): Promise<TryEnableAtRestEncryptionResult>;
 };
 
 export class DatabaseVaultEncryptionSettingsStorage implements VaultEncryptionSettingsStorage {
@@ -49,6 +57,23 @@ export class DatabaseVaultEncryptionSettingsStorage implements VaultEncryptionSe
         },
       });
   }
+
+  async tryEnableAtRestEncryption(userId: string): Promise<TryEnableAtRestEncryptionResult> {
+    const db = await getDb();
+    if (!db) {
+      throw new Error("database_unavailable");
+    }
+    const existing = await this.getSettings(userId);
+    if (existing?.atRestEncryptionEnabled) {
+      return { status: "enabled", changed: false };
+    }
+    await this.setAtRestEncryptionEnabled(userId, true);
+    const after = await this.getSettings(userId);
+    if (!after?.atRestEncryptionEnabled) {
+      return { status: "persist_failed" };
+    }
+    return { status: "enabled", changed: !existing?.atRestEncryptionEnabled };
+  }
 }
 
 export class MemoryVaultEncryptionSettingsStorage implements VaultEncryptionSettingsStorage {
@@ -63,6 +88,19 @@ export class MemoryVaultEncryptionSettingsStorage implements VaultEncryptionSett
       atRestEncryptionEnabled: enabled,
       updatedAt: new Date(),
     });
+  }
+
+  async tryEnableAtRestEncryption(userId: string): Promise<TryEnableAtRestEncryptionResult> {
+    const existing = await this.getSettings(userId);
+    if (existing?.atRestEncryptionEnabled) {
+      return { status: "enabled", changed: false };
+    }
+    await this.setAtRestEncryptionEnabled(userId, true);
+    const after = await this.getSettings(userId);
+    if (!after?.atRestEncryptionEnabled) {
+      return { status: "persist_failed" };
+    }
+    return { status: "enabled", changed: !existing?.atRestEncryptionEnabled };
   }
 }
 

@@ -1,4 +1,5 @@
 import type { NoteRevision } from "@/types/vault";
+import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { getNostrSigner } from "@/lib/nostr/signer";
 import {
   onRevisionCommittedForSync,
@@ -11,6 +12,8 @@ export function scheduleRelaySyncAfterRevision(
   revision: NoteRevision,
 ): void {
   if (typeof globalThis.indexedDB === "undefined") return;
+  const session = getVaultKeySession();
+  if (session.hasWrappedKey() && !session.isUnlocked()) return;
   const settings =
     typeof globalThis.localStorage !== "undefined"
       ? readClientRelaySettings(globalThis.localStorage)

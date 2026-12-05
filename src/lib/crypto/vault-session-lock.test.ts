@@ -6,13 +6,20 @@ import {
   vaultCacheValueContainsPlaintext,
   vaultSwrCacheHasEntry,
 } from "@/lib/vault/client/purge-vault-caches";
-import { resetVaultLockEpochForTests } from "./vault-session-lock";
+import {
+  flushVaultSessionLockPurgeForTests,
+  registerVaultLockPurgeHandler,
+  resetVaultLockEpochForTests,
+} from "./vault-session-lock";
+import { resetVaultKeyMutationLockForTests } from "./vault-crypto-setup-lock";
 
 describe("vault session lock cache purge", () => {
   let session: VaultKeySession;
 
   beforeEach(() => {
+    resetVaultKeyMutationLockForTests();
     resetVaultLockEpochForTests();
+    registerVaultLockPurgeHandler(() => purgeDecryptedVaultCaches());
     const driver = new Map<string, string>();
     const ls = {
       getItem: (k: string) => driver.get(k) ?? null,
@@ -34,6 +41,7 @@ describe("vault session lock cache purge", () => {
 
     await session.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
     session.lock();
+    await flushVaultSessionLockPurgeForTests();
 
     expect(vaultSwrCacheHasEntry(cacheKey)).toBe(false);
   });

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useState } from "react";
+import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, CloudOff, Menu } from "lucide-react";
 import { NoteRail } from "@/components/workspace/NoteRail";
@@ -18,15 +18,13 @@ import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
 import { cn } from "@/lib/utils";
 import { VaultUnlockPanel } from "@/components/vault/VaultUnlockPanel";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
+import { useVaultSessionUnlocked } from "@/lib/vault/client/use-vault-session-unlocked";
 
 function OfflineWorkspaceBody() {
   const searchParams = useSearchParams();
   const { userId, vaultCacheKey } = useVaultMode();
   const session = getVaultKeySession();
-  const [vaultUnlocked, setVaultUnlocked] = useState(() => session.isUnlocked());
-  const refreshVaultSession = useCallback(() => {
-    setVaultUnlocked(session.isUnlocked());
-  }, [session]);
+  const vaultUnlocked = useVaultSessionUnlocked();
   const notePath = activeVaultPathFromOfflineSearch(searchParams);
   const [railDrawerOpen, setRailDrawerOpen] = useState(false);
   const mobileLayout = resolveOfflineMobileLayout(
@@ -58,7 +56,6 @@ function OfflineWorkspaceBody() {
         <VaultUnlockPanel
           variant="offline"
           className="w-full max-w-md rounded-lg border border-border bg-card p-6 shadow-sm"
-          onUnlocked={refreshVaultSession}
         />
       </div>
     );

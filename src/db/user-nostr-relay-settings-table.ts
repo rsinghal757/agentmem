@@ -4,7 +4,7 @@ type SqlExecutor = {
   execute: (query: string | SQL) => Promise<unknown>;
 };
 
-/** Idempotent additive DDL for PR 09 relay settings (migration 0009). */
+/** Idempotent additive DDL for PR 09 relay settings (migration 0010). */
 export async function ensureUserNostrRelaySettingsTable(
   database: SqlExecutor,
 ): Promise<void> {
