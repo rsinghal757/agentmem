@@ -9,6 +9,7 @@ import { upsertSearchDocument } from "@/lib/vault/retrieval/index-sync";
 import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
 import { normalizeVaultPath } from "./paths";
 import { VaultSyncPathCollisionError } from "./errors";
+import { abortIdbTransaction } from "./idb-transaction";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 import {
   assertRestorePathsAvailable,
@@ -263,13 +264,17 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
   }
 
   private assertSyncDestinationPathAllowed(
+    transaction: IDBTransaction,
     occupant: VaultNoteRecord | undefined,
     revision: NoteRevision,
     path: string,
   ): void {
     if (!occupant || occupant.deleted) return;
     if (occupant.noteId !== revision.noteId) {
-      throw new VaultSyncPathCollisionError(path, revision.noteId, occupant.noteId);
+      abortIdbTransaction(
+        transaction,
+        new VaultSyncPathCollisionError(path, revision.noteId, occupant.noteId),
+      );
     }
   }
 
@@ -283,7 +288,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
 
     if (revision.operation === "delete") {
       const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
-      this.assertSyncDestinationPathAllowed(existing, revision, normalizedPath);
+      this.assertSyncDestinationPathAllowed(tx, existing, revision, normalizedPath);
       if (existing) {
         notes.delete(vaultStorageKey(userId, normalizedPath));
       }
@@ -296,6 +301,8 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     if (revision.operation === "move") {
       let searchRemoveFrom: string | null = null;
       const fromPathRaw = revision.meta?.fromPath;
+      const target = await this.getRecordFromStore(notes, userId, normalizedPath);
+      this.assertSyncDestinationPathAllowed(tx, target, revision, normalizedPath);
       if (typeof fromPathRaw === "string" && fromPathRaw.length > 0) {
         const fromPath = normalizeVaultPath(fromPathRaw);
         const source = await this.getRecordFromStore(notes, userId, fromPath);
@@ -304,8 +311,6 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
           searchRemoveFrom = fromPath;
         }
       }
-      const target = await this.getRecordFromStore(notes, userId, normalizedPath);
-      this.assertSyncDestinationPathAllowed(target, revision, normalizedPath);
       const record: VaultNoteRecord = {
         key: vaultStorageKey(userId, normalizedPath),
         userId,
@@ -334,7 +339,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     }
 
     const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
-    this.assertSyncDestinationPathAllowed(existing, revision, normalizedPath);
+    this.assertSyncDestinationPathAllowed(tx, existing, revision, normalizedPath);
     if (!existing || existing.deleted) {
       const record: VaultNoteRecord = {
         key: vaultStorageKey(userId, normalizedPath),
@@ -702,8 +707,10 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     try {
       assertRestorePathsAvailable(revision.noteId, [historicalPath, normalizedPath], occupantNoteId);
     } catch (error) {
-      await idbTransactionDone(tx);
-      throw error;
+      abortIdbTransaction(
+        tx,
+        error instanceof Error ? error : new Error(String(error)),
+      );
     }
 
     const restoreEntry = createNoteRevision({
@@ -787,7 +794,14 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       return record?.deleted ? undefined : record?.noteId;
     };
 
-    assertRestorePathsAvailable(revision.noteId, [historicalPath, normalizedPath], occupantNoteId);
+    try {
+      assertRestorePathsAvailable(revision.noteId, [historicalPath, normalizedPath], occupantNoteId);
+    } catch (error) {
+      abortIdbTransaction(
+        tx,
+        error instanceof Error ? error : new Error(String(error)),
+      );
+    }
 
     const restoreEntry = createNoteRevision({
       noteId: revision.noteId,

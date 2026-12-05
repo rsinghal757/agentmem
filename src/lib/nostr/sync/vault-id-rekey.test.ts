@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
 import { randomUUID } from "node:crypto";
 import { createTestSyncOutboxStorage } from "./outbox-storage";
@@ -13,6 +13,17 @@ import {
 } from "@/lib/crypto/constants";
 
 describe("reconcileSyncVaultIdentity", () => {
+  const previousLocalStorage = globalThis.localStorage;
+
+  afterEach(() => {
+    resetSyncCoordinatorForTests();
+    resetVaultKeySessionForTests(new VaultKeySession(null));
+    Object.defineProperty(globalThis, "localStorage", {
+      value: previousLocalStorage,
+      configurable: true,
+    });
+  });
+
   test("rekeys outbox rows when offline vault id differs from encryption vault id", async () => {
     resetSyncCoordinatorForTests();
     const outbox = createTestSyncOutboxStorage(indexedDB, `outbox-rekey-${randomUUID()}`);
@@ -50,7 +61,7 @@ describe("reconcileSyncVaultIdentity", () => {
       nextAttemptAt: Date.now(),
       relayAcks: { "ws://r": "pending" },
     });
-    const canonical = await reconcileSyncVaultIdentity({ userId, outbox, driver: ls });
+    const canonical = await reconcileSyncVaultIdentity({ userId, outbox, driver: ls, signer: null });
     expect(canonical).toBe("encryption-vault-id");
     expect(ls.getItem("0xmem.offline.vaultId")).toBe("encryption-vault-id");
     const row = await outbox.getEntry(userId, "r1");

@@ -2,6 +2,7 @@ import type { NoteRevision, RevisionCapableVaultStorage } from "@/types/vault";
 import { SyncOutboxStorage } from "./outbox-storage";
 import { enqueueRevisionOutbox } from "./outbox-engine";
 import { topologicalSortRevisions } from "./revision-topology";
+import { relaysMissingPublication } from "./outbox-types";
 
 /** Enqueue unpublished revisions for one note in parent-first order (idempotent). */
 export async function enqueueMissingAncestorsForNote(input: {
@@ -16,19 +17,22 @@ export async function enqueueMissingAncestorsForNote(input: {
   const ordered = topologicalSortRevisions(revisions);
   let enqueued = 0;
   for (const revision of ordered) {
-    const published = await input.outbox.getPublishedEventId(input.userId, revision.revisionId);
-    if (published) continue;
     const existing = await input.outbox.getEntry(input.userId, revision.revisionId);
-    if (existing) {
-      if (existing.status === "published") continue;
-      if (existing.status === "pending" || existing.status === "publishing") continue;
+    const missingRelays = relaysMissingPublication(input.relayUrls, existing?.relayAcks);
+    if (missingRelays.length === 0) continue;
+    if (
+      existing &&
+      (existing.status === "pending" || existing.status === "publishing") &&
+      missingRelays.every((url) => existing.relayAcks[url] === "pending")
+    ) {
+      continue;
     }
     await enqueueRevisionOutbox({
       outbox: input.outbox,
       userId: input.userId,
       vaultId: input.vaultId,
       revisionId: revision.revisionId,
-      relayUrls: input.relayUrls,
+      relayUrls: missingRelays,
     });
     enqueued += 1;
   }

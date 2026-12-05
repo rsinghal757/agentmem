@@ -41,8 +41,11 @@ import type {
 } from "./outbox-types";
 import {
   outboxEntryKey,
+  publishedRelayRecordKey,
   publishedRecordKey,
   OUTBOX_PUBLISHING_LEASE_MS,
+  relaysMissingPublication,
+  type RelayAckState,
 } from "./outbox-types";
 
 export class SyncOutboxStorage {
@@ -73,13 +76,25 @@ export class SyncOutboxStorage {
       updatedAt: now,
     };
     const existing = await this.getEntry(entry.userId, entry.revisionId);
-    if (existing?.status === "published") {
-      return existing;
-    }
     if (existing) {
       record.createdAt = existing.createdAt;
-      record.status = existing.status === "failed" ? "pending" : existing.status;
-      record.relayAcks = { ...existing.relayAcks, ...entry.relayAcks };
+      const mergedAcks = { ...existing.relayAcks, ...entry.relayAcks };
+      const missing = relaysMissingPublication(
+        Object.keys(entry.relayAcks),
+        mergedAcks,
+      );
+      if (existing.status === "published" && missing.length === 0) {
+        return existing;
+      }
+      record.relayAcks = mergedAcks;
+      if (missing.length > 0) {
+        record.status = "pending";
+        record.nostrEventId = existing.nostrEventId;
+      } else if (existing.status === "failed") {
+        record.status = "pending";
+      } else {
+        record.status = existing.status;
+      }
     }
     const db = await this.openDatabase();
     const tx = db.transaction(VAULT_IDB_SYNC_OUTBOX_STORE, "readwrite");
@@ -217,26 +232,52 @@ export class SyncOutboxStorage {
     });
     const db = await this.openDatabase();
     const tx = db.transaction(VAULT_IDB_SYNC_PUBLISHED_STORE, "readwrite");
-    const record: PublishedRevisionRecordV1 = {
-      key: publishedRecordKey(input.userId, input.revisionId),
-      userId: input.userId,
-      revisionId: input.revisionId,
-      nostrEventId: input.nostrEventId,
-      publishedAt: Date.now(),
-    };
-    await idbPut(tx.objectStore(VAULT_IDB_SYNC_PUBLISHED_STORE), record);
+    const store = tx.objectStore(VAULT_IDB_SYNC_PUBLISHED_STORE);
+    const now = Date.now();
+    for (const [relayUrl, state] of Object.entries(input.relayAcks) as [string, RelayAckState][]) {
+      if (state !== "ok") continue;
+      const record = {
+        key: publishedRelayRecordKey(input.userId, input.revisionId, relayUrl),
+        userId: input.userId,
+        revisionId: input.revisionId,
+        relayUrl,
+        nostrEventId: input.nostrEventId,
+        publishedAt: now,
+      };
+      await idbPut(store, record);
+    }
     await idbTransactionDone(tx);
+  }
+
+  async isRelayPublished(userId: string, revisionId: string, relayUrl: string): Promise<boolean> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_SYNC_PUBLISHED_STORE, "readonly");
+    const record = await idbGetByKey<PublishedRevisionRecordV1>(
+      tx.objectStore(VAULT_IDB_SYNC_PUBLISHED_STORE),
+      publishedRelayRecordKey(userId, revisionId, relayUrl),
+    );
+    await idbTransactionDone(tx);
+    return record != null;
+  }
+
+  async relaysPendingPublication(
+    userId: string,
+    revisionId: string,
+    relayUrls: string[],
+  ): Promise<string[]> {
+    const entry = await this.getEntry(userId, revisionId);
+    return relaysMissingPublication(relayUrls, entry?.relayAcks);
   }
 
   async getPublishedEventId(userId: string, revisionId: string): Promise<string | null> {
     const db = await this.openDatabase();
     const tx = db.transaction(VAULT_IDB_SYNC_PUBLISHED_STORE, "readonly");
-    const record = await idbGetByKey<PublishedRevisionRecordV1>(
+    const all = await idbGetAll<PublishedRevisionRecordV1>(
       tx.objectStore(VAULT_IDB_SYNC_PUBLISHED_STORE),
-      publishedRecordKey(userId, revisionId),
     );
     await idbTransactionDone(tx);
-    return record?.nostrEventId ?? null;
+    const hit = all.find((row) => row.userId === userId && row.revisionId === revisionId);
+    return hit?.nostrEventId ?? null;
   }
 }
 

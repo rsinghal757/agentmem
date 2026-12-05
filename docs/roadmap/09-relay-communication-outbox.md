@@ -12,7 +12,7 @@ Durable local **outbox**, encrypted NIP-78 kind `78` publish to user-configured 
 
 | In scope | Out of scope |
 |----------|----------------|
-| IndexedDB outbox + publication ack ledger (IDB v6) | Full two-device E2E harness (PR 10) |
+| IndexedDB outbox + per-relay publication ledger (IDB v7) | Full two-device E2E harness (PR 10) |
 | Kind `78` immutable revision events (NIP-44 `content`) | Kind `30078` manifests (optional follow-up) |
 | Opaque `d` / `k` / `n` / `r` tags; no cleartext paths/titles on events | NIP-09 deletion publish UI |
 | Relay URL config (local + optional hosted mirror migration `0009`) | NIP-65 relay list events |
@@ -40,6 +40,12 @@ Durable local **outbox**, encrypted NIP-78 kind `78` publish to user-configured 
 docker run --rm -p 7777:7777 ghcr.io/hoytech/strfry:latest
 # Configure ws://127.0.0.1:7777 in relay settings for live smoke.
 ```
+
+## Sync vault identity
+
+- **Plaintext / offline sync:** `vaultId` is derived deterministically from the Nostr signer public key (`SHA-256("0xmem:sync-vault:v1:" + pubkeyHex)` → UUID-shaped id) so two fresh browsers with the same signer share one vault namespace without a server.
+- **At-rest encryption enabled:** the wrapped-key `vaultId` remains canonical (see PR 08 / encryption reconcile); outbox rows are re-keyed once from any legacy random offline id or prior derived id.
+- **No signer:** pull/publish are no-ops (no random vault id minting on sync paths).
 
 ## Security checklist
 

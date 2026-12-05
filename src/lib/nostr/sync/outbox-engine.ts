@@ -52,23 +52,12 @@ export async function flushOutboxEntry(input: {
     return { outcome: "skipped", reason: "no_relays" };
   }
 
-  const existingEventId = await input.outbox.getPublishedEventId(
-    input.userId,
-    input.revision.revisionId,
-  );
-  if (existingEventId) {
-    return {
-      outcome: "published",
-      revisionId: input.revision.revisionId,
-      nostrEventId: existingEventId,
-    };
-  }
-
   const entry = await input.outbox.getEntry(input.userId, input.revision.revisionId);
   if (!entry) {
     return { outcome: "skipped", reason: "missing_outbox_row" };
   }
-  if (entry.status === "published") {
+  const pendingRelays = relaysPendingDelivery(relayUrls, entry.relayAcks);
+  if (entry.status === "published" && pendingRelays.length === 0) {
     return {
       outcome: "published",
       revisionId: input.revision.revisionId,
@@ -76,7 +65,6 @@ export async function flushOutboxEntry(input: {
     };
   }
 
-  const pendingRelays = relaysPendingDelivery(relayUrls, entry.relayAcks);
   if (pendingRelays.length === 0 && entry.nostrEventId) {
     await input.outbox.markPublished({
       userId: input.userId,

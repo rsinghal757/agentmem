@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR 09 Codex round 4: sync path collisions, retry fresh settings)
+**Last updated**: 2026-12-05 (PR 09 Codex round 5: IDB abort, per-relay ledger, signer vault id)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
@@ -26,11 +26,11 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |---------|--------|
 | `bun run typecheck` | See PR #70 CI |
 | `bun run lint` | See PR #70 CI |
-| `CI=true bun test` | **694 pass**, 0 fail (164 files) |
+| `CI=true bun test` | **700 pass**, 0 fail (168 files) |
 | `bun run build` | See PR #70 CI |
 | `bunx drizzle-kit check` | See PR #70 CI |
 
-**Migrations on `dev` + PR 09:** `0008_user_agent_settings` (PR 14); `0009_user_vault_encryption_settings` (PR 08); **`0010_user_nostr_relay_settings` (PR 09)**. IndexedDB **v5** on `dev`; **v6** adds `sync_outbox` / `sync_published`.
+**Migrations on `dev` + PR 09:** `0008_user_agent_settings` (PR 14); `0009_user_vault_encryption_settings` (PR 08); **`0010_user_nostr_relay_settings` (PR 09)**. IndexedDB **v5** on `dev`; **v6** sync outbox; **v7** per-relay `sync_published` ledger (+ legacy row migration).
 
 ## Open PRs
 
@@ -50,6 +50,13 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 - Inbox batch: head advancement-only progress, duplicate skips re-archive, bounded passes.
 - Inbound path collisions archive to orphans (encrypted at rest); `applySyncedRevision` guards on IDB/memory.
 - Outbox retry / lifecycle flush re-read sync settings + relays at fire time via `relay-sync-context`.
+
+### Codex round 5 (IDB v7, signer vault id)
+
+- IDB sync move / restore: validate before mutations; `abortIdbTransaction` on path/restore conflicts.
+- Publication ledger is **per (revision, relay URL)**; backfill + flush target only relays missing acks; relay list changes reopen published rows for new relays.
+- Default sync **vault id** derived from signer pubkey (SHA-256 domain); one-time outbox rekey from legacy offline id; inbound filter uses derived id; no sync without signer.
+- Regression: move abort, relay A→B backfill, two-browser signer convergence (+ encrypted rekey).
 
 ## Next actions
 

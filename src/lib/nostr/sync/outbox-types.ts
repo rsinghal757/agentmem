@@ -21,6 +21,8 @@ export type PublishedRevisionRecordV1 = {
   key: string;
   userId: string;
   revisionId: string;
+  /** Per-relay publication ledger (v7+). Omitted on legacy v6 rows during migration. */
+  relayUrl?: string;
   nostrEventId: string;
   publishedAt: number;
 };
@@ -31,6 +33,23 @@ export function outboxEntryKey(userId: string, revisionId: string): string {
 
 export function publishedRecordKey(userId: string, revisionId: string): string {
   return `${userId}\0published\0${revisionId}`;
+}
+
+export function publishedRelayRecordKey(
+  userId: string,
+  revisionId: string,
+  relayUrl: string,
+): string {
+  return `${userId}\0published\0${revisionId}\0${relayUrl}`;
+}
+
+/** Relays in the current settings list that still need a successful publish ack. */
+export function relaysMissingPublication(
+  relayUrls: string[],
+  relayAcks: Record<string, RelayAckState> | undefined,
+): string[] {
+  const acks = relayAcks ?? {};
+  return relayUrls.filter((url) => acks[url] !== "ok");
 }
 
 export const OUTBOX_BACKOFF_BASE_MS = 2_000;

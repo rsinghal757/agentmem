@@ -14,6 +14,7 @@ import { createNoteRevision } from "@/lib/vault/note-revision-engine";
 import type { Event } from "nostr-tools";
 import {
   pullRevisionsFromRelays,
+  reconcileSyncVaultIdentity,
   resetSyncCoordinatorForTests,
   resolveVaultIdForSync,
 } from "./sync-coordinator";
@@ -49,8 +50,6 @@ describe("relay integration (mock ws)", () => {
     resetVaultKeySessionForTests();
     previousLocalStorage = globalThis.localStorage;
     globalThis.localStorage = mockLocalStorage();
-    vaultId = resolveVaultIdForSync(globalThis.localStorage)!;
-
     relay = new MockNostrRelay();
     relayAuth = new MockNostrRelay({ requireAuth: true });
     relay.start();
@@ -62,6 +61,14 @@ describe("relay integration (mock ws)", () => {
 
     storage = new IndexedDbVaultStorage(indexedDB, `agentmem-vault-test-${randomUUID()}`);
     outbox = createTestSyncOutboxStorage(indexedDB, `relay-outbox-${randomUUID()}`);
+
+    vaultId = (await reconcileSyncVaultIdentity({
+      userId,
+      outbox,
+      signer,
+      driver: globalThis.localStorage,
+    }))!;
+    expect(vaultId).toBeTruthy();
   });
 
   afterEach(() => {

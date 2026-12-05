@@ -17,7 +17,7 @@ async function runRelaySyncCycle(): Promise<void> {
 
   const { userId, signer, settings, storage } = ctx;
 
-  await ensureSyncOutboxAncestors({ userId, storage, settings });
+  await ensureSyncOutboxAncestors({ userId, storage, settings, signer });
   await runOutboxFlushLocked({ userId, storage });
   await pullRevisionsFromRelays({ userId, signer, settings, storage });
   await runOutboxFlushLocked({ userId, storage });

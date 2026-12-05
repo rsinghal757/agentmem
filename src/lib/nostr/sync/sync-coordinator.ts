@@ -9,9 +9,9 @@ import {
 } from "@/lib/nostr/relay/relay-settings";
 import { OXMEM_KIND_REVISION } from "@/lib/nostr/relay/constants";
 import {
-  ensureLocalVaultId,
-  OFFLINE_VAULT_ID_KEY,
+  deriveSyncVaultIdFromPubkey,
   readLocalVaultId,
+  writeLocalVaultId,
 } from "@/lib/nostr/relay/local-vault-id";
 import { SyncOutboxStorage } from "./outbox-storage";
 import { createSimplePoolPublisher, type RelayPublisher } from "./relay-publisher";
@@ -60,32 +60,52 @@ function resolveVaultIdDriver(): VaultIdDriver | null {
   return typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null;
 }
 
-export function resolveVaultIdForSync(driver: VaultIdDriver | null = resolveVaultIdDriver()): string | null {
+/** Encryption vault id when enabled; otherwise null until a signer is available. */
+export function resolveEncryptionVaultIdForSync(): string | null {
   const session = getVaultKeySession();
   const unlocked = session.getUnlocked();
   if (unlocked?.vaultId) return unlocked.vaultId;
   const wrapped = session.getWrappedRecord();
   if (wrapped?.vaultId) return wrapped.vaultId;
+  return null;
+}
+
+/** @deprecated Use {@link resolveVaultIdForSyncWithSigner} for publish/pull paths. */
+export function resolveVaultIdForSync(driver: VaultIdDriver | null = resolveVaultIdDriver()): string | null {
+  const encryptionVaultId = resolveEncryptionVaultIdForSync();
+  if (encryptionVaultId) return encryptionVaultId;
   if (driver && typeof driver.getItem === "function") {
-    return readLocalVaultId(driver) ?? ensureLocalVaultId(driver);
+    return readLocalVaultId(driver);
   }
   return null;
 }
 
-/** Reconcile offline vault id with encryption vault id so outbox rows stay flushable. */
+export async function resolveVaultIdForSyncWithSigner(
+  signer: NostrSigner | null | undefined,
+  driver: VaultIdDriver | null = resolveVaultIdDriver(),
+): Promise<string | null> {
+  const encryptionVaultId = resolveEncryptionVaultIdForSync();
+  if (encryptionVaultId) return encryptionVaultId;
+  if (!signer || !driver) return null;
+  const pubkey = await signer.getPublicKey();
+  return deriveSyncVaultIdFromPubkey(pubkey);
+}
+
+/** Reconcile local vault id with encryption or signer-derived identity (rekeys outbox rows). */
 export async function reconcileSyncVaultIdentity(input: {
   userId: string;
   outbox: SyncOutboxStorage;
   driver?: VaultIdDriver | null;
+  signer?: NostrSigner | null;
 }): Promise<string | null> {
   const driver = input.driver ?? resolveVaultIdDriver();
-  const canonical = resolveVaultIdForSync(driver);
-  if (!canonical || !driver) return canonical;
-  const offlineId = readLocalVaultId(driver);
-  if (offlineId && offlineId !== canonical) {
-    await input.outbox.rekeyVaultId(input.userId, offlineId, canonical);
-    driver.setItem(OFFLINE_VAULT_ID_KEY, canonical);
+  const canonical = await resolveVaultIdForSyncWithSigner(input.signer ?? null, driver);
+  if (!canonical || !driver) return null;
+  const stored = readLocalVaultId(driver);
+  if (stored && stored !== canonical) {
+    await input.outbox.rekeyVaultId(input.userId, stored, canonical);
   }
+  writeLocalVaultId(driver, canonical);
   return canonical;
 }
 
@@ -110,10 +130,15 @@ export async function ensureSyncOutboxAncestors(input: {
   settings: RelaySettingsV1;
   outbox?: SyncOutboxStorage;
   noteId?: string;
+  signer?: NostrSigner | null;
 }): Promise<void> {
   if (!input.settings.syncEnabled || input.settings.relayUrls.length === 0) return;
   const outbox = input.outbox ?? getSyncOutboxStorage();
-  const vaultId = await reconcileSyncVaultIdentity({ userId: input.userId, outbox });
+  const vaultId = await reconcileSyncVaultIdentity({
+    userId: input.userId,
+    outbox,
+    signer: input.signer,
+  });
   if (!vaultId) return;
   if (input.noteId) {
     await enqueueMissingAncestorsForNote({
@@ -148,7 +173,11 @@ export async function onRevisionCommittedForSync(input: {
   if (!input.signer) return;
 
   const outbox = input.outbox ?? getSyncOutboxStorage(input.factory);
-  const vaultId = await reconcileSyncVaultIdentity({ userId: input.userId, outbox });
+  const vaultId = await reconcileSyncVaultIdentity({
+    userId: input.userId,
+    outbox,
+    signer: input.signer,
+  });
   if (!vaultId) return;
 
   if (input.storage) {
@@ -200,14 +229,20 @@ export async function flushRelayOutboxNow(input: {
   storage: RevisionCapableVaultStorage;
   outbox?: SyncOutboxStorage;
 }): Promise<void> {
+  if (!input.settings.syncEnabled || input.settings.relayUrls.length === 0) return;
   const outbox = input.outbox ?? getSyncOutboxStorage();
-  const vaultId = await reconcileSyncVaultIdentity({ userId: input.userId, outbox });
-  if (!vaultId) throw new Error("vault_id_unavailable");
+  const vaultId = await reconcileSyncVaultIdentity({
+    userId: input.userId,
+    outbox,
+    signer: input.signer,
+  });
+  if (!vaultId) return;
   await ensureSyncOutboxAncestors({
     userId: input.userId,
     storage: input.storage,
     settings: input.settings,
     outbox,
+    signer: input.signer,
   });
   const pubkey = await input.signer.getPublicKey();
   const publisher = await resolveRelayPublisher(input.settings.relayUrls, input.signer);
@@ -242,7 +277,11 @@ export async function pullRevisionsFromRelays(input: {
   if (!isRevisionCapableStorage(input.storage)) return 0;
 
   const outbox = getSyncOutboxStorage();
-  const vaultId = await reconcileSyncVaultIdentity({ userId: input.userId, outbox });
+  const vaultId = await reconcileSyncVaultIdentity({
+    userId: input.userId,
+    outbox,
+    signer: input.signer,
+  });
   if (!vaultId) return 0;
 
   const pubkey = await input.signer.getPublicKey();
