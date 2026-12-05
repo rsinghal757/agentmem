@@ -6,6 +6,7 @@
 - Baseline on agent VM: `typecheck`/`lint`/`bun test` pass; `bun run build` blocked without valid Clerk publishable key at static prerender.
 - **0xMem PR 15** merged to `dev` (`6338a81e`): Drizzle `0005_vault_search_index` + `0006` revisions; IDB v5 upgrade (search/meta + encrypted-index purge); local retrieval index.
 - **0xMem PR 08** (`cursor/pr-08-encryption-key-management-c47a`): `0007_user_vault_encryption_settings`; encryption composes with retrieval (no ciphertext in search index; plaintext index only when unlocked); `EncryptedVaultStorage` revision snapshots + cross-tab `vault-session-sync`.
+- **0xMem PR 09** (`cursor/pr-09-relay-communication-outbox-e9e1`, draft, stacked on #68): IndexedDB v6 outbox; NIP-78 kind 78 + NIP-44 publish/subscribe; NIP-42 via `SimplePool`; migration `0009_user_nostr_relay_settings`; settings UI `NostrRelaySettings`.
 
 ## Current State
 
