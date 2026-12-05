@@ -100,7 +100,7 @@ export function applyVaultSessionSyncMessage(message: VaultSessionSyncMessage): 
         advanceEpochAfterPeerSync();
         break;
       case "unlocked":
-        advanceEpochAfterPeerSync();
+        // Peer unlock does not change this tab's session or decrypted caches — skip lock-epoch remount.
         break;
       case "rotation_started":
       case "rotation_completed":

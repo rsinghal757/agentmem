@@ -16,7 +16,7 @@ import {
 import { withVaultKeyMutationLock } from "./vault-crypto-setup-lock";
 import { notifyVaultSessionLocked } from "./vault-session-lock";
 import { broadcastVaultSessionSync } from "./vault-session-sync";
-import { bumpVaultLockEpochForLocalRemount } from "./vault-session-lock";
+import { bumpVaultLockEpochForLocalUnlockRemount } from "./vault-session-lock";
 import type { VaultKeyRingEntry } from "./note-envelope";
 import {
   clearPendingWrappedVaultKey,
@@ -305,7 +305,7 @@ export class VaultKeySession {
       await this.guardedAdoptUnlockedSession(epochAfterClear, built);
       built = null;
       broadcastVaultSessionSync({ type: "unlocked" });
-      bumpVaultLockEpochForLocalRemount();
+      bumpVaultLockEpochForLocalUnlockRemount();
     } catch (error) {
       if (built) {
         zeroUnlockedVaultSessionMaterial(built);

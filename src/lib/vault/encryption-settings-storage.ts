@@ -7,14 +7,17 @@ export type VaultEncryptionServerSettings = {
   updatedAt: Date | null;
 };
 
+export type TryEnableAtRestEncryptionResult =
+  | { status: "enabled"; changed: boolean }
+  | { status: "persist_failed" };
+
 export type VaultEncryptionSettingsStorage = {
   getSettings(userId: string): Promise<VaultEncryptionServerSettings | null>;
   setAtRestEncryptionEnabled(userId: string, enabled: boolean): Promise<void>;
   /**
-   * Enable hosted ciphertext transport flag only when not already enabled (compare-and-set).
-   * Returns false when the user already had encryption enabled.
+   * Upsert hosted ciphertext flag to enabled and verify persistence (including re-enable after disable).
    */
-  tryEnableAtRestEncryption(userId: string): Promise<boolean>;
+  tryEnableAtRestEncryption(userId: string): Promise<TryEnableAtRestEncryptionResult>;
 };
 
 export class DatabaseVaultEncryptionSettingsStorage implements VaultEncryptionSettingsStorage {
@@ -55,29 +58,21 @@ export class DatabaseVaultEncryptionSettingsStorage implements VaultEncryptionSe
       });
   }
 
-  async tryEnableAtRestEncryption(userId: string): Promise<boolean> {
+  async tryEnableAtRestEncryption(userId: string): Promise<TryEnableAtRestEncryptionResult> {
     const db = await getDb();
     if (!db) {
       throw new Error("database_unavailable");
     }
     const existing = await this.getSettings(userId);
     if (existing?.atRestEncryptionEnabled) {
-      return false;
+      return { status: "enabled", changed: false };
     }
-    const inserted = await db
-      .insert(userVaultEncryptionSettings)
-      .values({
-        userId,
-        atRestEncryptionEnabled: true,
-        updatedAt: new Date(),
-      })
-      .onConflictDoNothing()
-      .returning({ userId: userVaultEncryptionSettings.userId });
-    if (inserted.length > 0) {
-      return true;
-    }
+    await this.setAtRestEncryptionEnabled(userId, true);
     const after = await this.getSettings(userId);
-    return after?.atRestEncryptionEnabled === true;
+    if (!after?.atRestEncryptionEnabled) {
+      return { status: "persist_failed" };
+    }
+    return { status: "enabled", changed: !existing?.atRestEncryptionEnabled };
   }
 }
 
@@ -95,16 +90,17 @@ export class MemoryVaultEncryptionSettingsStorage implements VaultEncryptionSett
     });
   }
 
-  async tryEnableAtRestEncryption(userId: string): Promise<boolean> {
+  async tryEnableAtRestEncryption(userId: string): Promise<TryEnableAtRestEncryptionResult> {
     const existing = await this.getSettings(userId);
     if (existing?.atRestEncryptionEnabled) {
-      return false;
+      return { status: "enabled", changed: false };
     }
-    this.byUser.set(userId, {
-      atRestEncryptionEnabled: true,
-      updatedAt: new Date(),
-    });
-    return true;
+    await this.setAtRestEncryptionEnabled(userId, true);
+    const after = await this.getSettings(userId);
+    if (!after?.atRestEncryptionEnabled) {
+      return { status: "persist_failed" };
+    }
+    return { status: "enabled", changed: !existing?.atRestEncryptionEnabled };
   }
 }
 

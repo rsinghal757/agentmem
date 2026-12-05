@@ -81,7 +81,17 @@ export function refreshVaultLockEpochConsumers(): void {
   }
 }
 
-/** Local tab: bump epoch and publish so other tabs remount (unlock / local remount). */
+/** Local tab: bump epoch in-process after unlock (no localStorage — peers must not remount). */
+export function bumpVaultLockEpochForLocalUnlockRemount(): number {
+  lockEpoch += 1;
+  schedulePurgeDecryptedVaultCaches();
+  for (const listener of listeners) {
+    listener(lockEpoch);
+  }
+  return lockEpoch;
+}
+
+/** Test/helper: bump epoch and publish to localStorage (simulates cross-tab lock invalidation). */
 export function bumpVaultLockEpochForLocalRemount(): number {
   lockEpoch += 1;
   if (typeof globalThis.localStorage !== "undefined") {

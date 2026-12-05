@@ -168,34 +168,51 @@ describe("cross-tab vault session sync matrix", () => {
   });
 
   test.each([
-    { type: "lock" as const },
-    { type: "unlocked" as const },
-    { type: "rotation_completed" as const },
-    { type: "passphrase_changed" as const },
-    { type: "encryption_enabled" as const },
-    { type: "encryption_disabled" as const },
-  ])("epoch advances on peer $type", ({ type }) => {
+    { type: "lock" as const, expectEpochAdvance: true },
+    { type: "rotation_completed" as const, expectEpochAdvance: true },
+    { type: "passphrase_changed" as const, expectEpochAdvance: true },
+    { type: "encryption_enabled" as const, expectEpochAdvance: true },
+    { type: "encryption_disabled" as const, expectEpochAdvance: true },
+  ])("epoch advances on peer $type", ({ type, expectEpochAdvance }) => {
     const epochBefore = getVaultLockEpoch();
     applyVaultSessionSyncMessage(testVaultSessionSyncMessage(type));
-    expect(getVaultLockEpoch()).toBeGreaterThan(epochBefore);
+    if (expectEpochAdvance) {
+      expect(getVaultLockEpoch()).toBeGreaterThan(epochBefore);
+    } else {
+      expect(getVaultLockEpoch()).toBe(epochBefore);
+    }
   });
 
-  test("local unlock broadcast advances peer epoch", async () => {
+  test("peer unlocked does not advance lock epoch (avoid editor remount)", () => {
+    const epochBefore = getVaultLockEpoch();
+    applyVaultSessionSyncMessage(testVaultSessionSyncMessage("unlocked"));
+    expect(getVaultLockEpoch()).toBe(epochBefore);
+  });
+
+  test("unlock does not publish lock epoch to storage (peers adopt only real lock events)", async () => {
     const ls = installSharedLocalStorage();
     const tabA = new VaultKeySession(ls);
     const tabB = new VaultKeySession(ls);
     resetVaultKeySessionForTests(tabB);
     await tabA.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
-    const epochBefore = getVaultLockEpoch();
-    await tabB.unlock("pw");
-    const raw = ls.getItem("0xmem.vault.session-sync");
-    expect(raw).not.toBeNull();
-    const parsed = JSON.parse(raw!) as ReturnType<typeof testVaultSessionSyncMessage>;
+    tabB.lock();
+    const epochAfterLock = getVaultLockEpoch();
+    const storageEpochAfterLock = ls.getItem("0xmem.vault.lock-epoch");
+
+    await tabA.unlock("pw");
+    expect(getVaultLockEpoch()).toBeGreaterThan(epochAfterLock);
+    expect(ls.getItem("0xmem.vault.lock-epoch")).toBe(storageEpochAfterLock);
+
+    const parsed = JSON.parse(ls.getItem("0xmem.vault.session-sync")!) as ReturnType<
+      typeof testVaultSessionSyncMessage
+    >;
+    const epochOnPeer = getVaultLockEpoch();
     applyVaultSessionSyncMessage({
       ...parsed,
       tabId: "simulated-peer-tab",
       id: `sim-${parsed.id}`,
     });
-    expect(getVaultLockEpoch()).toBeGreaterThan(epochBefore);
+    expect(getVaultLockEpoch()).toBe(epochOnPeer);
+    expect(tabB.getUnlocked()).toBeNull();
   });
 });

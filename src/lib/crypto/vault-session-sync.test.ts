@@ -128,6 +128,20 @@ describe("vault session cross-tab sync", () => {
     expect(tabA.getUnlocked()).not.toBeNull();
   });
 
+  test("peer unlocked does not bump lock epoch while this tab stays locked", async () => {
+    const { ls } = sharedLocalStorage();
+    const tabB = new VaultKeySession(ls);
+    resetVaultKeySessionForTests(tabB);
+    await tabB.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
+    tabB.lock();
+    expect(tabB.getUnlocked()).toBeNull();
+
+    const epochBefore = getVaultLockEpoch();
+    applyVaultSessionSyncMessage(testVaultSessionSyncMessage("unlocked", "foreign-unlock-tab"));
+    expect(getVaultLockEpoch()).toBe(epochBefore);
+    expect(tabB.getUnlocked()).toBeNull();
+  });
+
   test("peer lock applies once without ping-pong epoch writes", async () => {
     const { ls } = sharedLocalStorage();
     const tabA = new VaultKeySession(ls);
