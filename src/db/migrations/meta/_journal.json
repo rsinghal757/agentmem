@@ -50,6 +50,13 @@
       "when": 1773274068548,
       "tag": "0006_note_identity_and_revisions",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1773275068548,
+      "tag": "0008_user_agent_settings",
+      "breakpoints": true
     }
   ]
 }

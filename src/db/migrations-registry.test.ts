@@ -4,6 +4,7 @@ import path from "node:path";
 import { resolveMigrationsFolder } from "./migrations-folder";
 import { ensureNostrIdentityTables } from "./nostr-identity-tables";
 import { ensureVaultNoteIdentityAndRevisionsTables } from "./vault-note-identity-tables";
+import { ensureUserAgentSettingsTable } from "./user-agent-settings-table";
 
 describe("drizzle migrations registry", () => {
   const migrationsFolder = resolveMigrationsFolder();
@@ -20,6 +21,23 @@ describe("drizzle migrations registry", () => {
     expect(
       journal.entries.some((entry) => entry.tag === "0003_user_inference_settings"),
     ).toBe(true);
+  });
+
+  test("journal registers agent settings as migration 0008 after dev chain", () => {
+    const journal = readJournal();
+    const agentEntry = journal.entries.find(
+      (entry) => entry.tag === "0008_user_agent_settings",
+    );
+    expect(agentEntry).toBeDefined();
+    expect(agentEntry?.idx).toBe(7);
+    expect(
+      journal.entries.map((entry) => entry.idx),
+    ).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    const noteEntry = journal.entries.find(
+      (entry) => entry.tag === "0006_note_identity_and_revisions",
+    );
+    expect(noteEntry?.idx).toBe(6);
+    expect(noteEntry!.idx).toBeLessThan(agentEntry!.idx);
   });
 
   test("journal registers nostr identity tables as migration 0004", () => {
@@ -93,6 +111,16 @@ describe("drizzle migrations registry", () => {
       },
     });
     expect(executeCount).toBe(11);
+  });
+
+  test("ensureUserAgentSettingsTable mirrors migration 0008 idempotently", async () => {
+    let executeCalls = 0;
+    await ensureUserAgentSettingsTable({
+      execute: async () => {
+        executeCalls += 1;
+      },
+    });
+    expect(executeCalls).toBe(1);
   });
 
   test("ensureNostrIdentityTables runs post-migrate DDL for links and challenges", async () => {

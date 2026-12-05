@@ -1,9 +1,32 @@
 import type { VaultStorage } from "@/types/vault";
+import type {
+  AgentContextDisclosure,
+  AgentPermissionPolicy,
+} from "@/types/agent-permissions";
 import { getVaultStorage } from "../vault/storage";
+import { resolveCoreContextForAgent } from "./context-disclosure";
+import {
+  DEFAULT_AGENT_CONTEXT_DISCLOSURE,
+  DEFAULT_AGENT_PERMISSION_POLICY,
+} from "./permissions/defaults";
 
 export interface BuildVaultSystemPromptOptions {
   /** When set, skips storage reads (local vault sends _core.md from the browser). */
   coreContextOverride?: string;
+  contextDisclosure?: AgentContextDisclosure;
+  permissionPolicy?: AgentPermissionPolicy;
+}
+
+export function formatCoreVaultContextSection(
+  resolution: ReturnType<typeof resolveCoreContextForAgent>,
+): string {
+  if (resolution.text.trim().length > 0) {
+    return resolution.text;
+  }
+  if (resolution.suppressedByPolicy) {
+    return "Personal core memory is excluded from this session per your agent permissions.";
+  }
+  return "No _core.md context exists yet. Create it when you learn durable facts or preferences about the user.";
 }
 
 /** Build agent instructions using the user's own markdown vault as context. */
@@ -12,10 +35,20 @@ export async function buildVaultSystemPrompt(
   storage: VaultStorage = getVaultStorage(),
   options?: BuildVaultSystemPromptOptions,
 ): Promise<string> {
-  const coreContext =
+  const disclosure =
+    options?.contextDisclosure ?? DEFAULT_AGENT_CONTEXT_DISCLOSURE;
+  const permissionPolicy =
+    options?.permissionPolicy ?? DEFAULT_AGENT_PERMISSION_POLICY;
+  const coreFromVault =
     options?.coreContextOverride !== undefined
       ? options.coreContextOverride
       : (await storage.read(userId, "_core.md")) || "";
+  const coreResolution = resolveCoreContextForAgent(
+    disclosure,
+    coreFromVault,
+    permissionPolicy,
+  );
+  const coreContext = formatCoreVaultContextSection(coreResolution);
   const today = new Date().toISOString().split("T")[0];
   const timestamp = new Date().toISOString();
 
@@ -67,7 +100,7 @@ Content here...
 \`\`\`
 
 ## Core Vault Context
-${coreContext || "No _core.md context exists yet. Create it when you learn durable facts or preferences about the user."}
+${coreContext}
 
 ## Important Guidelines
 - Search before creating a note to avoid duplicates.

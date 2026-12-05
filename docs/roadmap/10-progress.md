@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-04 (PR 13 merged #67 → `dev` at `2e6fbdc`; PR 07 merged #63; PR 06 stable note IDs — `cursor/stable-note-ids-revisions-da45` → `dev`)
+**Last updated**: 2026-12-05 (PR #69 — restore chat vault mode after refresh; terminal tool errors on IDB failures)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -14,14 +14,14 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |-------|--------|-------|
 | 0 Research & architecture | **Done** | Merged #58 |
 | 1 Modular foundations | **In progress** | PR 02 merged (#59); PR 03 merged to `dev` (#61) |
-| 2 Local-first workspace | **In progress** | PR 04 merged (#60); PR 05 merged (#64); **PR 06 in review** — UUID `noteId`, revision store, graph stable ids |
+| 2 Local-first workspace | **In progress** | PR 04 merged (#60); PR 05 merged (#64); **PR 06 merged (#66)** — UUID `noteId`, revision store, graph stable ids |
 | 3 Nostr sync | **In progress** | PR 07 merged (#63) — signer abstraction, optional Clerk linking; migration `0004_nostr_identity` |
-| 4 Chutes inference | **In progress** | PR 12 merged (#62); migration `0003_user_inference_settings` |
-| 5 Local agent | **In progress** | PR 13 merged (#67) — client-side vault tool execution (`onToolCall`) |
+| 4 Chutes inference | **In progress** | PR 12 merged (#62) — Chutes provider, catalogue, consent, settings UI; migration `0003_user_inference_settings` |
+| 5 Local agent | **In progress** | PR 13 merged (#67); PR 14 — permissions, approvals, audit log, context disclosure (`0008_user_agent_settings`) |
 | 6 Product & migration | Not started | |
 | 7–8 Post-MVP | Not started | |
 
-## Baseline command results (2026-12-04, PR 06 branch after merge with `dev`)
+## Baseline command results (2026-12-05, PR #69 head `4894cdc`)
 
 Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 
@@ -29,10 +29,10 @@ Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 |---------|------|----------------|
 | `bun run typecheck` | 0 | Clean |
 | `bun run lint` | 0 | Clean |
-| `bun test` | 0 | See latest PR 06 verification (post-merge with PR 13) |
+| `bun test` | 0 | Agent permissions (policy sweep + path-scope matrix), revisions, vault tools, Nostr, inference, PWA |
 | `bun run build` | 0 | Pass |
 
-**Migration ordering on `dev`:** `0004_nostr_identity` (PR 07). PR 15 ([#65](https://github.com/rsinghal757/agentmem/pull/65)) reserves **`0005_vault_search_index`** and IndexedDB **v2** (`search_docs`). PR 06 uses **`0006_note_identity_and_revisions`** and IndexedDB **v3** (`revisions` + `noteId` backfill) with defensive store creation for coexistence.
+**Migration ordering on `dev`:** through `0004_nostr_identity`. PR 15 ([#65](https://github.com/rsinghal757/agentmem/pull/65)) reserves **`0005_vault_search_index`** and IndexedDB **v2** (`search_docs`). PR 06 uses **`0006_note_identity_and_revisions`** and IndexedDB **v3**. PR 14 adds **`0008_user_agent_settings`** (journal idx 6; **`0007` reserved for PR #68**).
 
 No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests.
 
@@ -72,15 +72,15 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 
 ## Next actions
 
-1. Land **PR 06** on `dev` (merged with PR 13 on `dev`).
+1. Land **PR 14** on `dev`: permissions & edit transparency (`14-permissions-and-edit-transparency.md`).
 2. Land **PR 15** (#65) — coordinate IndexedDB v2→v3 with PR 06 upgrade helpers.
-3. Continue PR 08 encryption per `00b-implementation-plan.md`; PR 14 permissions after PR 13.
+3. Continue PR 08 encryption per `00b-implementation-plan.md`.
 
 ## Open PRs
 
 | Branch | Title | Status |
 |--------|-------|--------|
-| `cursor/stable-note-ids-revisions-da45` | 0xMem PR 06: Stable note IDs and revision history | Open → `dev` |
+| `cursor/agent-permissions-pr14-4375` | 0xMem PR 14: Permissions and agent edit transparency | Open → `dev` |
 | `cursor/intelligent-local-retrieval-f8a5` | 0xMem PR 15: Intelligent local retrieval (#65) | Open → `dev` |
 
 ## Research notes (verified / unverified)

@@ -137,3 +137,10 @@ export const nostrLinkChallenges = pgTable("nostr_link_challenges", {
 });
 
 export type NostrLinkChallengeRow = typeof nostrLinkChallenges.$inferSelect;
+
+export const userAgentSettings = pgTable("user_agent_settings", {
+  userId: text("user_id").primaryKey(),
+  policyJson: text("policy_json").notNull().default("{}"),
+  contextDisclosureJson: text("context_disclosure_json").notNull().default("{}"),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});

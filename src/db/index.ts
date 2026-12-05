@@ -8,6 +8,7 @@ import { ensureUserInferenceSettingsTable } from "./user-inference-settings-tabl
 import { ensureNostrIdentityTables } from "./nostr-identity-tables";
 import { ensureVaultNotesSearchIndexSchema } from "@/lib/vault/database-search-schema";
 import { ensureVaultNoteIdentityAndRevisionsTables } from "./vault-note-identity-tables";
+import { ensureUserAgentSettingsTable } from "./user-agent-settings-table";
 
 const connectionString = process.env.DATABASE_URL;
 const shouldAutoMigrate = process.env.AUTO_DB_MIGRATE !== "false";
@@ -141,6 +142,7 @@ async function ensureSchemaTables(
   await ensureNostrIdentityTables(database);
   await ensureVaultNotesSearchIndexSchema(database);
   await ensureVaultNoteIdentityAndRevisionsTables(database);
+  await ensureUserAgentSettingsTable(database);
 }
 
 async function ensureMigrations(
@@ -158,6 +160,7 @@ async function ensureMigrations(
         await ensureNostrIdentityTables(database);
         await ensureVaultNotesSearchIndexSchema(database);
         await ensureVaultNoteIdentityAndRevisionsTables(database);
+        await ensureUserAgentSettingsTable(database);
       })
       .catch(async (error) => {
         const message =

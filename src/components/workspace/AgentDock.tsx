@@ -12,6 +12,7 @@ import {
   History,
   Loader2,
   Settings,
+  ShieldAlert,
   SquarePen,
   Trash2,
   X,
@@ -44,8 +45,54 @@ import {
   type InferenceGatePayload,
 } from "@/lib/inference/chat-consent";
 import { InferenceConsentPrompt } from "@/components/workspace/InferenceConsentPrompt";
-import { createClientVaultToolOnToolCall } from "@/lib/agent/client-vault-tool-handler";
+import {
+  createClientVaultToolOnToolCall,
+  executeApprovedLocalVaultTool,
+  type PendingWriteApproval,
+  pendingWriteApprovalStorageKey,
+} from "@/lib/agent/client-vault-tool-handler";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
+import { readClientAgentSettings } from "@/lib/agent/permissions/client-storage";
+import { collectNotePathsUsedSinceLastUserMessage } from "@/lib/agent/collect-notes-used-from-messages";
+import { reconstructPendingWriteApprovalsFromMessages } from "@/lib/agent/reconstruct-pending-write-approvals";
+import { enrichMessagePartsWithToolOrigins } from "@/lib/agent/enrich-tool-origins-for-persistence";
+import {
+  canExecutePendingWriteApproval,
+  canExecutePendingLocalToolApproval,
+  makeToolCallOrigin,
+  parseToolCallOrigin,
+  resolveApprovedMutationExecution,
+  stripToolCallOrigin,
+  withToolCallOrigin,
+} from "@/lib/agent/tool-call-origin";
+import { useAgentSettings } from "@/hooks/useAgentSettings";
+import {
+  resolveLiveAgentSettings,
+  resolveSettingsForAgentRequest,
+} from "@/lib/agent/permissions/agent-settings-live";
+import { resolveCoreContextForAgent } from "@/lib/agent/context-disclosure";
+import {
+  collectApprovedVaultToolsAwaitingOutput,
+  collectDeniedVaultToolsAwaitingOutput,
+} from "@/lib/agent/local-tool-approval";
+import { AgentLocalWriteApproval } from "@/components/workspace/AgentLocalWriteApproval";
+import { AgentLocalToolApproval } from "@/components/workspace/AgentLocalToolApproval";
+import {
+  pendingLocalToolApprovalStorageKey,
+  type PendingLocalToolApproval,
+} from "@/lib/agent/pending-local-tool-approval";
+import { reconstructPendingLocalToolApprovalsFromMessages } from "@/lib/agent/reconstruct-pending-local-tool-approvals";
+import {
+  customLocalApprovalApplies,
+  omitThreadPendingEntries,
+  reconcilePendingLocalToolApprovals,
+  reconcilePendingWriteApprovals,
+  resetToolCallExecutionClaims,
+  hasClaimedToolCallExecution,
+  tryClaimToolCallExecution,
+} from "@/lib/agent/approval-reconciliation";
+import { AgentNotesUsedStrip } from "@/components/workspace/AgentNotesUsedStrip";
+import { deriveChatRequestVaultMode } from "@/lib/agent/derive-chat-request-vault-mode";
 
 type ThreadSummary = {
   id: string;
@@ -71,10 +118,56 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   const [inferenceGate, setInferenceGate] = useState<InferenceGatePayload | null>(
     null,
   );
+  const { agentSettings } = useAgentSettings(userId);
+  const agentSettingsRef = useRef(agentSettings);
+  agentSettingsRef.current = agentSettings;
+  const [pendingWriteApprovals, setPendingWriteApprovals] = useState<
+    Record<string, PendingWriteApproval>
+  >({});
+  const [pendingLocalToolApprovals, setPendingLocalToolApprovals] = useState<
+    Record<string, PendingLocalToolApproval>
+  >({});
+  const executedApprovalToolCalls = useRef<Set<string>>(new Set());
+
+  const prunePendingApprovals = useCallback(
+    (threadMessages: UIMessage[], threadId: string) => {
+      setPendingWriteApprovals((current) =>
+        reconcilePendingWriteApprovals(current, threadMessages, threadId),
+      );
+      setPendingLocalToolApprovals((current) =>
+        reconcilePendingLocalToolApprovals(current, threadMessages, threadId),
+      );
+    },
+    [],
+  );
   const setInferenceGateRef = useRef(setInferenceGate);
   setInferenceGateRef.current = setInferenceGate;
 
-  const activeChatVaultModeRef = useRef<VaultPersistenceMode>("hosted");
+  const activeChatVaultModeRef = useRef<VaultPersistenceMode>(vaultMode);
+  const activeChatSessionRef = useRef(
+    makeToolCallOrigin(vaultMode, userId, vaultCacheKey),
+  );
+
+  const syncActiveChatRequestVaultMode = useCallback(
+    (approvalId?: string) => {
+      const derived = deriveChatRequestVaultMode(messagesRef.current, {
+        uiVaultMode: vaultMode,
+        pendingWriteApprovals,
+        pendingLocalToolApprovals,
+        approvalId,
+      });
+      activeChatVaultModeRef.current = derived;
+      activeChatSessionRef.current = makeToolCallOrigin(
+        derived,
+        userId,
+        vaultCacheKey,
+      );
+    },
+    [vaultMode, userId, vaultCacheKey, pendingWriteApprovals, pendingLocalToolApprovals],
+  );
+  const toolCallOriginsRef = useRef(
+    new Map<string, import("@/lib/agent/tool-call-origin").AgentToolCallOrigin>(),
+  );
 
   const transport = useMemo(
     () =>
@@ -83,10 +176,25 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         prepareSendMessagesRequest: async ({ messages: outgoingMessages, body }) => {
           const modeForRequest = vaultMode;
           activeChatVaultModeRef.current = modeForRequest;
+          activeChatSessionRef.current = makeToolCallOrigin(
+            modeForRequest,
+            userId,
+            vaultCacheKey,
+          );
+          const settingsForRequest = resolveSettingsForAgentRequest(
+            userId,
+            modeForRequest,
+            agentSettingsRef.current,
+          );
           let localVaultContext: string | undefined;
           if (modeForRequest === "local" && userId) {
-            localVaultContext =
+            const coreRaw =
               (await getClientVaultStorage().read(userId, "_core.md")) || "";
+            localVaultContext = resolveCoreContextForAgent(
+              settingsForRequest.contextDisclosure,
+              coreRaw,
+              settingsForRequest.policy,
+            ).text;
           }
           const { readVaultRetrievalSettings } = await import(
             "@/lib/vault/retrieval/settings"
@@ -98,6 +206,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
               threadId: activeThreadId,
               vaultMode: modeForRequest,
               localVaultContext,
+              agentSettings: settingsForRequest,
               localEmbeddingsEnabled: retrieval.localEmbeddingsEnabled,
               baseBody: body,
             }),
@@ -137,17 +246,70 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     | null
   >(null);
 
+  const messagesRef = useRef<UIMessage[]>([]);
+
   const onLocalVaultToolCall = useMemo(
     () =>
       createClientVaultToolOnToolCall({
         userId,
         vaultCacheKey,
+        threadId: activeThreadId,
         getRequestVaultMode: () => activeChatVaultModeRef.current,
+        getMessages: () => messagesRef.current,
+        getAgentSettings: () =>
+          resolveLiveAgentSettings(
+            userId,
+            activeChatVaultModeRef.current,
+            agentSettingsRef.current,
+          ),
+        onRegisterToolCallOrigin: (toolCallId, origin) => {
+          toolCallOriginsRef.current.set(toolCallId, origin);
+        },
+        onPendingWriteApproval: (update) => {
+          setPendingWriteApprovals((current) => {
+            if (update.kind === "clear") {
+              const key = pendingWriteApprovalStorageKey(
+                update.threadId,
+                update.toolCallId,
+              );
+              const { [key]: _removed, ...rest } = current;
+              return rest;
+            }
+            const key = pendingWriteApprovalStorageKey(
+              update.pending.threadId,
+              update.pending.toolCallId,
+            );
+            return {
+              ...current,
+              [key]: update.pending,
+            };
+          });
+        },
+        onPendingLocalToolApproval: (update) => {
+          setPendingLocalToolApprovals((current) => {
+            if (update.kind === "clear") {
+              const key = pendingLocalToolApprovalStorageKey(
+                update.threadId,
+                update.toolCallId,
+              );
+              const { [key]: _removed, ...rest } = current;
+              return rest;
+            }
+            const key = pendingLocalToolApprovalStorageKey(
+              update.pending.threadId,
+              update.pending.toolCallId,
+            );
+            return {
+              ...current,
+              [key]: update.pending,
+            };
+          });
+        },
         addToolOutput: (...args) => {
           void addToolOutputRef.current?.(...args);
         },
       }),
-    [userId, vaultCacheKey],
+    [userId, vaultCacheKey, activeThreadId],
   );
 
   const sendAutomaticallyWhen = useCallback(
@@ -159,18 +321,138 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     [],
   );
 
-  const { messages, setMessages, sendMessage, status, error, addToolOutput } =
-    useChat({
-      transport,
-      onToolCall: onLocalVaultToolCall,
-      sendAutomaticallyWhen,
-    });
+  const {
+    messages,
+    setMessages,
+    sendMessage,
+    status,
+    error,
+    addToolOutput,
+    addToolApprovalResponse,
+  } = useChat({
+    transport,
+    onToolCall: onLocalVaultToolCall,
+    sendAutomaticallyWhen,
+  });
 
   addToolOutputRef.current = addToolOutput;
+  messagesRef.current = messages;
 
   useEffect(() => {
     setAgentChatStreamActive(status === "streaming" || status === "submitted");
   }, [status]);
+
+  useEffect(() => {
+    prunePendingApprovals(messages, activeThreadId);
+  }, [messages, activeThreadId, prunePendingApprovals]);
+
+  useEffect(() => {
+    if (!userId) {
+      return;
+    }
+    const currentSession = makeToolCallOrigin(vaultMode, userId, vaultCacheKey);
+    for (const invocation of collectApprovedVaultToolsAwaitingOutput(messages)) {
+      if (
+        executedApprovalToolCalls.current.has(invocation.toolCallId) ||
+        hasClaimedToolCallExecution(invocation.toolCallId)
+      ) {
+        continue;
+      }
+      const origin =
+        parseToolCallOrigin(invocation.input) ??
+        toolCallOriginsRef.current.get(invocation.toolCallId) ??
+        null;
+      const resolution = resolveApprovedMutationExecution({
+        origin,
+        current: currentSession,
+        toolName: invocation.toolName,
+      });
+      if (resolution.action === "wait_hosted") {
+        continue;
+      }
+      if (resolution.action === "refuse") {
+        if (!tryClaimToolCallExecution(invocation.toolCallId)) {
+          continue;
+        }
+        void addToolOutput({
+          state: "output-error",
+          tool: invocation.toolName,
+          toolCallId: invocation.toolCallId,
+          errorText: resolution.reason,
+        });
+        continue;
+      }
+      const liveSettings = resolveLiveAgentSettings(
+        userId,
+        vaultMode,
+        agentSettingsRef.current,
+      );
+      void executeApprovedLocalVaultTool({
+        userId,
+        vaultCacheKey,
+        threadId: activeThreadId,
+        toolCallId: invocation.toolCallId,
+        toolName: invocation.toolName,
+        input: stripToolCallOrigin(invocation.input),
+        permissionPolicy: liveSettings.policy,
+        contextDisclosure: liveSettings.contextDisclosure,
+        addToolOutput: (opts) => {
+          void addToolOutput(opts);
+        },
+      });
+    }
+  }, [
+    messages,
+    userId,
+    vaultMode,
+    vaultCacheKey,
+    activeThreadId,
+    addToolOutput,
+  ]);
+
+  useEffect(() => {
+    if (status !== "streaming" && status !== "submitted") {
+      return;
+    }
+    const session = activeChatSessionRef.current;
+    for (const message of messages) {
+      if (message.role !== "assistant") {
+        continue;
+      }
+      for (const part of message.parts) {
+        if (part.type.startsWith("tool-") && "toolCallId" in part) {
+          const toolCallId = part.toolCallId as string;
+          if (
+            !parseToolCallOrigin(
+              "input" in part ? (part.input as unknown) : null,
+            ) &&
+            !toolCallOriginsRef.current.has(toolCallId)
+          ) {
+            toolCallOriginsRef.current.set(toolCallId, session);
+          }
+        }
+      }
+    }
+  }, [messages, status]);
+
+  useEffect(() => {
+    if (!userId || vaultMode !== "local") {
+      return;
+    }
+    const denied = collectDeniedVaultToolsAwaitingOutput(messages);
+    for (const invocation of denied) {
+      if (executedApprovalToolCalls.current.has(`deny:${invocation.toolCallId}`)) {
+        continue;
+      }
+      executedApprovalToolCalls.current.add(`deny:${invocation.toolCallId}`);
+      void addToolOutput({
+        state: "output-error",
+        tool: invocation.toolName,
+        toolCallId: invocation.toolCallId,
+        errorText: "Denied by user",
+      });
+    }
+  }, [messages, userId, vaultMode, addToolOutput]);
 
   const streamRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -231,6 +513,78 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             getHistoryMessageSignature(message),
           ]),
         );
+        if (userId && vaultMode === "local") {
+          const settings = resolveSettingsForAgentRequest(
+            userId,
+            vaultMode,
+            agentSettingsRef.current,
+          );
+          const storage = getClientVaultStorage();
+          const restoredWrites =
+            await reconstructPendingWriteApprovalsFromMessages({
+              messages: loadedMessages,
+              threadId,
+              userId,
+              policy: settings.policy,
+              storage,
+            });
+          const restoredTools =
+            await reconstructPendingLocalToolApprovalsFromMessages({
+              messages: loadedMessages,
+              threadId,
+              userId,
+              policy: settings.policy,
+              storage,
+            });
+          setPendingWriteApprovals((current) => ({
+            ...omitThreadPendingEntries(current, threadId),
+            ...Object.fromEntries(
+              restoredWrites.map((pending) => [
+                pendingWriteApprovalStorageKey(pending.threadId, pending.toolCallId),
+                pending,
+              ]),
+            ),
+          }));
+          setPendingLocalToolApprovals((current) => ({
+            ...omitThreadPendingEntries(current, threadId),
+            ...Object.fromEntries(
+              restoredTools.map((pending) => [
+                pendingLocalToolApprovalStorageKey(
+                  pending.threadId,
+                  pending.toolCallId,
+                ),
+                pending,
+              ]),
+            ),
+          }));
+          const derivedAfterRestore = deriveChatRequestVaultMode(loadedMessages, {
+            uiVaultMode: vaultMode,
+            pendingWriteApprovals: Object.fromEntries(
+              restoredWrites.map((pending) => [
+                pendingWriteApprovalStorageKey(pending.threadId, pending.toolCallId),
+                pending,
+              ]),
+            ),
+            pendingLocalToolApprovals: Object.fromEntries(
+              restoredTools.map((pending) => [
+                pendingLocalToolApprovalStorageKey(
+                  pending.threadId,
+                  pending.toolCallId,
+                ),
+                pending,
+              ]),
+            ),
+          });
+          activeChatVaultModeRef.current = derivedAfterRestore;
+          activeChatSessionRef.current = makeToolCallOrigin(
+            derivedAfterRestore,
+            userId,
+            vaultCacheKey,
+          );
+        } else {
+          setPendingWriteApprovals({});
+          setPendingLocalToolApprovals({});
+        }
       } catch (e) {
         console.error("Failed to load chat history:", e);
         setMessages([]);
@@ -239,7 +593,12 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         setIsLoadingHistory(false);
       }
     },
-    [setMessages],
+    [setMessages, userId, vaultMode],
+  );
+
+  const notesUsedPaths = useMemo(
+    () => collectNotePathsUsedSinceLastUserMessage(messages),
+    [messages],
   );
 
   useEffect(() => {
@@ -306,7 +665,13 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   useEffect(() => {
     if (isLoadingHistory) return;
 
-    const unsaved = collectUnsavedHistoryMessages(messages, persistedSnapshots.current);
+    const enrichedForPersistence = messages.map((message) =>
+      enrichMessagePartsWithToolOrigins(message, toolCallOriginsRef.current),
+    );
+    const unsaved = collectUnsavedHistoryMessages(
+      enrichedForPersistence,
+      persistedSnapshots.current,
+    );
     if (unsaved.length === 0) return;
 
     fetch("/api/chat/history", {
@@ -336,12 +701,28 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
   }, [messages]);
 
+  useEffect(() => {
+    if (isLoadingHistory) {
+      return;
+    }
+    syncActiveChatRequestVaultMode();
+  }, [isLoadingHistory, messages, syncActiveChatRequestVaultMode]);
+
   async function clearThread() {
-    await fetch(`/api/chat/history?threadId=${encodeURIComponent(activeThreadId)}`, {
+    const threadId = activeThreadId;
+    await fetch(`/api/chat/history?threadId=${encodeURIComponent(threadId)}`, {
       method: "DELETE",
     });
     setMessages([]);
     persistedSnapshots.current = new Map();
+    setPendingWriteApprovals((current) =>
+      omitThreadPendingEntries(current, threadId),
+    );
+    setPendingLocalToolApprovals((current) =>
+      omitThreadPendingEntries(current, threadId),
+    );
+    resetToolCallExecutionClaims();
+    executedApprovalToolCalls.current.clear();
     await loadThreads();
   }
 
@@ -372,6 +753,29 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   const activeThread = threads.find((thread) => thread.id === activeThreadId);
   const canSend = input.trim().length > 0 && !isLoading;
 
+  const handleToolApprove = useCallback(
+    (approvalId: string) => {
+      syncActiveChatRequestVaultMode(approvalId);
+      void addToolApprovalResponse({ id: approvalId, approved: true });
+    },
+    [addToolApprovalResponse, syncActiveChatRequestVaultMode],
+  );
+
+  const handleToolDeny = useCallback(
+    (approvalId: string) => {
+      syncActiveChatRequestVaultMode(approvalId);
+      void addToolApprovalResponse({
+        id: approvalId,
+        approved: false,
+        reason: "Denied by user",
+      });
+    },
+    [addToolApprovalResponse, syncActiveChatRequestVaultMode],
+  );
+
+  const showNotesUsed =
+    agentSettings.contextDisclosure.showNotesUsedInTurn && notesUsedPaths.length > 0;
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
       <header className="flex h-[var(--topbar-height)] shrink-0 items-center gap-2 border-b border-border px-2.5">
@@ -383,6 +787,15 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             {activeThread?.title || "New conversation"}
           </div>
         </div>
+
+        <Link
+          href="/settings/agent"
+          className="sq-control focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
+          aria-label="Agent permissions"
+          title="Agent permissions"
+        >
+          <ShieldAlert className="h-4 w-4" strokeWidth={1.5} />
+        </Link>
 
         <Link
           href="/settings/inference"
@@ -436,6 +849,8 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           {LOCAL_VAULT_AGENT_NOTICE}
         </p>
       ) : null}
+
+      {showNotesUsed ? <AgentNotesUsedStrip paths={notesUsedPaths} /> : null}
 
       {isHistoryOpen ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
@@ -519,8 +934,223 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             </div>
           ) : (
             <div className="flex flex-col pb-2">
+              {Object.values(pendingWriteApprovals)
+                .filter(
+                  (pending) =>
+                    pending.threadId === activeThreadId &&
+                    customLocalApprovalApplies(messages, pending.toolCallId),
+                )
+                .map((pending) => (
+                <AgentLocalWriteApproval
+                  key={pendingWriteApprovalStorageKey(
+                    pending.threadId,
+                    pending.toolCallId,
+                  )}
+                  pending={pending}
+                  vaultSession={{
+                    vaultMode,
+                    userId: userId ?? "",
+                    vaultCacheKey,
+                  }}
+                  onDeny={() => {
+                    void addToolOutput({
+                      state: "output-error",
+                      tool: "vault_write",
+                      toolCallId: pending.toolCallId,
+                      errorText: "Overwrite denied by user",
+                    });
+                    setPendingWriteApprovals((current) => {
+                      const key = pendingWriteApprovalStorageKey(
+                        pending.threadId,
+                        pending.toolCallId,
+                      );
+                      const { [key]: _removed, ...rest } = current;
+                      return rest;
+                    });
+                  }}
+                  onApprove={() => {
+                    if (!userId) {
+                      return;
+                    }
+                    if (
+                      !customLocalApprovalApplies(messages, pending.toolCallId)
+                    ) {
+                      return;
+                    }
+                    const vaultSession = {
+                      vaultMode,
+                      userId,
+                      vaultCacheKey,
+                    };
+                    const execCheck = canExecutePendingWriteApproval(
+                      pending,
+                      vaultSession,
+                    );
+                    if (!execCheck.ok) {
+                      void addToolOutput({
+                        state: "output-error",
+                        tool: "vault_write",
+                        toolCallId: pending.toolCallId,
+                        errorText: execCheck.reason,
+                      });
+                      setPendingWriteApprovals((current) => {
+                        const key = pendingWriteApprovalStorageKey(
+                          pending.threadId,
+                          pending.toolCallId,
+                        );
+                        const { [key]: _removed, ...rest } = current;
+                        return rest;
+                      });
+                      return;
+                    }
+                    setPendingWriteApprovals((current) => {
+                      const key = pendingWriteApprovalStorageKey(
+                        pending.threadId,
+                        pending.toolCallId,
+                      );
+                      const { [key]: _removed, ...rest } = current;
+                      return rest;
+                    });
+                    const liveSettings = resolveLiveAgentSettings(
+                      userId,
+                      vaultMode,
+                      agentSettingsRef.current,
+                    );
+                    void executeApprovedLocalVaultTool({
+                      userId,
+                      vaultCacheKey,
+                      threadId: pending.threadId,
+                      toolCallId: pending.toolCallId,
+                      toolName: "vault_write",
+                      input: withToolCallOrigin(
+                        {
+                          path: pending.path,
+                          content: pending.nextContent,
+                          reason: pending.reason,
+                        },
+                        {
+                          vaultMode: pending.originVaultMode!,
+                          userId: pending.originUserId,
+                          vaultCacheKey: pending.originVaultCacheKey,
+                        },
+                      ),
+                      permissionPolicy: liveSettings.policy,
+                      contextDisclosure: liveSettings.contextDisclosure,
+                      addToolOutput: (opts) => {
+                        void addToolOutput(opts);
+                      },
+                    });
+                  }}
+                />
+              ))}
+              {Object.values(pendingLocalToolApprovals)
+                .filter(
+                  (pending) =>
+                    pending.threadId === activeThreadId &&
+                    customLocalApprovalApplies(messages, pending.toolCallId),
+                )
+                .map((pending) => (
+                  <AgentLocalToolApproval
+                    key={pendingLocalToolApprovalStorageKey(
+                      pending.threadId,
+                      pending.toolCallId,
+                    )}
+                    pending={pending}
+                    vaultSession={{
+                      vaultMode,
+                      userId: userId ?? "",
+                      vaultCacheKey,
+                    }}
+                    onDeny={() => {
+                      void addToolOutput({
+                        state: "output-error",
+                        tool: pending.toolName,
+                        toolCallId: pending.toolCallId,
+                        errorText: "Denied by user",
+                      });
+                      setPendingLocalToolApprovals((current) => {
+                        const key = pendingLocalToolApprovalStorageKey(
+                          pending.threadId,
+                          pending.toolCallId,
+                        );
+                        const { [key]: _removed, ...rest } = current;
+                        return rest;
+                      });
+                    }}
+                    onApprove={() => {
+                      if (!userId) {
+                        return;
+                      }
+                      if (
+                        !customLocalApprovalApplies(
+                          messages,
+                          pending.toolCallId,
+                        )
+                      ) {
+                        return;
+                      }
+                      const vaultSession = {
+                        vaultMode,
+                        userId,
+                        vaultCacheKey,
+                      };
+                      const execCheck = canExecutePendingLocalToolApproval(
+                        pending,
+                        vaultSession,
+                      );
+                      if (!execCheck.ok) {
+                        void addToolOutput({
+                          state: "output-error",
+                          tool: pending.toolName,
+                          toolCallId: pending.toolCallId,
+                          errorText: execCheck.reason,
+                        });
+                        setPendingLocalToolApprovals((current) => {
+                          const key = pendingLocalToolApprovalStorageKey(
+                            pending.threadId,
+                            pending.toolCallId,
+                          );
+                          const { [key]: _removed, ...rest } = current;
+                          return rest;
+                        });
+                        return;
+                      }
+                      setPendingLocalToolApprovals((current) => {
+                        const key = pendingLocalToolApprovalStorageKey(
+                          pending.threadId,
+                          pending.toolCallId,
+                        );
+                        const { [key]: _removed, ...rest } = current;
+                        return rest;
+                      });
+                      const liveSettings = resolveLiveAgentSettings(
+                        userId,
+                        vaultMode,
+                        agentSettingsRef.current,
+                      );
+                      void executeApprovedLocalVaultTool({
+                        userId,
+                        vaultCacheKey,
+                        threadId: pending.threadId,
+                        toolCallId: pending.toolCallId,
+                        toolName: pending.toolName,
+                        input: pending.input,
+                        permissionPolicy: liveSettings.policy,
+                        contextDisclosure: liveSettings.contextDisclosure,
+                        addToolOutput: (opts) => {
+                          void addToolOutput(opts);
+                        },
+                      });
+                    }}
+                  />
+                ))}
               {messages.map((message) => (
-                <Message key={message.id} message={message} />
+                <Message
+                  key={message.id}
+                  message={message}
+                  onToolApprove={handleToolApprove}
+                  onToolDeny={handleToolDeny}
+                />
               ))}
               {isLoading && messages[messages.length - 1]?.role === "user" ? (
                 <div className="flex items-center gap-2 py-2 text-[12px] text-[var(--text-faint)]">

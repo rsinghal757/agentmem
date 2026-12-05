@@ -1,22 +1,13 @@
 "use client";
 
-import {
-  lastAssistantMessageIsCompleteWithToolCalls,
-  type UIMessage,
-} from "ai";
+import type { UIMessage } from "ai";
 import type { VaultPersistenceMode } from "@/lib/vault/client/mode";
-import { isClientAgentStepBudgetExceeded } from "./agent-step-budget-client";
+import { shouldAutoSubmitAgentContinuation } from "./agent-chat-continuation";
 
-/** Whether the chat should auto-submit after client tool outputs (local mode only). */
+/** Whether the chat should auto-submit after approvals or client tool outputs. */
 export function shouldAutoSubmitLocalToolContinuation(
   requestVaultMode: VaultPersistenceMode,
   messages: UIMessage[],
 ): boolean {
-  if (requestVaultMode !== "local") {
-    return false;
-  }
-  if (isClientAgentStepBudgetExceeded(messages)) {
-    return false;
-  }
-  return lastAssistantMessageIsCompleteWithToolCalls({ messages });
+  return shouldAutoSubmitAgentContinuation(requestVaultMode, messages);
 }
