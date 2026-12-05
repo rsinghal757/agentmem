@@ -11,7 +11,6 @@ import {
   type RelaySettingsV1,
 } from "@/lib/nostr/relay/relay-settings";
 import { flushRelayOutboxNow } from "@/lib/nostr/sync/sync-coordinator";
-import { ensureClientRelaySyncLifecycle } from "@/lib/vault/client/relay-sync-lifecycle";
 import { getNostrSigner } from "@/lib/nostr/signer";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
@@ -49,11 +48,6 @@ export function NostrRelaySettings() {
   useEffect(() => {
     void syncFromHosted();
   }, [syncFromHosted]);
-
-  useEffect(() => {
-    if (!settings.syncEnabled) return;
-    return ensureClientRelaySyncLifecycle();
-  }, [settings.syncEnabled, settings.relayUrls.join("|")]);
 
   const save = async () => {
     setBusy(true);

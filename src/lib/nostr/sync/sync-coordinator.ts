@@ -20,7 +20,12 @@ import {
   flushDueOutbox,
   flushOutboxEntry,
 } from "./outbox-engine";
-import { decryptRevisionEvent, ingestRemoteRevision } from "./inbox-ingest";
+import {
+  backfillRelayOutboxAncestors,
+  enqueueMissingAncestorsForNote,
+} from "./ancestor-outbox-backfill";
+import { decryptRevisionEvent } from "./inbox-ingest";
+import { ingestRevisionBatch } from "./inbox-batch";
 import { scheduleOutboxRetryAfterBackoff } from "./outbox-retry-scheduler";
 import { computeNextBackoffMs } from "./outbox-types";
 
@@ -98,6 +103,37 @@ async function resolveRelayPublisher(
   return activePublisher;
 }
 
+export async function ensureSyncOutboxAncestors(input: {
+  userId: string;
+  storage: RevisionCapableVaultStorage;
+  settings: RelaySettingsV1;
+  outbox?: SyncOutboxStorage;
+  noteId?: string;
+}): Promise<void> {
+  if (!input.settings.syncEnabled || input.settings.relayUrls.length === 0) return;
+  const outbox = input.outbox ?? getSyncOutboxStorage();
+  const vaultId = await reconcileSyncVaultIdentity({ userId: input.userId, outbox });
+  if (!vaultId) return;
+  if (input.noteId) {
+    await enqueueMissingAncestorsForNote({
+      userId: input.userId,
+      noteId: input.noteId,
+      storage: input.storage,
+      outbox,
+      vaultId,
+      relayUrls: input.settings.relayUrls,
+    });
+    return;
+  }
+  await backfillRelayOutboxAncestors({
+    userId: input.userId,
+    storage: input.storage,
+    outbox,
+    vaultId,
+    relayUrls: input.settings.relayUrls,
+  });
+}
+
 export async function onRevisionCommittedForSync(input: {
   userId: string;
   revision: NoteRevision;
@@ -113,6 +149,17 @@ export async function onRevisionCommittedForSync(input: {
   const outbox = input.outbox ?? getSyncOutboxStorage(input.factory);
   const vaultId = await reconcileSyncVaultIdentity({ userId: input.userId, outbox });
   if (!vaultId) return;
+
+  if (input.storage) {
+    await enqueueMissingAncestorsForNote({
+      userId: input.userId,
+      noteId: input.revision.noteId,
+      storage: input.storage,
+      outbox,
+      vaultId,
+      relayUrls: input.settings.relayUrls,
+    });
+  }
 
   await enqueueRevisionOutbox({
     outbox,
@@ -157,6 +204,12 @@ export async function flushRelayOutboxNow(input: {
   const outbox = input.outbox ?? getSyncOutboxStorage();
   const vaultId = await reconcileSyncVaultIdentity({ userId: input.userId, outbox });
   if (!vaultId) throw new Error("vault_id_unavailable");
+  await ensureSyncOutboxAncestors({
+    userId: input.userId,
+    storage: input.storage,
+    settings: input.settings,
+    outbox,
+  });
   const pubkey = await input.signer.getPublicKey();
   const publisher = await resolveRelayPublisher(input.settings.relayUrls, input.signer);
   const results = await flushDueOutbox({
@@ -197,27 +250,24 @@ export async function pullRevisionsFromRelays(input: {
 
   const pubkey = await input.signer.getPublicKey();
   const publisher = await resolveRelayPublisher(input.settings.relayUrls, input.signer);
-  try {
-    const events = await publisher.queryEvents(input.settings.relayUrls, {
-      kinds: [OXMEM_KIND_REVISION],
-      authors: [pubkey],
-      since: input.since,
-    });
-    let ingested = 0;
-    for (const event of events) {
-      const revision = await decryptRevisionEvent({
+  const events = await publisher.queryEvents(input.settings.relayUrls, {
+    kinds: [OXMEM_KIND_REVISION],
+    authors: [pubkey],
+    since: input.since,
+  });
+  const revisions: NoteRevision[] = [];
+  for (const event of events) {
+    revisions.push(
+      await decryptRevisionEvent({
         signer: input.signer,
         authorPubkeyHex: pubkey,
         event,
         expectedVaultId: vaultId,
-      });
-      const result = await ingestRemoteRevision(input.storage, input.userId, revision);
-      if (result !== "duplicate") ingested += 1;
-    }
-    return ingested;
-  } finally {
-    // Query uses shared publisher; do not destroy here.
+      }),
+    );
   }
+  const counts = await ingestRevisionBatch(input.storage, input.userId, revisions);
+  return counts.applied + counts.stored;
 }
 
 export function readClientRelaySettings(

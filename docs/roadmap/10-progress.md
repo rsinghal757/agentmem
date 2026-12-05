@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR 09 merged with `dev` at `0a6984db`; migration `0010_user_nostr_relay_settings`, IDB v6 outbox)
+**Last updated**: 2026-12-05 (PR 09 Codex round 2: encrypted sync ingest, ancestor backfill, workspace lifecycle host)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
@@ -26,7 +26,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |---------|--------|
 | `bun run typecheck` | See PR #70 CI |
 | `bun run lint` | See PR #70 CI |
-| `CI=true bun test` | **681 pass**, 0 fail (155 files) |
+| `CI=true bun test` | **685 pass**, 0 fail (159 files) |
 | `bun run build` | See PR #70 CI |
 | `bunx drizzle-kit check` | See PR #70 CI |
 
@@ -37,6 +37,14 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | PR | Branch | Title |
 |----|--------|-------|
 | #70 | `cursor/pr-09-relay-communication-outbox-e9e1` | 0xMem PR 09: Relay sync & outbox |
+
+## PR 09 — Codex follow-ups (2026-12-05)
+
+- Encrypt inbound tombstones/orphans in `EncryptedVaultStorage` before IDB persist.
+- Ancestor outbox backfill (parent-first, idempotent) when sync becomes eligible.
+- Inbox ingest: resolve by `noteId`, move source removal, batch topological multi-pass, delete duplicate guard.
+- `RelaySyncLifecycleHost` in workspace shells (not settings-only).
+- Regression: `relay-sync-convergence.e2e.test.ts`, `encrypted-sync-tombstone.test.ts`, move/batch/ancestor tests.
 
 ## Next actions
 

@@ -280,6 +280,41 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       return;
     }
 
+    if (revision.operation === "move") {
+      const fromPathRaw = revision.meta?.fromPath;
+      if (typeof fromPathRaw === "string" && fromPathRaw.length > 0) {
+        const fromPath = normalizeVaultPath(fromPathRaw);
+        const source = await this.getRecordFromStore(notes, userId, fromPath);
+        if (source && source.noteId === revision.noteId) {
+          notes.delete(vaultStorageKey(userId, fromPath));
+          await this.searchIndex.remove(userId, fromPath);
+        }
+      }
+      const target = await this.getRecordFromStore(notes, userId, normalizedPath);
+      const record: VaultNoteRecord = {
+        key: vaultStorageKey(userId, normalizedPath),
+        userId,
+        path: normalizedPath,
+        content: revision.markdown,
+        noteId: revision.noteId,
+        currentRevisionId: revision.revisionId,
+        createdAt: target?.createdAt ?? timestamp,
+        updatedAt: timestamp,
+        deleted: false,
+      };
+      notes.put(record);
+      await this.putRevision(userId, revision, { notes, revisions });
+      await idbTransactionDone(tx);
+      await syncSearchAfterMutation(
+        this.searchIndex,
+        userId,
+        normalizedPath,
+        revision.markdown,
+        timestamp,
+      );
+      return;
+    }
+
     const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
     if (!existing || existing.deleted) {
       const record: VaultNoteRecord = {

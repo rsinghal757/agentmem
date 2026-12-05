@@ -1,5 +1,5 @@
 import type { Event } from "nostr-tools";
-import type { NoteRevision, RevisionCapableVaultStorage } from "@/types/vault";
+import type { NoteHead, NoteRevision, RevisionCapableVaultStorage } from "@/types/vault";
 import type { NostrSigner } from "@/types/nostr-signer";
 import { decryptOxmemPayload } from "@/lib/crypto/nip78-payload";
 import { validateInboundRevisionEvent, extractRevisionTags } from "@/lib/nostr/relay/event-validator";
@@ -57,22 +57,53 @@ export async function decryptRevisionEvent(input: {
   return payloadToNoteRevision(payload);
 }
 
-/**
- * Apply a remote revision when it extends the current head (linear). Otherwise store revision only.
- */
-type RevisionArchiveStorage = RevisionCapableVaultStorage & {
-  storeOrphanRevision?: (userId: string, revision: NoteRevision) => Promise<void>;
-};
+export async function resolveHeadForIngest(
+  storage: RevisionCapableVaultStorage,
+  userId: string,
+  revision: NoteRevision,
+): Promise<NoteHead | null> {
+  const byId = await storage.getNoteHeadById(userId, revision.noteId);
+  if (byId && !byId.deleted) return byId;
 
+  const byPath = await storage.getNoteHead(userId, revision.path);
+  if (byPath && !byPath.deleted && byPath.noteId === revision.noteId) return byPath;
+
+  const fromPath = revision.meta?.fromPath;
+  if (typeof fromPath === "string" && fromPath.length > 0) {
+    const fromHead = await storage.getNoteHead(userId, normalizeVaultPath(fromPath));
+    if (fromHead && !fromHead.deleted && fromHead.noteId === revision.noteId) return fromHead;
+  }
+  return byPath && !byPath.deleted ? byPath : null;
+}
+
+/** Apply a remote revision when it extends the current head (linear). Otherwise archive only. */
 export async function ingestRemoteRevision(
   storage: RevisionCapableVaultStorage,
   userId: string,
   revision: NoteRevision,
 ): Promise<"applied" | "stored" | "duplicate"> {
   const existing = await storage.getRevision(userId, revision.revisionId);
-  if (existing) return "duplicate";
+  if (existing) {
+    const head = await resolveHeadForIngest(storage, userId, revision);
+    if (head?.currentRevisionId === revision.revisionId) {
+      return "duplicate";
+    }
+    const graphHead = await storage.getNoteHeadById(userId, revision.noteId);
+    if (graphHead?.deleted && graphHead.currentRevisionId === revision.revisionId) {
+      return "duplicate";
+    }
+    if (
+      !head &&
+      revision.operation !== "create" &&
+      graphHead &&
+      !graphHead.deleted &&
+      graphHead.currentRevisionId === revision.revisionId
+    ) {
+      return "duplicate";
+    }
+  }
 
-  const currentHead = await storage.getNoteHead(userId, revision.path);
+  const currentHead = await resolveHeadForIngest(storage, userId, revision);
   const parents = revisionParentIds(currentHead);
   const parentsMatch =
     parents.length === revision.parentRevisionIds.length &&
@@ -83,7 +114,7 @@ export async function ingestRemoteRevision(
       await storage.applySyncedRevision(userId, revision);
       return "applied";
     }
-    await (storage as RevisionArchiveStorage).storeOrphanRevision?.(userId, revision);
+    await storage.storeOrphanRevision(userId, revision);
     return "stored";
   }
 
@@ -97,6 +128,6 @@ export async function ingestRemoteRevision(
     return "applied";
   }
 
-  await (storage as RevisionArchiveStorage).storeOrphanRevision?.(userId, revision);
+  await storage.storeOrphanRevision(userId, revision);
   return "stored";
 }

@@ -259,22 +259,12 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     });
   }
 
-  async applySyncedRevision(userId: string, revision: NoteRevision): Promise<void> {
-    const inner = this.revisionInner();
+  private async encryptRevisionForAtRest(
+    userId: string,
+    revision: NoteRevision,
+  ): Promise<NoteRevision> {
     if (!this.access.encryptionEnabled()) {
-      await inner.applySyncedRevision(userId, revision);
-      return;
-    }
-    if (revision.operation === "delete") {
-      await inner.applySyncedRevision(userId, revision);
-      await removeEncryptedSearchArtifacts(
-        this.volatileSearchIndex,
-        this.inner,
-        userId,
-        normalizeVaultPath(revision.path),
-      );
-      this.announceMutation(userId, [normalizeVaultPath(revision.path)]);
-      return;
+      return revision;
     }
     const { epoch } = this.cryptoGuard.begin();
     const session = this.access.getUnlockedSession();
@@ -290,7 +280,50 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       plaintext: revision.markdown,
     });
     this.cryptoGuard.assertEpochUnchanged(epoch);
-    await inner.applySyncedRevision(userId, { ...revision, markdown: envelope });
+    return { ...revision, markdown: envelope };
+  }
+
+  async storeOrphanRevision(userId: string, revision: NoteRevision): Promise<void> {
+    const inner = this.revisionInner();
+    const sealed = await this.encryptRevisionForAtRest(userId, revision);
+    await inner.storeOrphanRevision(userId, sealed);
+  }
+
+  async applySyncedRevision(userId: string, revision: NoteRevision): Promise<void> {
+    const inner = this.revisionInner();
+    if (!this.access.encryptionEnabled()) {
+      await inner.applySyncedRevision(userId, revision);
+      return;
+    }
+    const sealed = await this.encryptRevisionForAtRest(userId, revision);
+    await inner.applySyncedRevision(userId, sealed);
+    const normalizedPath = normalizeVaultPath(revision.path);
+    if (revision.operation === "delete") {
+      await removeEncryptedSearchArtifacts(
+        this.volatileSearchIndex,
+        this.inner,
+        userId,
+        normalizedPath,
+      );
+      const fromPath = revision.meta?.fromPath;
+      const paths = [normalizedPath];
+      if (typeof fromPath === "string" && fromPath.length > 0) {
+        paths.push(normalizeVaultPath(fromPath));
+      }
+      this.announceMutation(userId, paths);
+      return;
+    }
+    if (revision.operation === "move") {
+      const fromPath = revision.meta?.fromPath;
+      if (typeof fromPath === "string" && fromPath.length > 0) {
+        await removeEncryptedSearchArtifacts(
+          this.volatileSearchIndex,
+          this.inner,
+          userId,
+          normalizeVaultPath(fromPath),
+        );
+      }
+    }
     await syncVolatileEncryptedSearchDocument(
       this.volatileSearchIndex,
       this.inner,

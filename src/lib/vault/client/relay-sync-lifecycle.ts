@@ -4,6 +4,7 @@ import type { RevisionCapableVaultStorage } from "@/types/vault";
 import type { NostrSigner } from "@/types/nostr-signer";
 import { getNostrSigner } from "@/lib/nostr/signer";
 import {
+  ensureSyncOutboxAncestors,
   pullRevisionsFromRelays,
   readClientRelaySettings,
 } from "@/lib/nostr/sync/sync-coordinator";
@@ -28,6 +29,7 @@ async function runRelaySyncCycle(): Promise<void> {
       : { version: 1 as const, syncEnabled: false, relayUrls: [] };
   if (!settings.syncEnabled || settings.relayUrls.length === 0) return;
 
+  await ensureSyncOutboxAncestors({ userId, storage, settings });
   await runOutboxFlushLocked({ userId, signer, settings, storage });
   await pullRevisionsFromRelays({ userId, signer, settings, storage });
   await runOutboxFlushLocked({ userId, signer, settings, storage });
