@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR #69 — settings PATCH merge without Zod defaults; list descendant dirs; scope reachability matrix)
+**Last updated**: 2026-12-05 (PR #69 — restore chat vault mode after refresh; terminal tool errors on IDB failures)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -21,7 +21,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | 6 Product & migration | Not started | |
 | 7–8 Post-MVP | Not started | |
 
-## Baseline command results (2026-12-05, PR #69 head `aa8faa9`)
+## Baseline command results (2026-12-05, PR #69 head `4894cdc`)
 
 Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 
