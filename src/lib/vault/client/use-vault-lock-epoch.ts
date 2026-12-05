@@ -12,6 +12,10 @@ import {
   handleVaultSessionSyncStorageValue,
   VAULT_SESSION_SYNC_STORAGE_KEY,
 } from "@/lib/crypto/vault-session-sync";
+import {
+  handleVaultMutationSyncStorageValue,
+  VAULT_MUTATION_SYNC_STORAGE_KEY,
+} from "@/lib/crypto/vault-volatile-search-sync";
 
 /** Bumps when the vault session locks so SWR cache keys and editors remount. */
 export function useVaultLockEpoch(): number {
@@ -29,6 +33,9 @@ export function useVaultLockEpoch(): number {
       if (event.key === VAULT_SESSION_SYNC_STORAGE_KEY) {
         handleVaultSessionSyncStorageValue(event.newValue);
         apply(getVaultLockEpoch());
+      }
+      if (event.key === VAULT_MUTATION_SYNC_STORAGE_KEY) {
+        handleVaultMutationSyncStorageValue(event.newValue);
       }
     };
     globalThis.addEventListener(VAULT_SESSION_LOCKED_EVENT, onEvent);

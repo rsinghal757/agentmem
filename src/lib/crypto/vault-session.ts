@@ -46,8 +46,13 @@ export type UnlockedVaultSession = {
 /** In-memory vault key session (never persisted unwrapped). */
 export class VaultKeySession {
   private unlocked: UnlockedVaultSession | null = null;
+  private cryptoEpoch = 0;
 
   constructor(private readonly driver: VaultKeyStorageDriver | null) {}
+
+  getCryptoEpoch(): number {
+    return this.cryptoEpoch;
+  }
 
   isEncryptionEnabled(): boolean {
     if (!this.driver) return false;
@@ -91,6 +96,12 @@ export class VaultKeySession {
       entry.vaultKey.fill(0);
     }
     this.unlocked = null;
+    this.cryptoEpoch += 1;
+  }
+
+  private adoptUnlockedSession(session: UnlockedVaultSession): void {
+    this.unlocked = session;
+    this.cryptoEpoch += 1;
   }
 
   lock(): void {
@@ -125,12 +136,12 @@ export class VaultKeySession {
     clearVaultRotationArtifacts(this.driver);
     broadcastVaultSessionSync({ type: "encryption_enabled" });
     this.zeroUnlocked();
-    this.unlocked = {
+    this.adoptUnlockedSession({
       vaultKey: material.vaultKey,
       vaultId: material.vaultId,
       keyId: material.keyId,
       decryptKeyRing: [{ keyId: material.keyId, vaultKey: material.vaultKey }],
-    };
+    });
   }
 
   private async tryUnwrap(
@@ -194,7 +205,7 @@ export class VaultKeySession {
     options?: { rotationPassphrase?: string },
   ): Promise<void> {
     this.zeroUnlocked();
-    this.unlocked = await this.buildUnlockedFromPassphrase(passphrase, options);
+    this.adoptUnlockedSession(await this.buildUnlockedFromPassphrase(passphrase, options));
     broadcastVaultSessionSync({ type: "unlocked" });
     bumpVaultLockEpochForLocalRemount();
   }
@@ -283,7 +294,7 @@ export class VaultKeySession {
         { keyId: material.keyId, vaultKey: new Uint8Array(pendingKey) },
       ],
     };
-    this.unlocked = newSession;
+    this.adoptUnlockedSession(newSession);
     return {
       previousKeyId,
       newKeyId: material.keyId,

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
-import { EncryptedVaultStorage } from "./encrypted-vault-storage";
+import { EncryptedVaultStorage, buildVaultCryptoAccess } from "./encrypted-vault-storage";
 import { VaultKeySession, resetVaultKeySessionForTests } from "./vault-session";
 import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
@@ -39,10 +39,7 @@ function makeFixture(): Fixture {
   };
   const session = new VaultKeySession(ls);
   const inner = createTestIndexedDbVaultStorage(indexedDB);
-  const storage = new EncryptedVaultStorage(inner, {
-    encryptionEnabled: () => session.isEncryptionEnabled(),
-    getUnlockedSession: () => session.getUnlocked(),
-  });
+  const storage = new EncryptedVaultStorage(inner, buildVaultCryptoAccess(session));
   return { ls, session, inner, storage, expected: new Map() };
 }
 
@@ -124,12 +121,7 @@ describe("vault key lifecycle invariants", () => {
     const resumed = new VaultKeySession(f.ls);
     resetVaultKeySessionForTests(resumed);
     await resumed.unlock("pw", { rotationPassphrase: "pw2" });
-    setClientVaultStorage(
-      new EncryptedVaultStorage(f.inner, {
-        encryptionEnabled: () => resumed.isEncryptionEnabled(),
-        getUnlockedSession: () => resumed.getUnlocked(),
-      }),
-    );
+    setClientVaultStorage(new EncryptedVaultStorage(f.inner, buildVaultCryptoAccess(resumed)));
 
     await resumed.completeVaultKeyRotation("pw2");
     resumed.lock();

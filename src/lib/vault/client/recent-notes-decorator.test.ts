@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
-import { EncryptedVaultStorage } from "@/lib/crypto/encrypted-vault-storage";
+import { EncryptedVaultStorage, buildVaultCryptoAccess } from "@/lib/crypto/encrypted-vault-storage";
 import { VaultKeySession, resetVaultKeySessionForTests } from "@/lib/crypto/vault-session";
 import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
@@ -26,10 +26,7 @@ describe("listRecentVaultNotes with EncryptedVaultStorage", () => {
     resetVaultKeySessionForTests(session);
     inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
-    storage = new EncryptedVaultStorage(inner, {
-      encryptionEnabled: () => session.isEncryptionEnabled(),
-      getUnlockedSession: () => session.getUnlocked(),
-    });
+    storage = new EncryptedVaultStorage(inner, buildVaultCryptoAccess(session));
   });
 
   test("edited older note sorts first using IndexedDB updatedAt through decorator", async () => {

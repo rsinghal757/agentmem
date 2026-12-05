@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
-import { EncryptedVaultStorage } from "./encrypted-vault-storage";
+import { EncryptedVaultStorage, buildVaultCryptoAccess } from "./encrypted-vault-storage";
 import { VaultKeySession, resetVaultKeySessionForTests } from "./vault-session";
 import {
   VAULT_LOCK_EPOCH_STORAGE_KEY,
@@ -94,10 +94,7 @@ describe("vault session cross-tab sync", () => {
     const tabB = new VaultKeySession(ls);
     resetVaultKeySessionForTests(tabB);
 
-    const storageB = new EncryptedVaultStorage(inner, {
-      encryptionEnabled: () => tabB.isEncryptionEnabled(),
-      getUnlockedSession: () => tabB.getUnlocked(),
-    });
+    const storageB = new EncryptedVaultStorage(inner, buildVaultCryptoAccess(tabB));
 
     await tabB.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
     await storageB.write(userId, "secret.md", "plaintext-body");

@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR 08: atomic encrypted restore, volatile-only search index, cross-tab unlock UI on branch `cursor/pr-08-encryption-key-management-c47a`)
+**Last updated**: 2026-12-05 (PR 08: crypto epoch guards, cross-tab volatile search invalidation, client-only SWR purge on branch `cursor/pr-08-encryption-key-management-c47a`)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -29,7 +29,7 @@ Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 |---------|------|----------------|
 | `bun run typecheck` | 0 | Clean |
 | `bun run lint` | 0 | Clean |
-| `bun test` | 0 | 431 tests (PR 08 encryption at-rest matrices, restore atomicity, cross-tab session) |
+| `bun test` | 0 | **443** tests, **1153** expects, 106 files — crypto epoch race matrix, volatile search mutation sync, cache invalidation sweeps |
 | `bun run build` | 0 | Pass |
 
 **Migration ordering on `dev`:** `0004_nostr_identity` (PR 07); **`0006_note_identity_and_revisions`** (PR 06); **`0007_user_vault_encryption_settings`** (PR 08). PR 15 ([#65](https://github.com/rsinghal757/agentmem/pull/65)) reserves **`0005_vault_search_index`** and IndexedDB **v2** (`search_docs`). PR 06 uses IndexedDB **v3** (`revisions` + `noteId` backfill).

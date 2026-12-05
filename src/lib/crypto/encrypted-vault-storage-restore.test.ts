@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
-import { EncryptedVaultStorage } from "./encrypted-vault-storage";
+import { EncryptedVaultStorage, buildVaultCryptoAccess } from "./encrypted-vault-storage";
 import { dumpPersistedSearchIndexJson } from "./encrypted-vault-search";
 import { VaultKeySession, VaultLockedError, resetVaultKeySessionForTests } from "./vault-session";
 import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
@@ -37,10 +37,7 @@ describe("EncryptedVaultStorage restoreRevision", () => {
     resetVaultKeySessionForTests(session);
     inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
-    storage = new EncryptedVaultStorage(inner, {
-      encryptionEnabled: () => session.isEncryptionEnabled(),
-      getUnlockedSession: () => session.getUnlocked(),
-    });
+    storage = new EncryptedVaultStorage(inner, buildVaultCryptoAccess(session));
     await session.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
     await storage.prepareEncryptionAtRest(userId);
   });

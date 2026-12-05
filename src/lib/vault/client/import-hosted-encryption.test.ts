@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
-import { EncryptedVaultStorage } from "@/lib/crypto/encrypted-vault-storage";
+import { EncryptedVaultStorage, buildVaultCryptoAccess } from "@/lib/crypto/encrypted-vault-storage";
 import { VaultKeySession, resetVaultKeySessionForTests } from "@/lib/crypto/vault-session";
 import type { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
@@ -25,10 +25,7 @@ describe("importHostedVaultIntoLocal with encryption", () => {
     resetVaultKeySessionForTests(session);
     inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
-    local = new EncryptedVaultStorage(inner, {
-      encryptionEnabled: () => session.isEncryptionEnabled(),
-      getUnlockedSession: () => session.getUnlocked(),
-    });
+    local = new EncryptedVaultStorage(inner, buildVaultCryptoAccess(session));
   });
 
   test("imports decrypted markdown once when vault unlocked (not double envelope)", async () => {

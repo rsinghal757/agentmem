@@ -1,6 +1,5 @@
 "use client";
 
-import { useMemo } from "react";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { useVaultLockEpoch } from "./use-vault-lock-epoch";
 
@@ -8,5 +7,6 @@ import { useVaultLockEpoch } from "./use-vault-lock-epoch";
 export function useVaultSessionUnlocked(): boolean {
   const session = getVaultKeySession();
   const lockEpoch = useVaultLockEpoch();
-  return useMemo(() => session.isUnlocked(), [session, lockEpoch]);
+  void lockEpoch;
+  return session.isUnlocked();
 }
