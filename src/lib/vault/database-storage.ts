@@ -408,7 +408,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     return movedHead!;
   }
 
-  async applySyncedRevision(_userId: string, _revision: NoteRevision): Promise<void> {
+  async applySyncedRevision(_userId: string, _revision: NoteRevision): Promise<"applied" | "conflict"> {
     throw new Error("hosted_apply_synced_revision_not_supported");
   }
 

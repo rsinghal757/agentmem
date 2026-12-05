@@ -156,8 +156,8 @@ export async function ingestRemoteRevision(
   }
 
   if (revisionWouldApplyToHead(currentHead, revision)) {
-    await storage.applySyncedRevision(userId, revision);
-    return "applied";
+    const outcome = await storage.applySyncedRevision(userId, revision);
+    return outcome === "applied" ? "applied" : "stored";
   }
 
   await storage.storeOrphanRevision(userId, revision);

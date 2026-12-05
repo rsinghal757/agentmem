@@ -68,14 +68,15 @@ describe("relay sync convergence (encrypted)", () => {
 
     const outbox = createTestSyncOutboxStorage(indexedDB, `e2e-outbox-${randomUUID()}`);
     const relayUrls = ["ws://e2e"];
-    await backfillRelayOutboxAncestors({
+    const enqueued = await backfillRelayOutboxAncestors({
       userId: userA,
       storage: vaultA,
       outbox,
       vaultId: resolveVaultIdForSync(driver)!,
       relayUrls,
     });
-    const enqueued = await enqueueMissingAncestorsForNote({
+    expect(enqueued).toBeGreaterThan(0);
+    const again = await enqueueMissingAncestorsForNote({
       userId: userA,
       noteId: headMove!.noteId,
       storage: vaultA,
@@ -83,7 +84,7 @@ describe("relay sync convergence (encrypted)", () => {
       vaultId,
       relayUrls,
     });
-    expect(enqueued).toBeGreaterThan(0);
+    expect(again).toBe(0);
 
     const allRevs = await vaultA.listRevisions(userA, noteId);
     const createRev = allRevs.find((rev) => rev.operation === "create");

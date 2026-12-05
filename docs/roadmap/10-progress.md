@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR 09 Codex round 5: IDB abort, per-relay ledger, signer vault id)
+**Last updated**: 2026-12-05 (PR 09 Codex round 6: sync apply CAS, tombstone backfill)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
@@ -26,7 +26,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |---------|--------|
 | `bun run typecheck` | See PR #70 CI |
 | `bun run lint` | See PR #70 CI |
-| `CI=true bun test` | **700 pass**, 0 fail (168 files) |
+| `CI=true bun test` | **704 pass**, 0 fail (170 files) |
 | `bun run build` | See PR #70 CI |
 | `bunx drizzle-kit check` | See PR #70 CI |
 
@@ -50,6 +50,11 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 - Inbox batch: head advancement-only progress, duplicate skips re-archive, bounded passes.
 - Inbound path collisions archive to orphans (encrypted at rest); `applySyncedRevision` guards on IDB/memory.
 - Outbox retry / lifecycle flush re-read sync settings + relays at fire time via `relay-sync-context`.
+
+### Codex round 6 (sync CAS + tombstone backfill)
+
+- `applySyncedRevision` revalidates parent chain inside the read/write transaction; conflicts archive revision only (encrypted sealing before tx).
+- Relay ancestor backfill discovers note ids from revision-only history (deleted tombstones without live heads).
 
 ### Codex round 5 (IDB v7, signer vault id)
 

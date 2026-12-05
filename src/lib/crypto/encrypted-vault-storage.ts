@@ -289,14 +289,16 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     await inner.storeOrphanRevision(userId, sealed);
   }
 
-  async applySyncedRevision(userId: string, revision: NoteRevision): Promise<void> {
+  async applySyncedRevision(userId: string, revision: NoteRevision) {
     const inner = this.revisionInner();
     if (!this.access.encryptionEnabled()) {
-      await inner.applySyncedRevision(userId, revision);
-      return;
+      return inner.applySyncedRevision(userId, revision);
     }
     const sealed = await this.encryptRevisionForAtRest(userId, revision);
-    await inner.applySyncedRevision(userId, sealed);
+    const outcome = await inner.applySyncedRevision(userId, sealed);
+    if (outcome === "conflict") {
+      return outcome;
+    }
     const normalizedPath = normalizeVaultPath(revision.path);
     if (revision.operation === "delete") {
       await removeEncryptedSearchArtifacts(
@@ -311,7 +313,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
         paths.push(normalizeVaultPath(fromPath));
       }
       this.announceMutation(userId, paths);
-      return;
+      return outcome;
     }
     if (revision.operation === "move") {
       const fromPath = revision.meta?.fromPath;
@@ -333,6 +335,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       revision.timestamp,
     );
     this.announceMutation(userId, [normalizedPath]);
+    return outcome;
   }
 
   async delete(userId: string, filePath: string): Promise<void> {
@@ -465,6 +468,11 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
 
   async listRevisions(userId: string, noteId: string): Promise<NoteRevision[]> {
     const revisions = await this.revisionInner().listRevisions(userId, noteId);
+    return Promise.all(revisions.map((revision) => this.decryptRevisionBody(userId, revision)));
+  }
+
+  async listAllRevisionsForUser(userId: string): Promise<NoteRevision[]> {
+    const revisions = await this.revisionInner().listAllRevisionsForUser(userId);
     return Promise.all(revisions.map((revision) => this.decryptRevisionBody(userId, revision)));
   }
 

@@ -39,6 +39,21 @@ export async function enqueueMissingAncestorsForNote(input: {
   return enqueued;
 }
 
+/** Note ids with a live head and/or revision-only history (deleted tombstones). */
+export async function discoverNoteIdsForRelayBackfill(
+  storage: RevisionCapableVaultStorage,
+  userId: string,
+): Promise<string[]> {
+  const ids = new Set<string>();
+  for (const head of await storage.listNoteHeads(userId)) {
+    ids.add(head.noteId);
+  }
+  for (const revision of await storage.listAllRevisionsForUser(userId)) {
+    ids.add(revision.noteId);
+  }
+  return [...ids];
+}
+
 /** Backfill every local note head when sync becomes eligible. */
 export async function backfillRelayOutboxAncestors(input: {
   userId: string;
@@ -47,12 +62,12 @@ export async function backfillRelayOutboxAncestors(input: {
   vaultId: string;
   relayUrls: string[];
 }): Promise<number> {
-  const heads = await input.storage.listNoteHeads(input.userId);
+  const noteIds = await discoverNoteIdsForRelayBackfill(input.storage, input.userId);
   let total = 0;
-  for (const head of heads) {
+  for (const noteId of noteIds) {
     total += await enqueueMissingAncestorsForNote({
       userId: input.userId,
-      noteId: head.noteId,
+      noteId,
       storage: input.storage,
       outbox: input.outbox,
       vaultId: input.vaultId,

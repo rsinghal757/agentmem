@@ -1,3 +1,5 @@
+import type { SyncApplyResult } from "@/lib/vault/sync-apply-cas";
+
 /** Frontmatter metadata for a vault note */
 export interface FrontMatter {
   title: string;
@@ -141,7 +143,9 @@ export interface RevisionCapableVaultStorage extends VaultStorage {
   getRevision(userId: string, revisionId: string): Promise<NoteRevision | null>;
   restoreRevision(userId: string, revisionId: string): Promise<NoteHead>;
   /** Apply a remote revision verbatim (sync ingest); does not mint new ids. */
-  applySyncedRevision(userId: string, revision: NoteRevision): Promise<void>;
+  applySyncedRevision(userId: string, revision: NoteRevision): Promise<SyncApplyResult>;
+  /** Every revision row for a user (relay backfill, key rotation). */
+  listAllRevisionsForUser(userId: string): Promise<NoteRevision[]>;
   /** Persist an out-of-order revision without mutating note head. */
   storeOrphanRevision(userId: string, revision: NoteRevision): Promise<void>;
 }

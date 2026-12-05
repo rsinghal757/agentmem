@@ -10,6 +10,7 @@ import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
 import { normalizeVaultPath } from "./paths";
 import { VaultSyncPathCollisionError } from "./errors";
 import { abortIdbTransaction } from "./idb-transaction";
+import { liveParentsMatchRevision, type SyncApplyResult } from "./sync-apply-cas";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 import {
   assertRestorePathsAvailable,
@@ -263,6 +264,25 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     await idbTransactionDone(tx);
   }
 
+  private async resolveLiveHeadInApplyTx(
+    notes: IDBObjectStore,
+    revisions: IDBObjectStore,
+    userId: string,
+    noteId: string,
+  ): Promise<NoteHead | null> {
+    const record = await idbRequest<VaultNoteRecord | undefined>(
+      notes.index("by_user_note_id").get([userId, noteId]),
+    );
+    if (record) {
+      return headFromRecord(record);
+    }
+    const historyRecords = await idbRequest<VaultRevisionRecord[]>(
+      revisions.index("by_user_note").getAll([userId, noteId]),
+    );
+    const history = historyRecords.map(({ key: _key, userId: _userId, ...rev }) => rev);
+    return headFromRevisionGraph(userId, noteId, history);
+  }
+
   private assertSyncDestinationPathAllowed(
     transaction: IDBTransaction,
     occupant: VaultNoteRecord | undefined,
@@ -278,24 +298,35 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     }
   }
 
-  async applySyncedRevision(userId: string, revision: NoteRevision): Promise<void> {
+  async applySyncedRevision(userId: string, revision: NoteRevision): Promise<SyncApplyResult> {
     const normalizedPath = normalizeVaultPath(revision.path);
     const db = await this.openDatabase();
     const timestamp = revision.timestamp ?? Date.now();
     const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readwrite");
     const notes = tx.objectStore(VAULT_IDB_STORE);
     const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+    const revisionCtx = { notes, revisions };
+
+  const archiveOnParentConflict = async (): Promise<SyncApplyResult> => {
+    await this.putRevision(userId, revision, revisionCtx);
+    await idbTransactionDone(tx);
+    return "conflict";
+  };
 
     if (revision.operation === "delete") {
       const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
       this.assertSyncDestinationPathAllowed(tx, existing, revision, normalizedPath);
+      const liveHead = await this.resolveLiveHeadInApplyTx(notes, revisions, userId, revision.noteId);
+      if (!liveParentsMatchRevision(liveHead, revision)) {
+        return archiveOnParentConflict();
+      }
       if (existing) {
         notes.delete(vaultStorageKey(userId, normalizedPath));
       }
-      await this.putRevision(userId, revision, { notes, revisions });
+      await this.putRevision(userId, revision, revisionCtx);
       await idbTransactionDone(tx);
       await this.searchIndex.remove(userId, normalizedPath);
-      return;
+      return "applied";
     }
 
     if (revision.operation === "move") {
@@ -303,6 +334,10 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       const fromPathRaw = revision.meta?.fromPath;
       const target = await this.getRecordFromStore(notes, userId, normalizedPath);
       this.assertSyncDestinationPathAllowed(tx, target, revision, normalizedPath);
+      const liveHead = await this.resolveLiveHeadInApplyTx(notes, revisions, userId, revision.noteId);
+      if (!liveParentsMatchRevision(liveHead, revision)) {
+        return archiveOnParentConflict();
+      }
       if (typeof fromPathRaw === "string" && fromPathRaw.length > 0) {
         const fromPath = normalizeVaultPath(fromPathRaw);
         const source = await this.getRecordFromStore(notes, userId, fromPath);
@@ -323,7 +358,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
         deleted: false,
       };
       notes.put(record);
-      await this.putRevision(userId, revision, { notes, revisions });
+      await this.putRevision(userId, revision, revisionCtx);
       await idbTransactionDone(tx);
       if (searchRemoveFrom) {
         await this.searchIndex.remove(userId, searchRemoveFrom);
@@ -335,11 +370,15 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
         revision.markdown,
         timestamp,
       );
-      return;
+      return "applied";
     }
 
     const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
     this.assertSyncDestinationPathAllowed(tx, existing, revision, normalizedPath);
+    const liveHead = await this.resolveLiveHeadInApplyTx(notes, revisions, userId, revision.noteId);
+    if (!liveParentsMatchRevision(liveHead, revision)) {
+      return archiveOnParentConflict();
+    }
     if (!existing || existing.deleted) {
       const record: VaultNoteRecord = {
         key: vaultStorageKey(userId, normalizedPath),
@@ -353,7 +392,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
         deleted: false,
       };
       notes.put(record);
-      await this.putRevision(userId, revision, { notes, revisions });
+      await this.putRevision(userId, revision, revisionCtx);
       await idbTransactionDone(tx);
       await syncSearchAfterMutation(
         this.searchIndex,
@@ -362,7 +401,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
         revision.markdown,
         timestamp,
       );
-      return;
+      return "applied";
     }
 
     const updated: VaultNoteRecord = {
@@ -374,7 +413,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       deleted: false,
     };
     notes.put(updated);
-    await this.putRevision(userId, revision, { notes, revisions });
+    await this.putRevision(userId, revision, revisionCtx);
     await idbTransactionDone(tx);
     await syncSearchAfterMutation(
       this.searchIndex,
@@ -383,6 +422,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       revision.markdown,
       timestamp,
     );
+    return "applied";
   }
 
   async getRevision(userId: string, revisionId: string): Promise<NoteRevision | null> {

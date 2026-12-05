@@ -119,12 +119,16 @@ export class RelayOutboxVaultStorage implements RevisionCapableVaultStorage {
     return this.revisionInner.listRevisions(userId, noteId);
   }
 
+  listAllRevisionsForUser(userId: string) {
+    return this.revisionInner.listAllRevisionsForUser(userId);
+  }
+
   getRevision(userId: string, revisionId: string) {
     return this.revisionInner.getRevision(userId, revisionId);
   }
 
-  async applySyncedRevision(userId: string, revision: NoteRevision): Promise<void> {
-    await this.revisionInner.applySyncedRevision(userId, revision);
+  async applySyncedRevision(userId: string, revision: NoteRevision) {
+    return this.revisionInner.applySyncedRevision(userId, revision);
   }
 
   async storeOrphanRevision(userId: string, revision: NoteRevision): Promise<void> {

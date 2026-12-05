@@ -18,6 +18,7 @@ import {
   resolveRestoreContent,
   revisionParentIds,
 } from "./note-revision-engine";
+import { liveParentsMatchRevision, type SyncApplyResult } from "./sync-apply-cas";
 import type {
   EncryptedMoveCommit,
   EncryptedRestoreCommit,
@@ -115,6 +116,26 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     return [...(this.revisionsByNote.get(noteIdentityKey(userId, noteId)) ?? [])];
   }
 
+  async listAllRevisionsForUser(userId: string): Promise<NoteRevision[]> {
+    const prefix = `${userId}\0`;
+    const all: NoteRevision[] = [];
+    for (const [key, revisions] of this.revisionsByNote.entries()) {
+      if (key.startsWith(prefix)) {
+        all.push(...revisions);
+      }
+    }
+    return all;
+  }
+
+  private resolveLiveHeadForApply(userId: string, noteId: string): NoteHead | null {
+    const note = this.notesById.get(noteIdentityKey(userId, noteId));
+    if (note) {
+      return headFromStored(note);
+    }
+    const revisions = this.revisionsByNote.get(noteIdentityKey(userId, noteId)) ?? [];
+    return headFromRevisionGraph(userId, noteId, revisions);
+  }
+
   async storeOrphanRevision(userId: string, revision: NoteRevision): Promise<void> {
     this.appendRevision(userId, revision);
   }
@@ -130,19 +151,28 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     }
   }
 
-  async applySyncedRevision(userId: string, revision: NoteRevision): Promise<void> {
+  async applySyncedRevision(userId: string, revision: NoteRevision): Promise<SyncApplyResult> {
     const normalizedPath = normalizeVaultPath(revision.path);
     const timestamp = revision.timestamp ?? Date.now();
+    const archiveOnParentConflict = (): SyncApplyResult => {
+      this.appendRevision(userId, revision);
+      return "conflict";
+    };
+
     if (revision.operation === "delete") {
       const existing = this.getStoredAtPath(userId, normalizedPath);
       this.assertSyncDestinationPathAllowed(existing, revision, normalizedPath);
+      const liveHead = this.resolveLiveHeadForApply(userId, revision.noteId);
+      if (!liveParentsMatchRevision(liveHead, revision)) {
+        return archiveOnParentConflict();
+      }
       this.appendRevision(userId, revision);
       if (existing) {
         this.notesByPath.delete(vaultStorageKey(userId, normalizedPath));
         this.notesById.delete(noteIdentityKey(userId, existing.noteId));
       }
       await this.searchIndex.remove(userId, normalizedPath);
-      return;
+      return "applied";
     }
   if (revision.operation === "move") {
     const fromPathRaw = revision.meta?.fromPath;
@@ -156,6 +186,10 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     }
     const destOccupant = this.getStoredAtPath(userId, normalizedPath);
     this.assertSyncDestinationPathAllowed(destOccupant, revision, normalizedPath);
+    const liveHead = this.resolveLiveHeadForApply(userId, revision.noteId);
+    if (!liveParentsMatchRevision(liveHead, revision)) {
+      return archiveOnParentConflict();
+    }
     this.appendRevision(userId, revision);
     const note: StoredNote = {
       userId,
@@ -172,10 +206,14 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
       embeddingsEnabled: false,
       updatedAt: timestamp,
     });
-    return;
+    return "applied";
   }
     const existing = this.getStoredAtPath(userId, normalizedPath);
     this.assertSyncDestinationPathAllowed(existing, revision, normalizedPath);
+    const liveHead = this.resolveLiveHeadForApply(userId, revision.noteId);
+    if (!liveParentsMatchRevision(liveHead, revision)) {
+      return archiveOnParentConflict();
+    }
     this.appendRevision(userId, revision);
     if (!existing || existing.deleted) {
       const note: StoredNote = {
@@ -193,7 +231,7 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
         embeddingsEnabled: false,
         updatedAt: timestamp,
       });
-      return;
+      return "applied";
     }
     existing.noteId = revision.noteId;
     existing.content = revision.markdown;
@@ -205,6 +243,7 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
       embeddingsEnabled: false,
       updatedAt: timestamp,
     });
+    return "applied";
   }
 
   async getRevision(userId: string, revisionId: string): Promise<NoteRevision | null> {
