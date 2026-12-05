@@ -114,6 +114,51 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     return [...(this.revisionsByNote.get(noteIdentityKey(userId, noteId)) ?? [])];
   }
 
+  async applySyncedRevision(userId: string, revision: NoteRevision): Promise<void> {
+    const normalizedPath = normalizeVaultPath(revision.path);
+    const timestamp = revision.timestamp ?? Date.now();
+    if (revision.operation === "delete") {
+      const existing = this.getStoredAtPath(userId, normalizedPath);
+      this.appendRevision(userId, revision);
+      if (existing) {
+        this.notesByPath.delete(vaultStorageKey(userId, normalizedPath));
+        this.notesById.delete(noteIdentityKey(userId, existing.noteId));
+      }
+      await this.searchIndex.remove(userId, normalizedPath);
+      return;
+    }
+    const existing = this.getStoredAtPath(userId, normalizedPath);
+    this.appendRevision(userId, revision);
+    if (!existing || existing.deleted) {
+      const note: StoredNote = {
+        userId,
+        noteId: revision.noteId,
+        path: normalizedPath,
+        content: revision.markdown,
+        currentRevisionId: revision.revisionId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        deleted: false,
+      };
+      this.putStored(note);
+      await upsertSearchDocument(this.searchIndex, userId, normalizedPath, revision.markdown, {
+        embeddingsEnabled: false,
+        updatedAt: timestamp,
+      });
+      return;
+    }
+    existing.noteId = revision.noteId;
+    existing.content = revision.markdown;
+    existing.currentRevisionId = revision.revisionId;
+    existing.updatedAt = timestamp;
+    existing.deleted = false;
+    this.putStored(existing);
+    await upsertSearchDocument(this.searchIndex, userId, normalizedPath, revision.markdown, {
+      embeddingsEnabled: false,
+      updatedAt: timestamp,
+    });
+  }
+
   async getRevision(userId: string, revisionId: string): Promise<NoteRevision | null> {
     const prefix = `${userId}\0`;
     for (const [key, revisions] of this.revisionsByNote.entries()) {

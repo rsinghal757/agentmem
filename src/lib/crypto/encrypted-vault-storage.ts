@@ -259,6 +259,49 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     });
   }
 
+  async applySyncedRevision(userId: string, revision: NoteRevision): Promise<void> {
+    const inner = this.revisionInner();
+    if (!this.access.encryptionEnabled()) {
+      await inner.applySyncedRevision(userId, revision);
+      return;
+    }
+    if (revision.operation === "delete") {
+      await inner.applySyncedRevision(userId, revision);
+      await removeEncryptedSearchArtifacts(
+        this.volatileSearchIndex,
+        this.inner,
+        userId,
+        normalizeVaultPath(revision.path),
+      );
+      this.announceMutation(userId, [normalizeVaultPath(revision.path)]);
+      return;
+    }
+    const { epoch } = this.cryptoGuard.begin();
+    const session = this.access.getUnlockedSession();
+    if (!session) {
+      throw new VaultLockedError();
+    }
+    const normalizedPath = normalizeVaultPath(revision.path);
+    const envelope = await encryptNoteContent({
+      vaultKey: session.vaultKey,
+      keyId: session.keyId,
+      userId,
+      path: normalizedPath,
+      plaintext: revision.markdown,
+    });
+    this.cryptoGuard.assertEpochUnchanged(epoch);
+    await inner.applySyncedRevision(userId, { ...revision, markdown: envelope });
+    await syncVolatileEncryptedSearchDocument(
+      this.volatileSearchIndex,
+      this.inner,
+      userId,
+      normalizedPath,
+      revision.markdown,
+      revision.timestamp,
+    );
+    this.announceMutation(userId, [normalizedPath]);
+  }
+
   async delete(userId: string, filePath: string): Promise<void> {
     const normalized = normalizeVaultPath(filePath);
     await this.inner.delete(userId, normalized);

@@ -80,20 +80,20 @@ export async function ingestRemoteRevision(
 
   if (revision.operation === "delete") {
     if (currentHead && parentsMatch) {
-      await storage.delete(userId, revision.path);
+      await storage.applySyncedRevision(userId, revision);
       return "applied";
     }
     await (storage as RevisionArchiveStorage).storeOrphanRevision?.(userId, revision);
     return "stored";
   }
 
-  if (!currentHead && revision.operation === "create") {
-    await storage.write(userId, revision.path, revision.markdown);
+  if (!currentHead && revision.operation === "create" && parentsMatch) {
+    await storage.applySyncedRevision(userId, revision);
     return "applied";
   }
 
   if (currentHead && parentsMatch) {
-    await storage.write(userId, revision.path, revision.markdown);
+    await storage.applySyncedRevision(userId, revision);
     return "applied";
   }
 

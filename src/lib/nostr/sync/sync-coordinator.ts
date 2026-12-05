@@ -8,7 +8,11 @@ import {
   type RelaySettingsV1,
 } from "@/lib/nostr/relay/relay-settings";
 import { OXMEM_KIND_REVISION } from "@/lib/nostr/relay/constants";
-import { ensureLocalVaultId, readLocalVaultId } from "@/lib/nostr/relay/local-vault-id";
+import {
+  ensureLocalVaultId,
+  OFFLINE_VAULT_ID_KEY,
+  readLocalVaultId,
+} from "@/lib/nostr/relay/local-vault-id";
 import { SyncOutboxStorage } from "./outbox-storage";
 import { createSimplePoolPublisher, type RelayPublisher } from "./relay-publisher";
 import {
@@ -17,6 +21,8 @@ import {
   flushOutboxEntry,
 } from "./outbox-engine";
 import { decryptRevisionEvent, ingestRemoteRevision } from "./inbox-ingest";
+import { scheduleOutboxRetryAfterBackoff } from "./outbox-retry-scheduler";
+import { computeNextBackoffMs } from "./outbox-types";
 
 type VaultIdDriver = {
   getItem: (key: string) => string | null;
@@ -25,6 +31,7 @@ type VaultIdDriver = {
 
 let sharedOutbox: SyncOutboxStorage | null = null;
 let activePublisher: RelayPublisher | null = null;
+let activePublisherKey: string | null = null;
 
 export function getSyncOutboxStorage(
   factory: Pick<IDBFactory, "open"> = globalThis.indexedDB,
@@ -39,13 +46,15 @@ export function getSyncOutboxStorage(
 export function resetSyncCoordinatorForTests(): void {
   activePublisher?.destroy();
   activePublisher = null;
+  activePublisherKey = null;
   sharedOutbox = null;
 }
 
-export function resolveVaultIdForSync(
-  driver: VaultIdDriver | null =
-    typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null,
-): string | null {
+function resolveVaultIdDriver(): VaultIdDriver | null {
+  return typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null;
+}
+
+export function resolveVaultIdForSync(driver: VaultIdDriver | null = resolveVaultIdDriver()): string | null {
   const session = getVaultKeySession();
   const unlocked = session.getUnlocked();
   if (unlocked?.vaultId) return unlocked.vaultId;
@@ -57,6 +66,38 @@ export function resolveVaultIdForSync(
   return null;
 }
 
+/** Reconcile offline vault id with encryption vault id so outbox rows stay flushable. */
+export async function reconcileSyncVaultIdentity(input: {
+  userId: string;
+  outbox: SyncOutboxStorage;
+  driver?: VaultIdDriver | null;
+}): Promise<string | null> {
+  const driver = input.driver ?? resolveVaultIdDriver();
+  const canonical = resolveVaultIdForSync(driver);
+  if (!canonical || !driver) return canonical;
+  const offlineId = readLocalVaultId(driver);
+  if (offlineId && offlineId !== canonical) {
+    await input.outbox.rekeyVaultId(input.userId, offlineId, canonical);
+    driver.setItem(OFFLINE_VAULT_ID_KEY, canonical);
+  }
+  return canonical;
+}
+
+async function resolveRelayPublisher(
+  relayUrls: string[],
+  signer: NostrSigner,
+): Promise<RelayPublisher> {
+  const pubkey = await signer.getPublicKey();
+  const key = JSON.stringify({ pubkey, relays: [...relayUrls].sort() });
+  if (activePublisher && activePublisherKey === key) {
+    return activePublisher;
+  }
+  activePublisher?.destroy();
+  activePublisher = createSimplePoolPublisher({ relayUrls, signer });
+  activePublisherKey = key;
+  return activePublisher;
+}
+
 export async function onRevisionCommittedForSync(input: {
   userId: string;
   revision: NoteRevision;
@@ -64,15 +105,15 @@ export async function onRevisionCommittedForSync(input: {
   settings: RelaySettingsV1;
   outbox?: SyncOutboxStorage;
   factory?: Pick<IDBFactory, "open">;
+  storage?: RevisionCapableVaultStorage;
 }): Promise<void> {
   if (!input.settings.syncEnabled || input.settings.relayUrls.length === 0) return;
   if (!input.signer) return;
-  const vaultId = resolveVaultIdForSync(
-    typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null,
-  );
-  if (!vaultId) return;
 
   const outbox = input.outbox ?? getSyncOutboxStorage(input.factory);
+  const vaultId = await reconcileSyncVaultIdentity({ userId: input.userId, outbox });
+  if (!vaultId) return;
+
   await enqueueRevisionOutbox({
     outbox,
     userId: input.userId,
@@ -82,12 +123,9 @@ export async function onRevisionCommittedForSync(input: {
   });
 
   const pubkey = await input.signer.getPublicKey();
-  const publisher =
-    activePublisher ??
-    createSimplePoolPublisher({ relayUrls: input.settings.relayUrls, signer: input.signer });
-  activePublisher = publisher;
+  const publisher = await resolveRelayPublisher(input.settings.relayUrls, input.signer);
 
-  await flushOutboxEntry({
+  const result = await flushOutboxEntry({
     outbox,
     publisher,
     signer: input.signer,
@@ -97,6 +135,16 @@ export async function onRevisionCommittedForSync(input: {
     revision: input.revision,
     vaultId,
   });
+
+  if (result.outcome === "failed" && input.storage && input.signer) {
+    scheduleOutboxRetryAfterBackoff({
+      userId: input.userId,
+      signer: input.signer,
+      settings: input.settings,
+      storage: input.storage,
+      delayMs: computeNextBackoffMs(1),
+    });
+  }
 }
 
 export async function flushRelayOutboxNow(input: {
@@ -106,17 +154,12 @@ export async function flushRelayOutboxNow(input: {
   storage: RevisionCapableVaultStorage;
   outbox?: SyncOutboxStorage;
 }): Promise<void> {
-  const vaultId = resolveVaultIdForSync(
-    typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null,
-  );
-  if (!vaultId) throw new Error("vault_id_unavailable");
   const outbox = input.outbox ?? getSyncOutboxStorage();
+  const vaultId = await reconcileSyncVaultIdentity({ userId: input.userId, outbox });
+  if (!vaultId) throw new Error("vault_id_unavailable");
   const pubkey = await input.signer.getPublicKey();
-  const publisher =
-    activePublisher ??
-    createSimplePoolPublisher({ relayUrls: input.settings.relayUrls, signer: input.signer });
-  activePublisher = publisher;
-  await flushDueOutbox({
+  const publisher = await resolveRelayPublisher(input.settings.relayUrls, input.signer);
+  const results = await flushDueOutbox({
     outbox,
     publisher,
     signer: input.signer,
@@ -126,6 +169,16 @@ export async function flushRelayOutboxNow(input: {
     vaultId,
     loadRevision: (revisionId) => input.storage.getRevision(input.userId, revisionId),
   });
+  const failed = results.find((entry) => entry.outcome === "failed");
+  if (failed && failed.outcome === "failed") {
+    scheduleOutboxRetryAfterBackoff({
+      userId: input.userId,
+      signer: input.signer,
+      settings: input.settings,
+      storage: input.storage,
+      delayMs: computeNextBackoffMs(1),
+    });
+  }
 }
 
 export async function pullRevisionsFromRelays(input: {
@@ -137,16 +190,13 @@ export async function pullRevisionsFromRelays(input: {
 }): Promise<number> {
   if (!input.settings.syncEnabled || input.settings.relayUrls.length === 0) return 0;
   if (!isRevisionCapableStorage(input.storage)) return 0;
-  const vaultId = resolveVaultIdForSync(
-    typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null,
-  );
+
+  const outbox = getSyncOutboxStorage();
+  const vaultId = await reconcileSyncVaultIdentity({ userId: input.userId, outbox });
   if (!vaultId) return 0;
 
   const pubkey = await input.signer.getPublicKey();
-  const publisher = createSimplePoolPublisher({
-    relayUrls: input.settings.relayUrls,
-    signer: input.signer,
-  });
+  const publisher = await resolveRelayPublisher(input.settings.relayUrls, input.signer);
   try {
     const events = await publisher.queryEvents(input.settings.relayUrls, {
       kinds: [OXMEM_KIND_REVISION],
@@ -166,7 +216,7 @@ export async function pullRevisionsFromRelays(input: {
     }
     return ingested;
   } finally {
-    publisher.destroy();
+    // Query uses shared publisher; do not destroy here.
   }
 }
 

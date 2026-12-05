@@ -37,6 +37,23 @@ export const OUTBOX_BACKOFF_BASE_MS = 2_000;
 
 export const OUTBOX_BACKOFF_MAX_MS = 5 * 60_000;
 
+/** Rows stuck in `publishing` longer than this are eligible for retry. */
+export const OUTBOX_PUBLISHING_LEASE_MS = 2 * 60_000;
+
+export function allRelayAcksOk(
+  relayUrls: string[],
+  relayAcks: Record<string, RelayAckState>,
+): boolean {
+  return relayUrls.every((url) => relayAcks[url] === "ok");
+}
+
+export function relaysPendingDelivery(
+  relayUrls: string[],
+  relayAcks: Record<string, RelayAckState>,
+): string[] {
+  return relayUrls.filter((url) => relayAcks[url] !== "ok");
+}
+
 export function computeNextBackoffMs(attemptCount: number): number {
   const exp = Math.min(attemptCount, 8);
   return Math.min(OUTBOX_BACKOFF_BASE_MS * 2 ** exp, OUTBOX_BACKOFF_MAX_MS);

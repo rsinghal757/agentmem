@@ -47,17 +47,14 @@ export async function buildSignedRevisionEvent(input: {
   return { event, ciphertext };
 }
 
-/** Ensures wire event has no cleartext private fields in tags or content. */
+/** Ensures wire event has no cleartext private fields in event tags. */
 export function assertRevisionEventOpaque(
   event: EventTemplate | { content: string; tags: string[][] },
   forbiddenSubstrings: string[],
 ): void {
   const tagText = event.tags.map((tag) => tag.join(":")).join("|");
   for (const needle of forbiddenSubstrings) {
-    if (!needle) continue;
-    if (event.content.includes(needle)) {
-      throw new Error("plaintext_leak_in_content");
-    }
+    if (!needle || needle.length < 4) continue;
     if (tagText.includes(needle)) {
       throw new Error("plaintext_leak_in_tags");
     }

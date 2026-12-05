@@ -39,7 +39,11 @@ import type {
   PublishedRevisionRecordV1,
   OutboxEntryStatus,
 } from "./outbox-types";
-import { outboxEntryKey, publishedRecordKey } from "./outbox-types";
+import {
+  outboxEntryKey,
+  publishedRecordKey,
+  OUTBOX_PUBLISHING_LEASE_MS,
+} from "./outbox-types";
 
 export class SyncOutboxStorage {
   constructor(
@@ -95,18 +99,56 @@ export class SyncOutboxStorage {
     return value;
   }
 
+  async listAllEntriesForUser(userId: string): Promise<OutboxEntryV1[]> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_SYNC_OUTBOX_STORE, "readonly");
+    const all = await idbGetAll<OutboxEntryV1>(tx.objectStore(VAULT_IDB_SYNC_OUTBOX_STORE));
+    await idbTransactionDone(tx);
+    return all.filter((row) => row.userId === userId);
+  }
+
+  async recoverStalePublishingRows(userId: string, now = Date.now()): Promise<number> {
+    const rows = await this.listAllEntriesForUser(userId);
+    let recovered = 0;
+    for (const row of rows) {
+      if (row.status !== "publishing") continue;
+      if (now - row.updatedAt < OUTBOX_PUBLISHING_LEASE_MS) continue;
+      await this.transitionStatus(userId, row.revisionId, "failed", {
+        lastError: "publishing_lease_expired",
+        nextAttemptAt: now,
+      });
+      recovered += 1;
+    }
+    return recovered;
+  }
+
+  async rekeyVaultId(userId: string, fromVaultId: string, toVaultId: string): Promise<number> {
+    if (fromVaultId === toVaultId) return 0;
+    const rows = await this.listAllEntriesForUser(userId);
+    let updated = 0;
+    for (const row of rows) {
+      if (row.vaultId !== fromVaultId) continue;
+      await this.updateEntry({ ...row, vaultId: toVaultId });
+      updated += 1;
+    }
+    return updated;
+  }
+
   async listDueEntries(userId: string, now = Date.now()): Promise<OutboxEntryV1[]> {
+    await this.recoverStalePublishingRows(userId, now);
     const db = await this.openDatabase();
     const tx = db.transaction(VAULT_IDB_SYNC_OUTBOX_STORE, "readonly");
     const all = await idbGetAll<OutboxEntryV1>(tx.objectStore(VAULT_IDB_SYNC_OUTBOX_STORE));
     await idbTransactionDone(tx);
     return all
-      .filter(
-        (row) =>
-          row.userId === userId &&
-          (row.status === "pending" || row.status === "failed") &&
-          row.nextAttemptAt <= now,
-      )
+      .filter((row) => {
+        if (row.userId !== userId) return false;
+        if (row.status === "published") return false;
+        if (row.status === "publishing") {
+          return now - row.updatedAt >= OUTBOX_PUBLISHING_LEASE_MS;
+        }
+        return (row.status === "pending" || row.status === "failed") && row.nextAttemptAt <= now;
+      })
       .sort((a, b) => a.createdAt - b.createdAt);
   }
 
@@ -115,7 +157,7 @@ export class SyncOutboxStorage {
     const tx = db.transaction(VAULT_IDB_SYNC_OUTBOX_STORE, "readwrite");
     await idbPut(tx.objectStore(VAULT_IDB_SYNC_OUTBOX_STORE), {
       ...entry,
-      updatedAt: Date.now(),
+      updatedAt: entry.updatedAt ?? Date.now(),
     });
     await idbTransactionDone(tx);
   }
@@ -136,6 +178,26 @@ export class SyncOutboxStorage {
     };
     await this.updateEntry(next);
     return next;
+  }
+
+  async markPartialDelivery(input: {
+    userId: string;
+    revisionId: string;
+    nostrEventId: string;
+    relayAcks: Record<string, "ok" | "failed" | "pending">;
+    lastError: string;
+    nextAttemptAt: number;
+  }): Promise<void> {
+    const entry = await this.getEntry(input.userId, input.revisionId);
+    if (!entry) return;
+    await this.updateEntry({
+      ...entry,
+      status: "failed",
+      nostrEventId: input.nostrEventId,
+      relayAcks: input.relayAcks,
+      lastError: input.lastError,
+      nextAttemptAt: input.nextAttemptAt,
+    });
   }
 
   async markPublished(input: {

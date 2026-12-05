@@ -140,4 +140,6 @@ export interface RevisionCapableVaultStorage extends VaultStorage {
   listRevisions(userId: string, noteId: string): Promise<NoteRevision[]>;
   getRevision(userId: string, revisionId: string): Promise<NoteRevision | null>;
   restoreRevision(userId: string, revisionId: string): Promise<NoteHead>;
+  /** Apply a remote revision verbatim (sync ingest); does not mint new ids. */
+  applySyncedRevision(userId: string, revision: NoteRevision): Promise<void>;
 }

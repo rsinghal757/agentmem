@@ -5,6 +5,7 @@ import type {
   VaultStorage,
 } from "@/types/vault";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
+import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { scheduleRelaySyncAfterRevision } from "./relay-sync-hook";
 
 function requireRevisions(storage: VaultStorage): RevisionCapableVaultStorage {
@@ -14,12 +15,40 @@ function requireRevisions(storage: VaultStorage): RevisionCapableVaultStorage {
   return storage;
 }
 
+type StorageWithVaultExtensions = VaultStorage & {
+  getUnderlyingStorage?: () => VaultStorage;
+  getSearchIndex?: () => VaultSearchIndex;
+  listWithUpdatedAt?: (
+    userId: string,
+  ) => Promise<{ path: string; updatedAt: number }[]>;
+};
+
 /** Enqueues relay outbox rows after successful revision commits. */
 export class RelayOutboxVaultStorage implements RevisionCapableVaultStorage {
   private readonly revisionInner: RevisionCapableVaultStorage;
 
   constructor(private readonly inner: VaultStorage) {
     this.revisionInner = requireRevisions(inner);
+  }
+
+  getUnderlyingStorage(): VaultStorage {
+    return this.inner;
+  }
+
+  getSearchIndex(): VaultSearchIndex {
+    const extended = this.inner as StorageWithVaultExtensions;
+    if (typeof extended.getSearchIndex !== "function") {
+      throw new Error("relay_outbox_underlying_missing_search_index");
+    }
+    return extended.getSearchIndex();
+  }
+
+  async listWithUpdatedAt(userId: string): Promise<{ path: string; updatedAt: number }[]> {
+    const extended = this.inner as StorageWithVaultExtensions;
+    if (typeof extended.listWithUpdatedAt !== "function") {
+      throw new Error("relay_outbox_underlying_missing_updated_at");
+    }
+    return extended.listWithUpdatedAt(userId);
   }
 
   private async notifyLatestRevision(userId: string, path: string): Promise<void> {
@@ -45,12 +74,16 @@ export class RelayOutboxVaultStorage implements RevisionCapableVaultStorage {
 
   async delete(userId: string, path: string): Promise<void> {
     const head = await this.revisionInner.getNoteHead(userId, path);
+    const parentRevisionId = head?.currentRevisionId ?? null;
     await this.inner.delete(userId, path);
-    if (!head) return;
+    if (!head || !parentRevisionId) return;
     const revisions = await this.revisionInner.listRevisions(userId, head.noteId);
-    const tombstone = [...revisions]
-      .reverse()
-      .find((rev) => rev.operation === "delete");
+    const tombstone = revisions.find(
+      (rev) =>
+        rev.operation === "delete" &&
+        rev.parentRevisionIds.length === 1 &&
+        rev.parentRevisionIds[0] === parentRevisionId,
+    );
     if (tombstone) scheduleRelaySyncAfterRevision(userId, tombstone);
   }
 
@@ -76,7 +109,9 @@ export class RelayOutboxVaultStorage implements RevisionCapableVaultStorage {
 
   async moveNote(userId: string, fromPath: string, toPath: string): Promise<NoteHead> {
     const head = await this.revisionInner.moveNote(userId, fromPath, toPath);
-    await this.notifyRevisionId(userId, head.currentRevisionId!);
+    if (head.currentRevisionId) {
+      await this.notifyRevisionId(userId, head.currentRevisionId);
+    }
     return head;
   }
 
@@ -88,9 +123,15 @@ export class RelayOutboxVaultStorage implements RevisionCapableVaultStorage {
     return this.revisionInner.getRevision(userId, revisionId);
   }
 
+  async applySyncedRevision(userId: string, revision: NoteRevision): Promise<void> {
+    await this.revisionInner.applySyncedRevision(userId, revision);
+  }
+
   async restoreRevision(userId: string, revisionId: string): Promise<NoteHead> {
     const head = await this.revisionInner.restoreRevision(userId, revisionId);
-    await this.notifyRevisionId(userId, revisionId);
+    if (head.currentRevisionId) {
+      await this.notifyRevisionId(userId, head.currentRevisionId);
+    }
     return head;
   }
 }

@@ -10,7 +10,7 @@ export type RelayPublishAck = {
 };
 
 export type RelayPublisher = {
-  publish(event: VerifiedEvent): Promise<RelayPublishAck[]>;
+  publish(event: VerifiedEvent, options?: { relayUrls?: string[] }): Promise<RelayPublishAck[]>;
   queryEvents(relays: string[], filter: Parameters<SimplePool["querySync"]>[1]): Promise<Event[]>;
   destroy(): void;
 };
@@ -26,11 +26,12 @@ export function createSimplePoolPublisher(input: {
     input.signer.signEvent(template);
 
   return {
-    async publish(event: VerifiedEvent): Promise<RelayPublishAck[]> {
-      const results = pool.publish(relays, event, { onauth, maxWait: 8_000 });
+    async publish(event: VerifiedEvent, options?: { relayUrls?: string[] }): Promise<RelayPublishAck[]> {
+      const targetRelays = options?.relayUrls?.length ? [...options.relayUrls] : relays;
+      const results = pool.publish(targetRelays, event, { onauth, maxWait: 8_000 });
       const acks = await Promise.all(
         results.map(async (resultPromise, index) => {
-          const relayUrl = relays[index]!;
+          const relayUrl = targetRelays[index]!;
           try {
             const message = await resultPromise;
             return { relayUrl, ok: true, message: String(message) };

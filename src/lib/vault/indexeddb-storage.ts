@@ -261,6 +261,71 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     await idbTransactionDone(tx);
   }
 
+  async applySyncedRevision(userId: string, revision: NoteRevision): Promise<void> {
+    const normalizedPath = normalizeVaultPath(revision.path);
+    const db = await this.openDatabase();
+    const timestamp = revision.timestamp ?? Date.now();
+    const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_REVISIONS_STORE], "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    if (revision.operation === "delete") {
+      const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+      if (existing) {
+        notes.delete(vaultStorageKey(userId, normalizedPath));
+      }
+      await this.putRevision(userId, revision, { notes, revisions });
+      await idbTransactionDone(tx);
+      await this.searchIndex.remove(userId, normalizedPath);
+      return;
+    }
+
+    const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+    if (!existing || existing.deleted) {
+      const record: VaultNoteRecord = {
+        key: vaultStorageKey(userId, normalizedPath),
+        userId,
+        path: normalizedPath,
+        content: revision.markdown,
+        noteId: revision.noteId,
+        currentRevisionId: revision.revisionId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        deleted: false,
+      };
+      notes.put(record);
+      await this.putRevision(userId, revision, { notes, revisions });
+      await idbTransactionDone(tx);
+      await syncSearchAfterMutation(
+        this.searchIndex,
+        userId,
+        normalizedPath,
+        revision.markdown,
+        timestamp,
+      );
+      return;
+    }
+
+    const updated: VaultNoteRecord = {
+      ...existing,
+      noteId: revision.noteId,
+      content: revision.markdown,
+      currentRevisionId: revision.revisionId,
+      updatedAt: timestamp,
+      deleted: false,
+    };
+    notes.put(updated);
+    await this.putRevision(userId, revision, { notes, revisions });
+    await idbTransactionDone(tx);
+    await syncSearchAfterMutation(
+      this.searchIndex,
+      userId,
+      normalizedPath,
+      revision.markdown,
+      timestamp,
+    );
+  }
+
   async getRevision(userId: string, revisionId: string): Promise<NoteRevision | null> {
     const db = await this.openDatabase();
     const tx = db.transaction(VAULT_IDB_REVISIONS_STORE, "readonly");
