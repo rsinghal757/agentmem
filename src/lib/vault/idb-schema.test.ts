@@ -8,6 +8,10 @@ import {
   VAULT_IDB_STORE,
   VAULT_IDB_VERSION,
 } from "./idb-schema";
+import {
+  VAULT_IDB_SYNC_OUTBOX_STORE,
+  VAULT_IDB_SYNC_PUBLISHED_STORE,
+} from "./indexeddb-vault-schema";
 import { VAULT_SEARCH_IDB_STORE } from "@/lib/vault/retrieval/indexeddb-search-index";
 
 const TEST_DB = `${VAULT_IDB_NAME}-schema-test`;
@@ -23,6 +27,8 @@ describe("vault IndexedDB schema upgrade", () => {
     expect(db.objectStoreNames.contains(VAULT_SEARCH_IDB_STORE)).toBe(true);
     expect(db.objectStoreNames.contains(VAULT_IDB_REVISIONS_STORE)).toBe(true);
     expect(db.objectStoreNames.contains(VAULT_IDB_META_STORE)).toBe(true);
+    expect(db.objectStoreNames.contains(VAULT_IDB_SYNC_OUTBOX_STORE)).toBe(true);
+    expect(db.objectStoreNames.contains(VAULT_IDB_SYNC_PUBLISHED_STORE)).toBe(true);
 
     const tx = db.transaction(VAULT_IDB_STORE, "readonly");
     const store = tx.objectStore(VAULT_IDB_STORE);
@@ -88,6 +94,53 @@ describe("vault IndexedDB schema upgrade", () => {
     expect(docs[0]?.path).toBe("pr66.md");
     upgraded.close();
   });
+
+  test("v6 legacy published rows split into per-relay ledger on v7 upgrade", async () => {
+    const userId = "ledger-user";
+    const revisionId = "rev-ledger-1";
+    const relayA = "wss://relay-a.example";
+    const relayB = "wss://relay-b.example";
+    const nostrEventId = "event-abc";
+
+    const atV6 = await openDb(TEST_DB, 6, 0);
+    atV6.close();
+    await putSyncOutboxRow(TEST_DB, {
+      key: `${userId}\0outbox\0${revisionId}`,
+      userId,
+      revisionId,
+      vaultId: "vault-1",
+      status: "published",
+      attemptCount: 1,
+      nextAttemptAt: 0,
+      createdAt: 1,
+      updatedAt: 2,
+      nostrEventId,
+      relayAcks: { [relayA]: "ok", [relayB]: "failed" },
+    });
+    await putSyncPublishedRow(TEST_DB, {
+      key: `${userId}\0published\0${revisionId}`,
+      userId,
+      revisionId,
+      nostrEventId,
+      publishedAt: 2,
+    });
+
+    const v7 = await openDb(TEST_DB, VAULT_IDB_VERSION, 6);
+    const published = await getAllPublished(v7);
+    expect(published.length).toBe(1);
+    expect(published[0]?.relayUrl).toBe(relayA);
+    expect(published[0]?.nostrEventId).toBe(nostrEventId);
+    expect(
+      published.some((row) => row.relayUrl === relayB),
+    ).toBe(false);
+
+    const publishedStore = v7
+      .transaction(VAULT_IDB_SYNC_PUBLISHED_STORE, "readonly")
+      .objectStore(VAULT_IDB_SYNC_PUBLISHED_STORE);
+    const byEvent = publishedStore.index("by_event_id");
+    expect(byEvent.unique).toBe(false);
+    v7.close();
+  });
 });
 
 function openDb(
@@ -133,6 +186,52 @@ async function getAllSearchDocs(db: IDBDatabase): Promise<{ path: string }[]> {
     const tx = db.transaction(VAULT_SEARCH_IDB_STORE, "readonly");
     const request = tx.objectStore(VAULT_SEARCH_IDB_STORE).getAll();
     request.onsuccess = () => resolve(request.result as { path: string }[]);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function putSyncOutboxRow(dbName: string, record: Record<string, unknown>): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open(dbName);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction(VAULT_IDB_SYNC_OUTBOX_STORE, "readwrite");
+      tx.objectStore(VAULT_IDB_SYNC_OUTBOX_STORE).put(record);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => reject(tx.error);
+    };
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function putSyncPublishedRow(dbName: string, record: Record<string, unknown>): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open(dbName);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction(VAULT_IDB_SYNC_PUBLISHED_STORE, "readwrite");
+      tx.objectStore(VAULT_IDB_SYNC_PUBLISHED_STORE).put(record);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => reject(tx.error);
+    };
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function getAllPublished(
+  db: IDBDatabase,
+): Promise<{ relayUrl?: string; nostrEventId: string }[]> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(VAULT_IDB_SYNC_PUBLISHED_STORE, "readonly");
+    const request = tx.objectStore(VAULT_IDB_SYNC_PUBLISHED_STORE).getAll();
+    request.onsuccess = () =>
+      resolve(request.result as { relayUrl?: string; nostrEventId: string }[]);
     request.onerror = () => reject(request.error);
   });
 }

@@ -408,6 +408,14 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     return movedHead!;
   }
 
+  async applySyncedRevision(_userId: string, _revision: NoteRevision): Promise<"applied" | "conflict"> {
+    throw new Error("hosted_apply_synced_revision_not_supported");
+  }
+
+  async storeOrphanRevision(_userId: string, _revision: NoteRevision): Promise<void> {
+    throw new Error("hosted_store_orphan_revision_not_supported");
+  }
+
   async restoreRevision(userId: string, revisionId: string): Promise<NoteHead> {
     const db = await this.requireDb();
     let restoredHead: NoteHead | null = null;

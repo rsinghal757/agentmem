@@ -23,8 +23,12 @@ export const VAULT_IDB_META_STORE = "meta";
 
 export const VAULT_IDB_NAME = "agentmem-vault";
 
-/** v4 = search + meta (PR 15); v5 = purge ciphertext from search index (PR 08 encryption). */
-export const VAULT_IDB_VERSION = 5;
+export const VAULT_IDB_SYNC_OUTBOX_STORE = "sync_outbox";
+
+export const VAULT_IDB_SYNC_PUBLISHED_STORE = "sync_published";
+
+/** v4 = search + meta (PR 15); v5 = purge ciphertext from search (PR 08); v6 = sync outbox (PR 09); v7 = per-relay published ledger. */
+export const VAULT_IDB_VERSION = 7;
 
 export const VAULT_IDB_STORE = "notes";
 
@@ -79,6 +83,97 @@ export function ensureSearchDocsStore(db: IDBDatabase, transaction: IDBTransacti
   if (!transaction) return;
   const store = transaction.objectStore(VAULT_SEARCH_IDB_STORE);
   ensureIndex(store, "by_user", "userId", { unique: false });
+}
+
+export function ensureSyncOutboxStore(db: IDBDatabase, transaction: IDBTransaction | null): void {
+  if (!db.objectStoreNames.contains(VAULT_IDB_SYNC_OUTBOX_STORE)) {
+    const store = db.createObjectStore(VAULT_IDB_SYNC_OUTBOX_STORE, { keyPath: "key" });
+    ensureIndex(store, "by_user", "userId", { unique: false });
+    ensureIndex(store, "by_user_status", ["userId", "status"], { unique: false });
+    ensureIndex(store, "by_revision_id", "revisionId", { unique: true });
+    return;
+  }
+  if (!transaction) return;
+  const store = transaction.objectStore(VAULT_IDB_SYNC_OUTBOX_STORE);
+  ensureIndex(store, "by_user", "userId", { unique: false });
+  ensureIndex(store, "by_user_status", ["userId", "status"], { unique: false });
+  ensureIndex(store, "by_revision_id", "revisionId", { unique: true });
+}
+
+export function ensureSyncPublishedStore(db: IDBDatabase, transaction?: IDBTransaction | null): void {
+  if (!db.objectStoreNames.contains(VAULT_IDB_SYNC_PUBLISHED_STORE)) {
+    const store = db.createObjectStore(VAULT_IDB_SYNC_PUBLISHED_STORE, { keyPath: "key" });
+    store.createIndex("by_event_id", "nostrEventId", { unique: false });
+    store.createIndex("by_user_revision_relay", ["userId", "revisionId", "relayUrl"], {
+      unique: true,
+    });
+    return;
+  }
+  if (!transaction) return;
+  const store = transaction.objectStore(VAULT_IDB_SYNC_PUBLISHED_STORE);
+  if (store.indexNames.contains("by_event_id")) {
+    store.deleteIndex("by_event_id");
+  }
+  if (!store.indexNames.contains("by_event_id")) {
+    store.createIndex("by_event_id", "nostrEventId", { unique: false });
+  }
+  if (!store.indexNames.contains("by_user_revision_relay")) {
+    store.createIndex("by_user_revision_relay", ["userId", "revisionId", "relayUrl"], {
+      unique: true,
+    });
+  }
+}
+
+/** Split legacy per-revision published rows into per-relay records using outbox relayAcks. */
+export function migratePublishedLedgerToPerRelay(transaction: IDBTransaction): void {
+  if (!transaction.db.objectStoreNames.contains(VAULT_IDB_SYNC_PUBLISHED_STORE)) return;
+  if (!transaction.db.objectStoreNames.contains(VAULT_IDB_SYNC_OUTBOX_STORE)) return;
+  const published = transaction.objectStore(VAULT_IDB_SYNC_PUBLISHED_STORE);
+  const outbox = transaction.objectStore(VAULT_IDB_SYNC_OUTBOX_STORE);
+  const legacyReq = published.openCursor();
+  legacyReq.onsuccess = () => {
+    const cursor = legacyReq.result;
+    if (!cursor) return;
+    const row = cursor.value as {
+      key: string;
+      userId: string;
+      revisionId: string;
+      relayUrl?: string;
+      nostrEventId: string;
+      publishedAt: number;
+    };
+    if (row.relayUrl) {
+      cursor.continue();
+      return;
+    }
+    const outboxReq = outbox.get(
+      `${row.userId}\0outbox\0${row.revisionId}`,
+    ) as IDBRequest<{ relayAcks?: Record<string, string>; nostrEventId?: string } | undefined>;
+    outboxReq.onsuccess = () => {
+      const entry = outboxReq.result;
+      const eventId = entry?.nostrEventId ?? row.nostrEventId;
+      const acks = entry?.relayAcks ?? {};
+      const okRelays = Object.entries(acks)
+        .filter(([, state]) => state === "ok")
+        .map(([url]) => url);
+      cursor.delete();
+      for (const relayUrl of okRelays) {
+        published.put({
+          key: `${row.userId}\0published\0${row.revisionId}\0${relayUrl}`,
+          userId: row.userId,
+          revisionId: row.revisionId,
+          relayUrl,
+          nostrEventId: eventId,
+          publishedAt: row.publishedAt,
+        });
+      }
+      cursor.continue();
+    };
+    outboxReq.onerror = () => {
+      cursor.delete();
+      cursor.continue();
+    };
+  };
 }
 
 export function ensureMetaStore(db: IDBDatabase, transaction: IDBTransaction | null): void {
@@ -207,8 +302,13 @@ export function runVaultIdbUpgrade(
   }
   ensureSearchDocsStore(db, transaction);
   ensureMetaStore(db, transaction);
+  ensureSyncOutboxStore(db, transaction);
+  ensureSyncPublishedStore(db, transaction);
   if (!transaction || oldVersion === 0) {
     return;
+  }
+  if (oldVersion < 7) {
+    migratePublishedLedgerToPerRelay(transaction);
   }
   if (oldVersion < 4) {
     backfillSearchDocsFromNotes(transaction);

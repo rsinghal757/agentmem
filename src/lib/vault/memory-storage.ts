@@ -7,6 +7,7 @@ import { MemoryVaultSearchIndex } from "@/lib/vault/retrieval/memory-search-inde
 import { upsertSearchDocument } from "@/lib/vault/retrieval/index-sync";
 import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { normalizeVaultPath } from "./paths";
+import { VaultSyncPathCollisionError } from "./errors";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 import {
   assertRestorePathsAvailable,
@@ -17,6 +18,7 @@ import {
   resolveRestoreContent,
   revisionParentIds,
 } from "./note-revision-engine";
+import { liveParentsMatchRevision, type SyncApplyResult } from "./sync-apply-cas";
 import type {
   EncryptedMoveCommit,
   EncryptedRestoreCommit,
@@ -112,6 +114,136 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
 
   async listRevisions(userId: string, noteId: string): Promise<NoteRevision[]> {
     return [...(this.revisionsByNote.get(noteIdentityKey(userId, noteId)) ?? [])];
+  }
+
+  async listAllRevisionsForUser(userId: string): Promise<NoteRevision[]> {
+    const prefix = `${userId}\0`;
+    const all: NoteRevision[] = [];
+    for (const [key, revisions] of this.revisionsByNote.entries()) {
+      if (key.startsWith(prefix)) {
+        all.push(...revisions);
+      }
+    }
+    return all;
+  }
+
+  private resolveLiveHeadForApply(userId: string, noteId: string): NoteHead | null {
+    const note = this.notesById.get(noteIdentityKey(userId, noteId));
+    if (note) {
+      return headFromStored(note);
+    }
+    const revisions = this.revisionsByNote.get(noteIdentityKey(userId, noteId)) ?? [];
+    return headFromRevisionGraph(userId, noteId, revisions);
+  }
+
+  async storeOrphanRevision(userId: string, revision: NoteRevision): Promise<void> {
+    this.appendRevision(userId, revision);
+  }
+
+  private assertSyncDestinationPathAllowed(
+    occupant: StoredNote | null | undefined,
+    revision: NoteRevision,
+    path: string,
+  ): void {
+    if (!occupant || occupant.deleted) return;
+    if (occupant.noteId !== revision.noteId) {
+      throw new VaultSyncPathCollisionError(path, revision.noteId, occupant.noteId);
+    }
+  }
+
+  async applySyncedRevision(userId: string, revision: NoteRevision): Promise<SyncApplyResult> {
+    const normalizedPath = normalizeVaultPath(revision.path);
+    const timestamp = revision.timestamp ?? Date.now();
+    const archiveOnParentConflict = (): SyncApplyResult => {
+      this.appendRevision(userId, revision);
+      return "conflict";
+    };
+
+    if (revision.operation === "delete") {
+      const existing = this.getStoredAtPath(userId, normalizedPath);
+      this.assertSyncDestinationPathAllowed(existing, revision, normalizedPath);
+      const liveHead = this.resolveLiveHeadForApply(userId, revision.noteId);
+      if (!liveParentsMatchRevision(liveHead, revision)) {
+        return archiveOnParentConflict();
+      }
+      this.appendRevision(userId, revision);
+      if (existing) {
+        this.notesByPath.delete(vaultStorageKey(userId, normalizedPath));
+        this.notesById.delete(noteIdentityKey(userId, existing.noteId));
+      }
+      await this.searchIndex.remove(userId, normalizedPath);
+      return "applied";
+    }
+  if (revision.operation === "move") {
+    const fromPathRaw = revision.meta?.fromPath;
+    if (typeof fromPathRaw === "string" && fromPathRaw.length > 0) {
+      const fromPath = normalizeVaultPath(fromPathRaw);
+      const source = this.getStoredAtPath(userId, fromPath);
+      if (source && source.noteId === revision.noteId) {
+        this.notesByPath.delete(vaultStorageKey(userId, fromPath));
+        await this.searchIndex.remove(userId, fromPath);
+      }
+    }
+    const destOccupant = this.getStoredAtPath(userId, normalizedPath);
+    this.assertSyncDestinationPathAllowed(destOccupant, revision, normalizedPath);
+    const liveHead = this.resolveLiveHeadForApply(userId, revision.noteId);
+    if (!liveParentsMatchRevision(liveHead, revision)) {
+      return archiveOnParentConflict();
+    }
+    this.appendRevision(userId, revision);
+    const note: StoredNote = {
+      userId,
+      noteId: revision.noteId,
+      path: normalizedPath,
+      content: revision.markdown,
+      currentRevisionId: revision.revisionId,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      deleted: false,
+    };
+    this.putStored(note);
+    await upsertSearchDocument(this.searchIndex, userId, normalizedPath, revision.markdown, {
+      embeddingsEnabled: false,
+      updatedAt: timestamp,
+    });
+    return "applied";
+  }
+    const existing = this.getStoredAtPath(userId, normalizedPath);
+    this.assertSyncDestinationPathAllowed(existing, revision, normalizedPath);
+    const liveHead = this.resolveLiveHeadForApply(userId, revision.noteId);
+    if (!liveParentsMatchRevision(liveHead, revision)) {
+      return archiveOnParentConflict();
+    }
+    this.appendRevision(userId, revision);
+    if (!existing || existing.deleted) {
+      const note: StoredNote = {
+        userId,
+        noteId: revision.noteId,
+        path: normalizedPath,
+        content: revision.markdown,
+        currentRevisionId: revision.revisionId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        deleted: false,
+      };
+      this.putStored(note);
+      await upsertSearchDocument(this.searchIndex, userId, normalizedPath, revision.markdown, {
+        embeddingsEnabled: false,
+        updatedAt: timestamp,
+      });
+      return "applied";
+    }
+    existing.noteId = revision.noteId;
+    existing.content = revision.markdown;
+    existing.currentRevisionId = revision.revisionId;
+    existing.updatedAt = timestamp;
+    existing.deleted = false;
+    this.putStored(existing);
+    await upsertSearchDocument(this.searchIndex, userId, normalizedPath, revision.markdown, {
+      embeddingsEnabled: false,
+      updatedAt: timestamp,
+    });
+    return "applied";
   }
 
   async getRevision(userId: string, revisionId: string): Promise<NoteRevision | null> {

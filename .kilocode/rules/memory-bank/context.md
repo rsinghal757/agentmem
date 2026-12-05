@@ -9,6 +9,8 @@
 
 ## Current State
 
+**0xMem PR 09** (`cursor/pr-09-relay-communication-outbox-e9e1`, #70): relay outbox + inbox; Codex round-2 adds encrypted inbound tombstones/orphans, ancestor backfill, topological inbox batches, `RelaySyncLifecycleHost` on workspace shells. **685** tests locally with IDB v6 sync stores.
+
 **Project Status**: ✅ Core architecture implemented — Phases 1-5 complete
 
 The project has been transformed from a minimal Next.js starter into a full Obsidian Memory Agent — a ChatGPT-style chat interface that autonomously builds and maintains an Obsidian-compatible markdown knowledge vault.

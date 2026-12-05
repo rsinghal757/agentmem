@@ -2,6 +2,8 @@ import { EncryptedVaultStorage, buildVaultCryptoAccess } from "@/lib/crypto/encr
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import type { VaultStorage } from "@/types/vault";
+import { RelayOutboxVaultStorage } from "./relay-outbox-vault-storage";
+import { unwrapVaultStorageChain } from "./vault-storage-unwrap";
 
 let innerVaultStorage: IndexedDbVaultStorage | null = null;
 let clientVaultStorage: VaultStorage | null = null;
@@ -11,7 +13,11 @@ function buildClientVaultStorage(): VaultStorage {
     innerVaultStorage = new IndexedDbVaultStorage();
   }
   const session = getVaultKeySession();
-  return new EncryptedVaultStorage(innerVaultStorage, buildVaultCryptoAccess(session));
+  const encrypted = new EncryptedVaultStorage(
+    innerVaultStorage,
+    buildVaultCryptoAccess(session),
+  );
+  return new RelayOutboxVaultStorage(encrypted);
 }
 
 /** Process-wide browser IndexedDB vault (one per tab) with optional encryption decorator. */
@@ -39,6 +45,11 @@ export function setClientVaultStorage(storage: VaultStorage | null): void {
     const underlying = storage.getUnderlyingStorage();
     if (underlying instanceof IndexedDbVaultStorage) {
       innerVaultStorage = underlying;
+    }
+  } else if (storage instanceof RelayOutboxVaultStorage) {
+    const leaf = unwrapVaultStorageChain(storage);
+    if (leaf instanceof IndexedDbVaultStorage) {
+      innerVaultStorage = leaf;
     }
   }
 }

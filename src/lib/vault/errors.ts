@@ -1,3 +1,17 @@
+/** Thrown when applying a synced revision would overwrite another live note at the path. */
+export class VaultSyncPathCollisionError extends Error {
+  constructor(
+    public readonly path: string,
+    public readonly revisionNoteId: string,
+    public readonly occupyingNoteId: string,
+  ) {
+    super(
+      `Cannot apply sync revision for note ${revisionNoteId} at path "${path}": path is owned by note ${occupyingNoteId}`,
+    );
+    this.name = "VaultSyncPathCollisionError";
+  }
+}
+
 /** Thrown when restoring would overwrite a different live note at the target path. */
 export class VaultRestorePathConflictError extends Error {
   constructor(
