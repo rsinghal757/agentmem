@@ -58,9 +58,11 @@ describe("outbox retry fresh settings", () => {
     scheduleOutboxRetryAfterBackoff({ userId, storage, delayMs: 1_000 });
     await new Promise((resolve) => setTimeout(resolve, 1_100));
     expect(flush).toHaveBeenCalledTimes(1);
-    const call = flush.mock.calls.at(0);
-    if (!call) throw new Error("expected flush call");
-    const args = call[0] as { settings: { relayUrls: string[] } };
+    const calls = flush.mock.calls as unknown as Array<
+      [{ settings: { relayUrls: string[] } }]
+    >;
+    const args = calls[0]?.[0];
+    if (!args) throw new Error("expected flush call");
     expect(args.settings.relayUrls).toEqual(["ws://kept-only"]);
   });
 });
