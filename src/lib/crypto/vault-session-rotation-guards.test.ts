@@ -9,6 +9,8 @@ import { readVaultRotationState } from "./vault-rotation-storage";
 import { peekEnvelopeKeyId } from "./note-envelope";
 import { readWrappedVaultKey } from "./vault-key-storage";
 import { resetVaultKeyMutationLockForTests } from "./vault-crypto-setup-lock";
+import { resetVaultRotationCancelCoordinatorForTests } from "./vault-rotation-cancel-coordinator";
+import { setBeforeRevertRoundHookForTests } from "./note-migration";
 
 describe("vault session rotation guards", () => {
   const userId = "guard-user";
@@ -22,6 +24,8 @@ describe("vault session rotation guards", () => {
 
   beforeEach(async () => {
     resetVaultKeyMutationLockForTests();
+    resetVaultRotationCancelCoordinatorForTests();
+    setBeforeRevertRoundHookForTests(null);
     const driver = new Map<string, string>();
     ls = {
       getItem: (k: string) => driver.get(k) ?? null,

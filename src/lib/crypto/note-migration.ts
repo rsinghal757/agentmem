@@ -248,3 +248,79 @@ export async function revertEnvelopesToPreviousKey(params: {
 
   return count;
 }
+
+export async function countEnvelopesWithKeyId(
+  storage: VaultStorage,
+  userId: string,
+  keyId: string,
+): Promise<number> {
+  let count = 0;
+  const paths = await getUnderlyingVaultStorage(storage).list(userId, "", true);
+  for (const path of paths) {
+    const raw = await readRawVaultBlob(storage, userId, path);
+    if (raw && isEncryptedNoteEnvelope(raw) && peekEnvelopeKeyId(raw) === keyId) {
+      count += 1;
+    }
+  }
+  const revisions = await listRawRevisionBlobs(storage, userId);
+  for (const revision of revisions) {
+    const markdown = revision.markdown;
+    if (
+      markdown &&
+      isEncryptedNoteEnvelope(markdown) &&
+      peekEnvelopeKeyId(markdown) === keyId
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export async function assertNoEnvelopesReferenceKeyId(
+  storage: VaultStorage,
+  userId: string,
+  keyId: string,
+): Promise<void> {
+  const remaining = await countEnvelopesWithKeyId(storage, userId, keyId);
+  if (remaining > 0) {
+    throw new Error(`vault_wrap_still_referenced:${keyId}:${remaining}`);
+  }
+}
+
+let beforeRevertRoundHookForTests: (() => void | Promise<void>) | null = null;
+
+export function setBeforeRevertRoundHookForTests(
+  hook: (() => void | Promise<void>) | null,
+): void {
+  beforeRevertRoundHookForTests = hook;
+}
+
+/** Revert every pending-key envelope to the active key (repeat until stable). */
+export async function revertAllPendingKeyEnvelopes(params: {
+  storage: VaultStorage;
+  userId: string;
+  previousKeyId: string;
+  pendingKeyId: string;
+  previousVaultKey: Uint8Array;
+  pendingVaultKey: Uint8Array;
+}): Promise<void> {
+  for (let round = 0; round < 8; round += 1) {
+    if (beforeRevertRoundHookForTests) {
+      await beforeRevertRoundHookForTests();
+    }
+    const paths = await getUnderlyingVaultStorage(params.storage).list(params.userId, "", true);
+    const reverted = await revertEnvelopesToPreviousKey({
+      storage: params.storage,
+      userId: params.userId,
+      paths,
+      previousKeyId: params.previousKeyId,
+      pendingKeyId: params.pendingKeyId,
+      previousVaultKey: params.previousVaultKey,
+      pendingVaultKey: params.pendingVaultKey,
+    });
+    if (reverted === 0) {
+      break;
+    }
+  }
+  await assertNoEnvelopesReferenceKeyId(params.storage, params.userId, params.pendingKeyId);
+}

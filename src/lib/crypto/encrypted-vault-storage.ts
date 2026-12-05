@@ -27,6 +27,7 @@ import {
   broadcastVaultMutationSync,
   subscribeVaultMutationInvalidation,
 } from "./vault-volatile-search-sync";
+import { withEncryptWriteLifecycle } from "./vault-rotation-cancel-coordinator";
 
 export type VaultCryptoAccess = {
   encryptionEnabled: () => boolean;
@@ -210,25 +211,27 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       await this.inner.write(userId, filePath, content);
       return;
     }
-    const { epoch, session } = this.cryptoGuard.begin();
-    const envelope = await encryptNoteContent({
-      vaultKey: session.vaultKey,
-      keyId: session.keyId,
-      userId,
-      path: filePath,
-      plaintext: content,
+    await withEncryptWriteLifecycle(async () => {
+      const { epoch, session } = this.cryptoGuard.begin();
+      const envelope = await encryptNoteContent({
+        vaultKey: session.vaultKey,
+        keyId: session.keyId,
+        userId,
+        path: filePath,
+        plaintext: content,
+      });
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+      await this.inner.write(userId, filePath, envelope);
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+      await syncVolatileEncryptedSearchDocument(
+        this.volatileSearchIndex,
+        this.inner,
+        userId,
+        filePath,
+        content,
+      );
+      this.announceMutation(userId, [filePath]);
     });
-    this.cryptoGuard.assertEpochUnchanged(epoch);
-    await this.inner.write(userId, filePath, envelope);
-    this.cryptoGuard.assertEpochUnchanged(epoch);
-    await syncVolatileEncryptedSearchDocument(
-      this.volatileSearchIndex,
-      this.inner,
-      userId,
-      filePath,
-      content,
-    );
-    this.announceMutation(userId, [filePath]);
   }
 
   async delete(userId: string, filePath: string): Promise<void> {
@@ -273,6 +276,14 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       return head;
     }
 
+    return withEncryptWriteLifecycle(async () => this.moveNoteEncrypted(userId, from, to));
+  }
+
+  private async moveNoteEncrypted(
+    userId: string,
+    from: string,
+    to: string,
+  ): Promise<NoteHead> {
     const { epoch } = this.cryptoGuard.begin();
     const inner = this.revisionInner();
     const rawAtSource = await inner.read(userId, from);
@@ -346,6 +357,17 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       return inner.restoreRevisionSnapshot(userId, decrypted, revisionId);
     }
 
+    return withEncryptWriteLifecycle(async () =>
+      this.restoreRevisionEncrypted(userId, revisionId, inner, raw),
+    );
+  }
+
+  private async restoreRevisionEncrypted(
+    userId: string,
+    revisionId: string,
+    inner: RevisionPatchableStorage,
+    raw: NoteRevision,
+  ): Promise<NoteHead> {
     const { epoch } = this.cryptoGuard.begin();
     const decrypted = await this.decryptRevisionBody(userId, raw);
     this.cryptoGuard.assertEpochUnchanged(epoch);
