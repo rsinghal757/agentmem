@@ -6,6 +6,7 @@ import { vaultWriteInputSchema } from "@/lib/vault/vault-tool-schemas";
 import { buildLineDiffSummary } from "./agent-edit-audit";
 import type { PendingWriteApproval } from "./client-vault-tool-handler";
 import { shouldDeferLocalVaultToolExecution } from "./local-tool-approval";
+import { parseToolCallOrigin, stripToolCallOrigin } from "./tool-call-origin";
 
 function toolPartHasTerminalOutput(part: {
   state?: string;
@@ -41,14 +42,15 @@ export async function reconstructPendingWriteApprovalsFromMessages(options: {
       if (toolPartHasTerminalOutput(part)) {
         continue;
       }
-      const parsed = vaultWriteInputSchema.safeParse(part.input);
+      const bareInput = stripToolCallOrigin(part.input);
+      const parsed = vaultWriteInputSchema.safeParse(bareInput);
       if (!parsed.success) {
         continue;
       }
       const deferral = await shouldDeferLocalVaultToolExecution({
         toolName: "vault_write",
         toolCallId: part.toolCallId,
-        input: part.input,
+        input: bareInput,
         messages: options.messages,
         policy: options.policy,
         userId: options.userId,
@@ -60,9 +62,13 @@ export async function reconstructPendingWriteApprovalsFromMessages(options: {
       const path = normalizeVaultPath(parsed.data.path);
       const previous = await options.storage.read(options.userId, path);
       const next = parsed.data.content;
+      const origin = parseToolCallOrigin(part.input);
       pending.push({
         threadId: options.threadId,
         toolCallId: part.toolCallId,
+        originVaultMode: origin?.vaultMode ?? null,
+        originUserId: origin?.userId ?? options.userId,
+        originVaultCacheKey: origin?.vaultCacheKey ?? "",
         path,
         reason: parsed.data.reason ?? "Agent update",
         previousContent: previous,

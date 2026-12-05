@@ -33,6 +33,11 @@ import { normalizeVaultPath } from "@/lib/vault/paths";
 import type { VaultStorage } from "@/types/vault";
 import type { VaultToolName } from "@/lib/vault/vault-tool-names";
 import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
+import {
+  makeToolCallOrigin,
+  stripToolCallOrigin,
+  type AgentToolCallOrigin,
+} from "./tool-call-origin";
 
 type AddToolOutput = {
   (options: {
@@ -60,6 +65,10 @@ export interface ClientVaultToolHandlerOptions {
   getRequestVaultMode: () => VaultPersistenceMode | null;
   getMessages: () => UIMessage[];
   getAgentSettings: () => AgentSettings;
+  onRegisterToolCallOrigin?: (
+    toolCallId: string,
+    origin: AgentToolCallOrigin,
+  ) => void;
   onNotePathsUsed?: (paths: string[]) => void;
   onPendingWriteApproval?: (
     update:
@@ -78,6 +87,9 @@ export function pendingWriteApprovalStorageKey(
 export type PendingWriteApproval = {
   threadId: string;
   toolCallId: string;
+  originVaultMode: import("@/lib/vault/client/mode").VaultPersistenceMode | null;
+  originUserId: string;
+  originVaultCacheKey: string;
   path: string;
   reason: string;
   previousContent: string | null;
@@ -97,23 +109,24 @@ export async function capturePreMutationContent(
   input: unknown,
   storage: VaultStorage,
 ): Promise<string | null> {
+  const bareInput = stripToolCallOrigin(input);
   switch (toolName) {
     case "vault_write": {
-      const parsed = vaultWriteInputSchema.safeParse(input);
+      const parsed = vaultWriteInputSchema.safeParse(bareInput);
       if (!parsed.success) {
         return null;
       }
       return storage.read(userId, normalizeVaultPath(parsed.data.path));
     }
     case "vault_delete": {
-      const parsed = vaultDeleteInputSchema.safeParse(input);
+      const parsed = vaultDeleteInputSchema.safeParse(bareInput);
       if (!parsed.success) {
         return null;
       }
       return storage.read(userId, normalizeVaultPath(parsed.data.path));
     }
     case "vault_link": {
-      const parsed = vaultLinkInputSchema.safeParse(input);
+      const parsed = vaultLinkInputSchema.safeParse(bareInput);
       if (!parsed.success) {
         return null;
       }
@@ -137,9 +150,10 @@ export async function capturePostMutationContent(
     "success" in output &&
     (output as { success: boolean }).success === true;
 
+  const bareInput = stripToolCallOrigin(input);
   switch (toolName) {
     case "vault_write": {
-      const parsed = vaultWriteInputSchema.safeParse(input);
+      const parsed = vaultWriteInputSchema.safeParse(bareInput);
       if (!parsed.success || !success) {
         return null;
       }
@@ -149,7 +163,7 @@ export async function capturePostMutationContent(
       return success ? null : await capturePreMutationContent(userId, toolName, input, storage);
     }
     case "vault_link": {
-      const parsed = vaultLinkInputSchema.safeParse(input);
+      const parsed = vaultLinkInputSchema.safeParse(bareInput);
       if (!parsed.success || !success) {
         return null;
       }
@@ -164,7 +178,7 @@ async function captureWriteSnapshot(
   userId: string,
   input: unknown,
 ): Promise<{ previous: string | null; next: string | null; path: string | null }> {
-  const parsed = vaultWriteInputSchema.safeParse(input);
+  const parsed = vaultWriteInputSchema.safeParse(stripToolCallOrigin(input));
   if (!parsed.success) {
     return { previous: null, next: null, path: null };
   }
@@ -183,6 +197,7 @@ export function createClientVaultToolOnToolCall({
   getRequestVaultMode,
   getMessages,
   getAgentSettings,
+  onRegisterToolCallOrigin,
   onNotePathsUsed,
   onPendingWriteApproval,
 }: ClientVaultToolHandlerOptions): ChatOnToolCallCallback {
@@ -215,6 +230,13 @@ export function createClientVaultToolOnToolCall({
       return;
     }
 
+    const requestOrigin = makeToolCallOrigin(
+      getRequestVaultMode(),
+      userId,
+      vaultCacheKey,
+    );
+    onRegisterToolCallOrigin?.(toolCall.toolCallId, requestOrigin);
+
     const messages = getMessages();
     const storage = getClientVaultStorage();
     const { policy: permissionPolicy, contextDisclosure } = getAgentSettings();
@@ -222,7 +244,7 @@ export function createClientVaultToolOnToolCall({
     const deferral = await shouldDeferLocalVaultToolExecution({
       toolName,
       toolCallId: toolCall.toolCallId,
-      input: toolCall.input,
+      input: stripToolCallOrigin(toolCall.input),
       messages,
       policy: permissionPolicy,
       userId,
@@ -248,6 +270,9 @@ export function createClientVaultToolOnToolCall({
             pending: {
               threadId,
               toolCallId: toolCall.toolCallId,
+              originVaultMode: requestOrigin.vaultMode,
+              originUserId: requestOrigin.userId,
+              originVaultCacheKey: requestOrigin.vaultCacheKey,
               path: snapshot.path,
               reason:
                 (toolCall.input as { reason?: string }).reason ??
@@ -281,7 +306,7 @@ export function createClientVaultToolOnToolCall({
         toolName,
         userId,
         storage,
-        input: toolCall.input,
+        input: stripToolCallOrigin(toolCall.input),
         policy: permissionPolicy,
         disclosure: contextDisclosure,
         approved,
@@ -387,7 +412,7 @@ export async function executeApprovedLocalVaultTool(options: {
       toolName: options.toolName,
       userId: options.userId,
       storage,
-      input: options.input,
+      input: stripToolCallOrigin(options.input),
       policy: options.permissionPolicy,
       disclosure: options.contextDisclosure,
       approved: true,

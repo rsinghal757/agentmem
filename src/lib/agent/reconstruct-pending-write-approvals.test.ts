@@ -44,5 +44,6 @@ describe("reconstructPendingWriteApprovalsFromMessages", () => {
     expect(restored[0]?.threadId).toBe(threadId);
     expect(restored[0]?.previousContent).toContain("one two");
     expect(restored[0]?.nextContent).toBe("# replaced\n");
+    expect(restored[0]?.originVaultMode).toBeNull();
   });
 });

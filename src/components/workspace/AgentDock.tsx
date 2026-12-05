@@ -55,6 +55,15 @@ import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { readClientAgentSettings } from "@/lib/agent/permissions/client-storage";
 import { collectNotePathsUsedSinceLastUserMessage } from "@/lib/agent/collect-notes-used-from-messages";
 import { reconstructPendingWriteApprovalsFromMessages } from "@/lib/agent/reconstruct-pending-write-approvals";
+import { enrichMessagePartsWithToolOrigins } from "@/lib/agent/enrich-tool-origins-for-persistence";
+import {
+  canExecutePendingWriteApproval,
+  makeToolCallOrigin,
+  parseToolCallOrigin,
+  resolveApprovedMutationExecution,
+  stripToolCallOrigin,
+  withToolCallOrigin,
+} from "@/lib/agent/tool-call-origin";
 import { useAgentSettings } from "@/hooks/useAgentSettings";
 import {
   resolveLiveAgentSettings,
@@ -104,6 +113,12 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   setInferenceGateRef.current = setInferenceGate;
 
   const activeChatVaultModeRef = useRef<VaultPersistenceMode>("hosted");
+  const activeChatSessionRef = useRef(
+    makeToolCallOrigin("hosted", null, ""),
+  );
+  const toolCallOriginsRef = useRef(
+    new Map<string, import("@/lib/agent/tool-call-origin").AgentToolCallOrigin>(),
+  );
 
   const transport = useMemo(
     () =>
@@ -112,6 +127,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         prepareSendMessagesRequest: async ({ messages: outgoingMessages, body }) => {
           const modeForRequest = vaultMode;
           activeChatVaultModeRef.current = modeForRequest;
+          activeChatSessionRef.current = makeToolCallOrigin(
+            modeForRequest,
+            userId,
+            vaultCacheKey,
+          );
           const settingsForRequest = resolveSettingsForAgentRequest(
             userId,
             modeForRequest,
@@ -193,6 +213,9 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
             activeChatVaultModeRef.current,
             agentSettingsRef.current,
           ),
+        onRegisterToolCallOrigin: (toolCallId, origin) => {
+          toolCallOriginsRef.current.set(toolCallId, origin);
+        },
         onNotePathsUsed: (paths) => {
           setNotesUsedPaths((current) => {
             const next = new Set(current);
@@ -260,15 +283,36 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   }, [status]);
 
   useEffect(() => {
-    if (!userId || vaultMode !== "local") {
+    if (!userId) {
       return;
     }
-    const pending = collectApprovedVaultToolsAwaitingOutput(messages);
-    for (const invocation of pending) {
+    const currentSession = makeToolCallOrigin(vaultMode, userId, vaultCacheKey);
+    for (const invocation of collectApprovedVaultToolsAwaitingOutput(messages)) {
       if (executedApprovalToolCalls.current.has(invocation.toolCallId)) {
         continue;
       }
+      const origin =
+        parseToolCallOrigin(invocation.input) ??
+        toolCallOriginsRef.current.get(invocation.toolCallId) ??
+        null;
+      const resolution = resolveApprovedMutationExecution({
+        origin,
+        current: currentSession,
+        toolName: invocation.toolName,
+      });
+      if (resolution.action === "wait_hosted") {
+        continue;
+      }
       executedApprovalToolCalls.current.add(invocation.toolCallId);
+      if (resolution.action === "refuse") {
+        void addToolOutput({
+          state: "output-error",
+          tool: invocation.toolName,
+          toolCallId: invocation.toolCallId,
+          errorText: resolution.reason,
+        });
+        continue;
+      }
       const liveSettings = resolveLiveAgentSettings(
         userId,
         vaultMode,
@@ -280,7 +324,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         threadId: activeThreadId,
         toolCallId: invocation.toolCallId,
         toolName: invocation.toolName,
-        input: invocation.input,
+        input: stripToolCallOrigin(invocation.input),
         permissionPolicy: liveSettings.policy,
         contextDisclosure: liveSettings.contextDisclosure,
         addToolOutput: (opts) => {
@@ -305,6 +349,31 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     activeThreadId,
     addToolOutput,
   ]);
+
+  useEffect(() => {
+    if (status !== "streaming" && status !== "submitted") {
+      return;
+    }
+    const session = activeChatSessionRef.current;
+    for (const message of messages) {
+      if (message.role !== "assistant") {
+        continue;
+      }
+      for (const part of message.parts) {
+        if (part.type.startsWith("tool-") && "toolCallId" in part) {
+          const toolCallId = part.toolCallId as string;
+          if (
+            !parseToolCallOrigin(
+              "input" in part ? (part.input as unknown) : null,
+            ) &&
+            !toolCallOriginsRef.current.has(toolCallId)
+          ) {
+            toolCallOriginsRef.current.set(toolCallId, session);
+          }
+        }
+      }
+    }
+  }, [messages, status]);
 
   useEffect(() => {
     if (!userId || vaultMode !== "local") {
@@ -491,7 +560,13 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   useEffect(() => {
     if (isLoadingHistory) return;
 
-    const unsaved = collectUnsavedHistoryMessages(messages, persistedSnapshots.current);
+    const enrichedForPersistence = messages.map((message) =>
+      enrichMessagePartsWithToolOrigins(message, toolCallOriginsRef.current),
+    );
+    const unsaved = collectUnsavedHistoryMessages(
+      enrichedForPersistence,
+      persistedSnapshots.current,
+    );
     if (unsaved.length === 0) return;
 
     fetch("/api/chat/history", {
@@ -746,6 +821,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                     pending.toolCallId,
                   )}
                   pending={pending}
+                  vaultSession={{
+                    vaultMode,
+                    userId: userId ?? "",
+                    vaultCacheKey,
+                  }}
                   onDeny={() => {
                     void addToolOutput({
                       state: "output-error",
@@ -764,6 +844,32 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                   }}
                   onApprove={() => {
                     if (!userId) {
+                      return;
+                    }
+                    const vaultSession = {
+                      vaultMode,
+                      userId,
+                      vaultCacheKey,
+                    };
+                    const execCheck = canExecutePendingWriteApproval(
+                      pending,
+                      vaultSession,
+                    );
+                    if (!execCheck.ok) {
+                      void addToolOutput({
+                        state: "output-error",
+                        tool: "vault_write",
+                        toolCallId: pending.toolCallId,
+                        errorText: execCheck.reason,
+                      });
+                      setPendingWriteApprovals((current) => {
+                        const key = pendingWriteApprovalStorageKey(
+                          pending.threadId,
+                          pending.toolCallId,
+                        );
+                        const { [key]: _removed, ...rest } = current;
+                        return rest;
+                      });
                       return;
                     }
                     setPendingWriteApprovals((current) => {
@@ -785,11 +891,18 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                       threadId: pending.threadId,
                       toolCallId: pending.toolCallId,
                       toolName: "vault_write",
-                      input: {
-                        path: pending.path,
-                        content: pending.nextContent,
-                        reason: pending.reason,
-                      },
+                      input: withToolCallOrigin(
+                        {
+                          path: pending.path,
+                          content: pending.nextContent,
+                          reason: pending.reason,
+                        },
+                        {
+                          vaultMode: pending.originVaultMode!,
+                          userId: pending.originUserId,
+                          vaultCacheKey: pending.originVaultCacheKey,
+                        },
+                      ),
                       permissionPolicy: liveSettings.policy,
                       contextDisclosure: liveSettings.contextDisclosure,
                       addToolOutput: (opts) => {
