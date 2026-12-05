@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR #69 — fake-indexeddb test preload; best-effort audit append; notes-used derived per turn)
+**Last updated**: 2026-12-05 (PR #69 — list ancestor dirs for scoped folders; scope discovery matrix; Codex r4810087712)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 

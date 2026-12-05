@@ -11,6 +11,7 @@ import {
 import { filterSearchResultsForDisclosure } from "./context-disclosure";
 import { evaluateVaultToolPermission } from "./permissions/check";
 import {
+  filterListPathsForAgentOutputs,
   filterPathsForAgentOutputs,
   isPathAllowedInAgentOutputs,
 } from "./permissions/path-output-filter";
@@ -185,7 +186,7 @@ function sanitizeListOutput(
   policy: AgentPermissionPolicy,
   disclosure: AgentContextDisclosure,
 ) {
-  const files = filterPathsForAgentOutputs(output.files, policy, disclosure);
+  const files = filterListPathsForAgentOutputs(output.files, policy, disclosure);
   return {
     ...output,
     files,

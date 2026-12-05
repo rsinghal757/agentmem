@@ -76,6 +76,26 @@ function isPathInScope(path: string): boolean {
 describe("runVaultToolWithPermissions scoped outputs", () => {
   const storage = new InMemoryVaultStorage();
 
+  it("shallow root listing keeps ancestor directory toward scoped folder", async () => {
+    const listUser = `${userId}-shallow-root`;
+    const shallowStorage = new InMemoryVaultStorage();
+    await shallowStorage.write(listUser, "projects/public/note.md", "# n\n");
+    await shallowStorage.write(listUser, "other/top.md", "# o\n");
+
+    const output = await runVaultToolWithPermissions({
+      toolName: "vault_list",
+      userId: listUser,
+      storage: shallowStorage,
+      input: { directory: "", recursive: false },
+      policy: scopedPolicy,
+      disclosure,
+    });
+
+    const paths = collectPathsFromToolOutput("vault_list", output);
+    expect(paths).toContain("projects");
+    expect(paths).not.toContain("other");
+  });
+
   it("filters recursive list under an ancestor directory", async () => {
     await storage.write(userId, "projects/public/ok.md", "# ok\n");
     await storage.write(userId, "projects/public/secret/hidden.md", "# hidden\n");
