@@ -120,7 +120,6 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   const { agentSettings } = useAgentSettings(userId);
   const agentSettingsRef = useRef(agentSettings);
   agentSettingsRef.current = agentSettings;
-  const [notesUsedPaths, setNotesUsedPaths] = useState<string[]>([]);
   const [pendingWriteApprovals, setPendingWriteApprovals] = useState<
     Record<string, PendingWriteApproval>
   >({});
@@ -246,15 +245,6 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           ),
         onRegisterToolCallOrigin: (toolCallId, origin) => {
           toolCallOriginsRef.current.set(toolCallId, origin);
-        },
-        onNotePathsUsed: (paths) => {
-          setNotesUsedPaths((current) => {
-            const next = new Set(current);
-            for (const path of paths) {
-              next.add(path);
-            }
-            return [...next];
-          });
         },
         onPendingWriteApproval: (update) => {
           setPendingWriteApprovals((current) => {
@@ -389,15 +379,6 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         contextDisclosure: liveSettings.contextDisclosure,
         addToolOutput: (opts) => {
           void addToolOutput(opts);
-        },
-        onNotePathsUsed: (paths) => {
-          setNotesUsedPaths((current) => {
-            const next = new Set(current);
-            for (const path of paths) {
-              next.add(path);
-            }
-            return [...next];
-          });
         },
       });
     }
@@ -572,13 +553,10 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     [setMessages, userId, vaultMode],
   );
 
-  useEffect(() => {
-    const fromMessages = collectNotePathsUsedSinceLastUserMessage(messages);
-    setNotesUsedPaths((current) => {
-      const merged = new Set([...fromMessages, ...current]);
-      return [...merged];
-    });
-  }, [messages]);
+  const notesUsedPaths = useMemo(
+    () => collectNotePathsUsedSinceLastUserMessage(messages),
+    [messages],
+  );
 
   useEffect(() => {
     const params = new URLSearchParams({ vaultMode });
@@ -717,7 +695,6 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   function submit() {
     if (!input.trim() || isLoading) return;
     const text = input.trim();
-    setNotesUsedPaths([]);
     setInput("");
     if (inputRef.current) inputRef.current.style.height = "auto";
     sendMessage({ text });
@@ -1010,15 +987,6 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                       addToolOutput: (opts) => {
                         void addToolOutput(opts);
                       },
-                      onNotePathsUsed: (paths) => {
-                        setNotesUsedPaths((current) => {
-                          const next = new Set(current);
-                          for (const path of paths) {
-                            next.add(path);
-                          }
-                          return [...next];
-                        });
-                      },
                     });
                   }}
                 />
@@ -1119,15 +1087,6 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
                         contextDisclosure: liveSettings.contextDisclosure,
                         addToolOutput: (opts) => {
                           void addToolOutput(opts);
-                        },
-                        onNotePathsUsed: (paths) => {
-                          setNotesUsedPaths((current) => {
-                            const next = new Set(current);
-                            for (const path of paths) {
-                              next.add(path);
-                            }
-                            return [...next];
-                          });
                         },
                       });
                     }}

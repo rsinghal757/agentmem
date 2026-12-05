@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, beforeEach } from "bun:test";
 import type { UIMessage } from "ai";
 import { InMemoryVaultStorage } from "@/lib/vault/memory-storage";
 import { setClientVaultStorage } from "@/lib/vault/client/local-storage";
@@ -10,6 +10,8 @@ import { createClientVaultToolOnToolCall } from "./client-vault-tool-handler";
 import { everyVaultToolCallHasTerminalOutput } from "./local-tool-call-lifecycle";
 import type { AgentPermissionPolicy } from "@/types/agent-permissions";
 import { runVaultToolWithPermissions } from "./permission-aware-vault-tools";
+import { resetToolCallExecutionClaims } from "./approval-reconciliation";
+import { installMemoryAgentEditAuditStore } from "./test-memory-agent-audit-store";
 
 const userId = "policy-sweep-user";
 
@@ -158,6 +160,11 @@ const policyTransitions: {
 ];
 
 describe("local vault tool policy sweep", () => {
+  beforeEach(() => {
+    installMemoryAgentEditAuditStore();
+    resetToolCallExecutionClaims();
+  });
+
   for (const tool of VAULT_TOOL_NAMES) {
     it(`${tool} denied under narrow scope returns error output`, async () => {
       const decision = evaluateVaultToolPermission(

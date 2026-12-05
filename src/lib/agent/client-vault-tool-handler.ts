@@ -416,7 +416,7 @@ export function createClientVaultToolOnToolCall({
           output,
           storage,
         );
-        await recordAgentEditAudit({
+        void recordAgentEditAudit({
           userId,
           threadId,
           toolCallId: toolCall.toolCallId,
@@ -543,7 +543,7 @@ export async function executeApprovedLocalVaultTool(options: {
         output,
         storage,
       );
-      await recordAgentEditAudit({
+      void recordAgentEditAudit({
         userId: options.userId,
         threadId: options.threadId,
         toolCallId: options.toolCallId,

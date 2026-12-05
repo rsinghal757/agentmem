@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, beforeEach } from "bun:test";
 import type { UIMessage } from "ai";
 import { InMemoryVaultStorage } from "@/lib/vault/memory-storage";
 import { setClientVaultStorage } from "@/lib/vault/client/local-storage";
@@ -20,9 +20,11 @@ import {
   stripToolCallOrigin,
   withToolCallOrigin,
 } from "./tool-call-origin";
+import { resetToolCallExecutionClaims } from "./approval-reconciliation";
 import type { VaultPersistenceMode } from "@/lib/vault/client/mode";
 import type { VaultToolName } from "@/lib/vault/vault-tool-names";
 import { enrichMessagePartsWithToolOrigins } from "./enrich-tool-origins-for-persistence";
+import { installMemoryAgentEditAuditStore } from "./test-memory-agent-audit-store";
 
 const userId = "vault-mode-user";
 const cacheKey = "local:matrix";
@@ -131,6 +133,11 @@ async function tryRunApprovedLocalMutation(options: {
 }
 
 describe("approval vault mode binding matrix", () => {
+  beforeEach(() => {
+    installMemoryAgentEditAuditStore();
+    resetToolCallExecutionClaims();
+  });
+
   const origins: VaultPersistenceMode[] = ["local", "hosted"];
   const approveModes: VaultPersistenceMode[] = ["local", "hosted"];
   const sources: OriginSource[] = ["live", "restored"];

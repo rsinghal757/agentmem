@@ -78,6 +78,13 @@ export async function recordAgentEditAudit(options: {
     failureMessage,
     createdAt: Date.now(),
   };
-  await getAgentEditAuditStore().append(entry);
+  try {
+    await getAgentEditAuditStore().append(entry);
+  } catch (error) {
+    console.warn(
+      "[agent-edit-audit] append failed (mutation result unchanged)",
+      error,
+    );
+  }
   return entry;
 }
