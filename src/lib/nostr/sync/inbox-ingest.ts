@@ -8,6 +8,7 @@ import {
   revisionParentIds,
 } from "@/lib/vault/note-revision-engine";
 import { normalizeVaultPath } from "@/lib/vault/paths";
+import { destinationPathOccupiedByOtherNote } from "./sync-path-collision";
 
 export function payloadToNoteRevision(payload: {
   noteId: string;
@@ -144,6 +145,14 @@ export async function ingestRemoteRevision(
     if (!revisionWouldApplyToHead(currentHead, revision)) {
       return "duplicate";
     }
+  }
+
+  if (await destinationPathOccupiedByOtherNote(storage, userId, revision)) {
+    if (existing) {
+      return "duplicate";
+    }
+    await storage.storeOrphanRevision(userId, revision);
+    return "stored";
   }
 
   if (revisionWouldApplyToHead(currentHead, revision)) {

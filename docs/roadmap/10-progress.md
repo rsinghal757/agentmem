@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR 09 Codex round 3: IDB move tx safety, tombstone restore ingest, relay event filter, batch bounds)
+**Last updated**: 2026-12-05 (PR 09 Codex round 4: sync path collisions, retry fresh settings)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
@@ -26,7 +26,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |---------|--------|
 | `bun run typecheck` | See PR #70 CI |
 | `bun run lint` | See PR #70 CI |
-| `CI=true bun test` | **689 pass**, 0 fail (162 files) |
+| `CI=true bun test` | **694 pass**, 0 fail (164 files) |
 | `bun run build` | See PR #70 CI |
 | `bunx drizzle-kit check` | See PR #70 CI |
 
@@ -48,6 +48,8 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 - Tombstone heads kept for parent match (remote restore after delete).
 - Relay pull: vault-tag prefilter + per-event decrypt skip (no batch abort).
 - Inbox batch: head advancement-only progress, duplicate skips re-archive, bounded passes.
+- Inbound path collisions archive to orphans (encrypted at rest); `applySyncedRevision` guards on IDB/memory.
+- Outbox retry / lifecycle flush re-read sync settings + relays at fire time via `relay-sync-context`.
 
 ## Next actions
 

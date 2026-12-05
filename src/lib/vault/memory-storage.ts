@@ -7,6 +7,7 @@ import { MemoryVaultSearchIndex } from "@/lib/vault/retrieval/memory-search-inde
 import { upsertSearchDocument } from "@/lib/vault/retrieval/index-sync";
 import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { normalizeVaultPath } from "./paths";
+import { VaultSyncPathCollisionError } from "./errors";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 import {
   assertRestorePathsAvailable,
@@ -118,11 +119,23 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     this.appendRevision(userId, revision);
   }
 
+  private assertSyncDestinationPathAllowed(
+    occupant: StoredNote | null | undefined,
+    revision: NoteRevision,
+    path: string,
+  ): void {
+    if (!occupant || occupant.deleted) return;
+    if (occupant.noteId !== revision.noteId) {
+      throw new VaultSyncPathCollisionError(path, revision.noteId, occupant.noteId);
+    }
+  }
+
   async applySyncedRevision(userId: string, revision: NoteRevision): Promise<void> {
     const normalizedPath = normalizeVaultPath(revision.path);
     const timestamp = revision.timestamp ?? Date.now();
     if (revision.operation === "delete") {
       const existing = this.getStoredAtPath(userId, normalizedPath);
+      this.assertSyncDestinationPathAllowed(existing, revision, normalizedPath);
       this.appendRevision(userId, revision);
       if (existing) {
         this.notesByPath.delete(vaultStorageKey(userId, normalizedPath));
@@ -141,6 +154,8 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
         await this.searchIndex.remove(userId, fromPath);
       }
     }
+    const destOccupant = this.getStoredAtPath(userId, normalizedPath);
+    this.assertSyncDestinationPathAllowed(destOccupant, revision, normalizedPath);
     this.appendRevision(userId, revision);
     const note: StoredNote = {
       userId,
@@ -160,6 +175,7 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     return;
   }
     const existing = this.getStoredAtPath(userId, normalizedPath);
+    this.assertSyncDestinationPathAllowed(existing, revision, normalizedPath);
     this.appendRevision(userId, revision);
     if (!existing || existing.deleted) {
       const note: StoredNote = {

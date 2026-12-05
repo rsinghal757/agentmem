@@ -187,8 +187,6 @@ export async function onRevisionCommittedForSync(input: {
   if (result.outcome === "failed" && input.storage && input.signer) {
     scheduleOutboxRetryAfterBackoff({
       userId: input.userId,
-      signer: input.signer,
-      settings: input.settings,
       storage: input.storage,
       delayMs: computeNextBackoffMs(1),
     });
@@ -227,8 +225,6 @@ export async function flushRelayOutboxNow(input: {
   if (failed && failed.outcome === "failed") {
     scheduleOutboxRetryAfterBackoff({
       userId: input.userId,
-      signer: input.signer,
-      settings: input.settings,
       storage: input.storage,
       delayMs: computeNextBackoffMs(1),
     });

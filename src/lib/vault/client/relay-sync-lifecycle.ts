@@ -1,38 +1,26 @@
 "use client";
 
-import type { RevisionCapableVaultStorage } from "@/types/vault";
-import type { NostrSigner } from "@/types/nostr-signer";
-import { getNostrSigner } from "@/lib/nostr/signer";
 import {
   ensureSyncOutboxAncestors,
   pullRevisionsFromRelays,
-  readClientRelaySettings,
 } from "@/lib/nostr/sync/sync-coordinator";
 import { cancelScheduledOutboxRetry, runOutboxFlushLocked } from "@/lib/nostr/sync/outbox-retry-scheduler";
-import { getClientVaultStorage } from "./local-storage";
-import { readOfflineVaultUserId } from "./offline-vault-user";
-import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
+import { resolveClientRelaySyncContext } from "./relay-sync-context";
 
 const RELAY_PULL_INTERVAL_MS = 60_000;
 
 let activeCleanup: (() => void) | null = null;
 
 async function runRelaySyncCycle(): Promise<void> {
-  const userId = readOfflineVaultUserId();
-  const signer = getNostrSigner();
-  const storage = getClientVaultStorage();
-  if (!userId || !signer || !isRevisionCapableStorage(storage)) return;
+  const ctx = resolveClientRelaySyncContext();
+  if (!ctx || !ctx.settings.syncEnabled || ctx.settings.relayUrls.length === 0) return;
 
-  const settings =
-    typeof globalThis.localStorage !== "undefined"
-      ? readClientRelaySettings(globalThis.localStorage)
-      : { version: 1 as const, syncEnabled: false, relayUrls: [] };
-  if (!settings.syncEnabled || settings.relayUrls.length === 0) return;
+  const { userId, signer, settings, storage } = ctx;
 
   await ensureSyncOutboxAncestors({ userId, storage, settings });
-  await runOutboxFlushLocked({ userId, signer, settings, storage });
+  await runOutboxFlushLocked({ userId, storage });
   await pullRevisionsFromRelays({ userId, signer, settings, storage });
-  await runOutboxFlushLocked({ userId, signer, settings, storage });
+  await runOutboxFlushLocked({ userId, storage });
 }
 
 /** Starts pull/flush on interval, when coming online, and once immediately. */

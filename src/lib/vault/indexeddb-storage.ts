@@ -8,6 +8,7 @@ import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { upsertSearchDocument } from "@/lib/vault/retrieval/index-sync";
 import { readVaultRetrievalSettings } from "@/lib/vault/retrieval/settings";
 import { normalizeVaultPath } from "./paths";
+import { VaultSyncPathCollisionError } from "./errors";
 import { filterVaultListedPaths, vaultStorageKey } from "./storage-keys";
 import {
   assertRestorePathsAvailable,
@@ -261,6 +262,17 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     await idbTransactionDone(tx);
   }
 
+  private assertSyncDestinationPathAllowed(
+    occupant: VaultNoteRecord | undefined,
+    revision: NoteRevision,
+    path: string,
+  ): void {
+    if (!occupant || occupant.deleted) return;
+    if (occupant.noteId !== revision.noteId) {
+      throw new VaultSyncPathCollisionError(path, revision.noteId, occupant.noteId);
+    }
+  }
+
   async applySyncedRevision(userId: string, revision: NoteRevision): Promise<void> {
     const normalizedPath = normalizeVaultPath(revision.path);
     const db = await this.openDatabase();
@@ -271,6 +283,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
 
     if (revision.operation === "delete") {
       const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+      this.assertSyncDestinationPathAllowed(existing, revision, normalizedPath);
       if (existing) {
         notes.delete(vaultStorageKey(userId, normalizedPath));
       }
@@ -292,6 +305,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
         }
       }
       const target = await this.getRecordFromStore(notes, userId, normalizedPath);
+      this.assertSyncDestinationPathAllowed(target, revision, normalizedPath);
       const record: VaultNoteRecord = {
         key: vaultStorageKey(userId, normalizedPath),
         userId,
@@ -320,6 +334,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     }
 
     const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+    this.assertSyncDestinationPathAllowed(existing, revision, normalizedPath);
     if (!existing || existing.deleted) {
       const record: VaultNoteRecord = {
         key: vaultStorageKey(userId, normalizedPath),
