@@ -117,6 +117,16 @@ function toolCallIsProviderExecuted(
   return toolCall.providerExecuted === true;
 }
 
+function clientVaultToolErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof AgentPermissionDeniedError) {
+    return error.message;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return fallback;
+}
+
 export async function capturePreMutationContent(
   userId: string,
   toolName: VaultToolName,
@@ -256,137 +266,145 @@ export function createClientVaultToolOnToolCall({
     const storage = getClientVaultStorage();
     const { policy: permissionPolicy, contextDisclosure } = getAgentSettings();
 
-    const deferral = await shouldDeferLocalVaultToolExecution({
-      toolName,
-      toolCallId: toolCall.toolCallId,
-      input: stripToolCallOrigin(toolCall.input),
-      messages,
-      policy: permissionPolicy,
-      userId,
-      storage,
-    });
-
-    if (deferral.reason && !deferral.defer) {
-      if (isVaultToolMutation(toolName)) {
-        const blockedPre = await capturePreMutationContent(
-          userId,
-          toolName,
-          toolCall.input,
-          storage,
-        );
-        await recordAgentEditAudit({
-          userId,
-          threadId,
-          toolCallId: toolCall.toolCallId,
-          toolName,
-          input: toolCall.input,
-          output: null,
-          previousContent: blockedPre,
-          nextContent: null,
-          reason:
-            (toolCall.input as { reason?: string }).reason ?? "Agent edit",
-          approvalStatus: "denied",
-          executionError: deferral.reason,
-        });
-      }
-      addToolOutput({
-        state: "output-error",
-        tool: toolName,
-        toolCallId: toolCall.toolCallId,
-        errorText: deferral.reason,
-      });
-      return;
-    }
-
-    if (deferral.defer) {
-      if (sdkOwnsToolApprovalLifecycle(messages, toolCall.toolCallId)) {
-        return;
-      }
-      if (toolName === "vault_write") {
-        const snapshot = await captureWriteSnapshot(userId, toolCall.input);
-        if (snapshot.path && snapshot.next !== null) {
-          onPendingWriteApproval?.({
-            kind: "set",
-            pending: {
-              threadId,
-              toolCallId: toolCall.toolCallId,
-              originVaultMode: requestOrigin.vaultMode,
-              originUserId: requestOrigin.userId,
-              originVaultCacheKey: requestOrigin.vaultCacheKey,
-              path: snapshot.path,
-              reason:
-                (toolCall.input as { reason?: string }).reason ??
-                "Agent update",
-              previousContent: snapshot.previous,
-              nextContent: snapshot.next,
-              diffSummary: buildQuickDiff(snapshot.previous, snapshot.next),
-            },
-          });
-        } else {
-          addToolOutput({
-            state: "output-error",
-            tool: toolName,
-            toolCallId: toolCall.toolCallId,
-            errorText:
-              "Deferred write could not show an approval prompt (invalid path or content)",
-          });
-        }
-        return;
-      }
-
-      if (isDeferredLocalApprovalTool(toolName)) {
-        if (onPendingLocalToolApproval) {
-          onPendingLocalToolApproval({
-            kind: "set",
-            pending: {
-              threadId,
-              toolCallId: toolCall.toolCallId,
-              toolName,
-              originVaultMode: requestOrigin.vaultMode,
-              originUserId: requestOrigin.userId,
-              originVaultCacheKey: requestOrigin.vaultCacheKey,
-              input: toolCall.input,
-              reason: deferral.reason ?? "Approval required",
-              detail: describePendingLocalToolApproval(toolName, toolCall.input),
-            },
-          });
-        } else {
-          addToolOutput({
-            state: "output-error",
-            tool: toolName,
-            toolCallId: toolCall.toolCallId,
-            errorText:
-              deferral.reason ??
-              "This vault action requires approval but no approval UI is available",
-          });
-        }
-        return;
-      }
-
-      addToolOutput({
-        state: "output-error",
-        tool: toolName,
-        toolCallId: toolCall.toolCallId,
-        errorText:
-          deferral.reason ??
-          "This vault action requires approval but could not be deferred safely",
-      });
-      return;
-    }
-
-    if (!tryClaimToolCallExecution(toolCall.toolCallId)) {
-      return;
-    }
-
-    const approved = toolCallHasApprovedApproval(messages, toolCall.toolCallId);
-    const preMutationContent = isVaultToolMutation(toolName)
-      ? await capturePreMutationContent(userId, toolName, toolCall.input, storage)
-      : null;
-    const approvalStatus = approved ? "approved" : "not_required";
-    const editReason =
-      (toolCall.input as { reason?: string }).reason ?? "Agent edit";
-
     try {
+      const deferral = await shouldDeferLocalVaultToolExecution({
+        toolName,
+        toolCallId: toolCall.toolCallId,
+        input: stripToolCallOrigin(toolCall.input),
+        messages,
+        policy: permissionPolicy,
+        userId,
+        storage,
+      });
+
+      if (deferral.reason && !deferral.defer) {
+        if (isVaultToolMutation(toolName)) {
+          const blockedPre = await capturePreMutationContent(
+            userId,
+            toolName,
+            toolCall.input,
+            storage,
+          );
+          await recordAgentEditAudit({
+            userId,
+            threadId,
+            toolCallId: toolCall.toolCallId,
+            toolName,
+            input: toolCall.input,
+            output: null,
+            previousContent: blockedPre,
+            nextContent: null,
+            reason:
+              (toolCall.input as { reason?: string }).reason ?? "Agent edit",
+            approvalStatus: "denied",
+            executionError: deferral.reason,
+          });
+        }
+        addToolOutput({
+          state: "output-error",
+          tool: toolName,
+          toolCallId: toolCall.toolCallId,
+          errorText: deferral.reason,
+        });
+        return;
+      }
+
+      if (deferral.defer) {
+        if (sdkOwnsToolApprovalLifecycle(messages, toolCall.toolCallId)) {
+          return;
+        }
+        if (toolName === "vault_write") {
+          const snapshot = await captureWriteSnapshot(userId, toolCall.input);
+          if (snapshot.path && snapshot.next !== null) {
+            onPendingWriteApproval?.({
+              kind: "set",
+              pending: {
+                threadId,
+                toolCallId: toolCall.toolCallId,
+                originVaultMode: requestOrigin.vaultMode,
+                originUserId: requestOrigin.userId,
+                originVaultCacheKey: requestOrigin.vaultCacheKey,
+                path: snapshot.path,
+                reason:
+                  (toolCall.input as { reason?: string }).reason ??
+                  "Agent update",
+                previousContent: snapshot.previous,
+                nextContent: snapshot.next,
+                diffSummary: buildQuickDiff(snapshot.previous, snapshot.next),
+              },
+            });
+          } else {
+            addToolOutput({
+              state: "output-error",
+              tool: toolName,
+              toolCallId: toolCall.toolCallId,
+              errorText:
+                "Deferred write could not show an approval prompt (invalid path or content)",
+            });
+          }
+          return;
+        }
+
+        if (isDeferredLocalApprovalTool(toolName)) {
+          if (onPendingLocalToolApproval) {
+            onPendingLocalToolApproval({
+              kind: "set",
+              pending: {
+                threadId,
+                toolCallId: toolCall.toolCallId,
+                toolName,
+                originVaultMode: requestOrigin.vaultMode,
+                originUserId: requestOrigin.userId,
+                originVaultCacheKey: requestOrigin.vaultCacheKey,
+                input: toolCall.input,
+                reason: deferral.reason ?? "Approval required",
+                detail: describePendingLocalToolApproval(
+                  toolName,
+                  toolCall.input,
+                ),
+              },
+            });
+          } else {
+            addToolOutput({
+              state: "output-error",
+              tool: toolName,
+              toolCallId: toolCall.toolCallId,
+              errorText:
+                deferral.reason ??
+                "This vault action requires approval but no approval UI is available",
+            });
+          }
+          return;
+        }
+
+        addToolOutput({
+          state: "output-error",
+          tool: toolName,
+          toolCallId: toolCall.toolCallId,
+          errorText:
+            deferral.reason ??
+            "This vault action requires approval but could not be deferred safely",
+        });
+        return;
+      }
+
+      if (!tryClaimToolCallExecution(toolCall.toolCallId)) {
+        return;
+      }
+
+      const approved = toolCallHasApprovedApproval(messages, toolCall.toolCallId);
+      const preMutationContent = isVaultToolMutation(toolName)
+        ? await capturePreMutationContent(
+            userId,
+            toolName,
+            toolCall.input,
+            storage,
+          )
+        : null;
+      const approvalStatus = approved ? "approved" : "not_required";
+      const editReason =
+        (toolCall.input as { reason?: string }).reason ?? "Agent edit";
+
       const retrieval = readVaultRetrievalSettings();
 
       const output = await runVaultToolWithPermissions({
@@ -458,26 +476,26 @@ export function createClientVaultToolOnToolCall({
         output,
       });
     } catch (error) {
-      const message =
-        error instanceof AgentPermissionDeniedError
-          ? error.message
-          : error instanceof Error
-            ? error.message
-            : "Local vault tool failed";
+      const message = clientVaultToolErrorMessage(error, "Local vault tool failed");
       if (isVaultToolMutation(toolName)) {
-        await recordAgentEditAudit({
-          userId,
-          threadId,
-          toolCallId: toolCall.toolCallId,
-          toolName,
-          input: toolCall.input,
-          output: null,
-          previousContent: preMutationContent,
-          nextContent: null,
-          reason: editReason,
-          approvalStatus,
-          executionError: message,
-        });
+        try {
+          await recordAgentEditAudit({
+            userId,
+            threadId,
+            toolCallId: toolCall.toolCallId,
+            toolName,
+            input: toolCall.input,
+            output: null,
+            previousContent: null,
+            nextContent: null,
+            reason:
+              (toolCall.input as { reason?: string }).reason ?? "Agent edit",
+            approvalStatus: "denied",
+            executionError: message,
+          });
+        } catch {
+          // Best-effort audit only
+        }
       }
       addToolOutput({
         state: "output-error",
@@ -506,18 +524,19 @@ export async function executeApprovedLocalVaultTool(options: {
   }
 
   const storage = getClientVaultStorage();
-  const preMutationContent = isVaultToolMutation(options.toolName)
-    ? await capturePreMutationContent(
-        options.userId,
-        options.toolName,
-        options.input,
-        storage,
-      )
-    : null;
   const editReason =
     (options.input as { reason?: string }).reason ?? "Agent edit";
 
   try {
+    const preMutationContent = isVaultToolMutation(options.toolName)
+      ? await capturePreMutationContent(
+          options.userId,
+          options.toolName,
+          options.input,
+          storage,
+        )
+      : null;
+
     const output = await runVaultToolWithPermissions({
       toolName: options.toolName,
       userId: options.userId,
@@ -563,26 +582,28 @@ export async function executeApprovedLocalVaultTool(options: {
       output,
     });
   } catch (error) {
-    const message =
-      error instanceof AgentPermissionDeniedError
-        ? error.message
-        : error instanceof Error
-          ? error.message
-          : "Approved local vault tool failed";
+    const message = clientVaultToolErrorMessage(
+      error,
+      "Approved local vault tool failed",
+    );
     if (isVaultToolMutation(options.toolName)) {
-      await recordAgentEditAudit({
-        userId: options.userId,
-        threadId: options.threadId,
-        toolCallId: options.toolCallId,
-        toolName: options.toolName,
-        input: options.input,
-        output: null,
-        previousContent: preMutationContent,
-        nextContent: null,
-        reason: editReason,
-        approvalStatus: "approved",
-        executionError: message,
-      });
+      try {
+        await recordAgentEditAudit({
+          userId: options.userId,
+          threadId: options.threadId,
+          toolCallId: options.toolCallId,
+          toolName: options.toolName,
+          input: options.input,
+          output: null,
+          previousContent: null,
+          nextContent: null,
+          reason: editReason,
+          approvalStatus: "approved",
+          executionError: message,
+        });
+      } catch {
+        // Best-effort audit only
+      }
     }
     options.addToolOutput({
       state: "output-error",

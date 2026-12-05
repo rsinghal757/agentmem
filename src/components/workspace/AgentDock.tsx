@@ -92,6 +92,7 @@ import {
   tryClaimToolCallExecution,
 } from "@/lib/agent/approval-reconciliation";
 import { AgentNotesUsedStrip } from "@/components/workspace/AgentNotesUsedStrip";
+import { deriveChatRequestVaultMode } from "@/lib/agent/derive-chat-request-vault-mode";
 
 type ThreadSummary = {
   id: string;
@@ -142,9 +143,27 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   const setInferenceGateRef = useRef(setInferenceGate);
   setInferenceGateRef.current = setInferenceGate;
 
-  const activeChatVaultModeRef = useRef<VaultPersistenceMode>("hosted");
+  const activeChatVaultModeRef = useRef<VaultPersistenceMode>(vaultMode);
   const activeChatSessionRef = useRef(
-    makeToolCallOrigin("hosted", null, ""),
+    makeToolCallOrigin(vaultMode, userId, vaultCacheKey),
+  );
+
+  const syncActiveChatRequestVaultMode = useCallback(
+    (approvalId?: string) => {
+      const derived = deriveChatRequestVaultMode(messagesRef.current, {
+        uiVaultMode: vaultMode,
+        pendingWriteApprovals,
+        pendingLocalToolApprovals,
+        approvalId,
+      });
+      activeChatVaultModeRef.current = derived;
+      activeChatSessionRef.current = makeToolCallOrigin(
+        derived,
+        userId,
+        vaultCacheKey,
+      );
+    },
+    [vaultMode, userId, vaultCacheKey, pendingWriteApprovals, pendingLocalToolApprovals],
   );
   const toolCallOriginsRef = useRef(
     new Map<string, import("@/lib/agent/tool-call-origin").AgentToolCallOrigin>(),
@@ -538,6 +557,30 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
               ]),
             ),
           }));
+          const derivedAfterRestore = deriveChatRequestVaultMode(loadedMessages, {
+            uiVaultMode: vaultMode,
+            pendingWriteApprovals: Object.fromEntries(
+              restoredWrites.map((pending) => [
+                pendingWriteApprovalStorageKey(pending.threadId, pending.toolCallId),
+                pending,
+              ]),
+            ),
+            pendingLocalToolApprovals: Object.fromEntries(
+              restoredTools.map((pending) => [
+                pendingLocalToolApprovalStorageKey(
+                  pending.threadId,
+                  pending.toolCallId,
+                ),
+                pending,
+              ]),
+            ),
+          });
+          activeChatVaultModeRef.current = derivedAfterRestore;
+          activeChatSessionRef.current = makeToolCallOrigin(
+            derivedAfterRestore,
+            userId,
+            vaultCacheKey,
+          );
         } else {
           setPendingWriteApprovals({});
           setPendingLocalToolApprovals({});
@@ -658,6 +701,13 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
   }, [messages]);
 
+  useEffect(() => {
+    if (isLoadingHistory) {
+      return;
+    }
+    syncActiveChatRequestVaultMode();
+  }, [isLoadingHistory, messages, syncActiveChatRequestVaultMode]);
+
   async function clearThread() {
     const threadId = activeThreadId;
     await fetch(`/api/chat/history?threadId=${encodeURIComponent(threadId)}`, {
@@ -705,20 +755,22 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
 
   const handleToolApprove = useCallback(
     (approvalId: string) => {
+      syncActiveChatRequestVaultMode(approvalId);
       void addToolApprovalResponse({ id: approvalId, approved: true });
     },
-    [addToolApprovalResponse],
+    [addToolApprovalResponse, syncActiveChatRequestVaultMode],
   );
 
   const handleToolDeny = useCallback(
     (approvalId: string) => {
+      syncActiveChatRequestVaultMode(approvalId);
       void addToolApprovalResponse({
         id: approvalId,
         approved: false,
         reason: "Denied by user",
       });
     },
-    [addToolApprovalResponse],
+    [addToolApprovalResponse, syncActiveChatRequestVaultMode],
   );
 
   const showNotesUsed =
