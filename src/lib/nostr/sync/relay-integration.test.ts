@@ -9,6 +9,9 @@ import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { createTestSyncOutboxStorage } from "./outbox-storage";
 import { flushOutboxEntry } from "./outbox-engine";
 import { createSimplePoolPublisher } from "./relay-publisher";
+import { buildSignedRevisionEvent } from "@/lib/nostr/relay/event-builder";
+import { createNoteRevision } from "@/lib/vault/note-revision-engine";
+import type { Event } from "nostr-tools";
 import {
   pullRevisionsFromRelays,
   resetSyncCoordinatorForTests,
@@ -182,5 +185,70 @@ describe("relay integration (mock ws)", () => {
     });
     expect(ingested).toBeGreaterThan(0);
     expect(await empty.read(userId, revision.path)).toBe("from relay");
+  });
+
+  test("pull skips foreign-vault and invalid events without blocking ingest", async () => {
+    const revision = await revisionFromWrite("filtered.md", "kept");
+    const settings = { version: 1 as const, syncEnabled: true, relayUrls: [relay.url] };
+    await outbox.enqueue({
+      userId,
+      revisionId: revision.revisionId,
+      vaultId,
+      status: "pending",
+      attemptCount: 0,
+      nextAttemptAt: Date.now(),
+      relayAcks: { [relay.url]: "pending" },
+    });
+    const publisher = createSimplePoolPublisher({ relayUrls: settings.relayUrls, signer });
+    try {
+      await flushOutboxEntry({
+        outbox,
+        publisher,
+        signer,
+        authorPubkeyHex: pubkey,
+        settings,
+        userId,
+        revision,
+        vaultId,
+      });
+    } finally {
+      publisher.destroy();
+    }
+
+    const foreignRevision = createNoteRevision({
+      noteId: "foreign-note",
+      revisionId: randomUUID(),
+      path: "foreign.md",
+      markdown: "drop me",
+      operation: "create",
+      parentRevisionIds: [],
+    });
+    const { event: foreignEvent } = await buildSignedRevisionEvent({
+      signer,
+      authorPubkeyHex: pubkey,
+      vaultId: "foreign-vault-not-local",
+      revision: foreignRevision,
+    });
+    relay.events.push(foreignEvent);
+    relay.events.push({
+      id: randomUUID().replace(/-/g, ""),
+      pubkey,
+      kind: 1,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [],
+      content: "not a revision",
+      sig: "0".repeat(128),
+    } as Event);
+
+    const empty = new IndexedDbVaultStorage(indexedDB, `agentmem-vault-test-${randomUUID()}`);
+    const ingested = await pullRevisionsFromRelays({
+      userId,
+      signer,
+      settings,
+      storage: empty,
+    });
+    expect(ingested).toBe(1);
+    expect(await empty.read(userId, revision.path)).toBe("kept");
+    expect(await empty.exists(userId, foreignRevision.path)).toBe(false);
   });
 });

@@ -281,13 +281,14 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     }
 
     if (revision.operation === "move") {
+      let searchRemoveFrom: string | null = null;
       const fromPathRaw = revision.meta?.fromPath;
       if (typeof fromPathRaw === "string" && fromPathRaw.length > 0) {
         const fromPath = normalizeVaultPath(fromPathRaw);
         const source = await this.getRecordFromStore(notes, userId, fromPath);
         if (source && source.noteId === revision.noteId) {
           notes.delete(vaultStorageKey(userId, fromPath));
-          await this.searchIndex.remove(userId, fromPath);
+          searchRemoveFrom = fromPath;
         }
       }
       const target = await this.getRecordFromStore(notes, userId, normalizedPath);
@@ -305,6 +306,9 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       notes.put(record);
       await this.putRevision(userId, revision, { notes, revisions });
       await idbTransactionDone(tx);
+      if (searchRemoveFrom) {
+        await this.searchIndex.remove(userId, searchRemoveFrom);
+      }
       await syncSearchAfterMutation(
         this.searchIndex,
         userId,

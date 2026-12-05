@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR 09 Codex round 2: encrypted sync ingest, ancestor backfill, workspace lifecycle host)
+**Last updated**: 2026-12-05 (PR 09 Codex round 3: IDB move tx safety, tombstone restore ingest, relay event filter, batch bounds)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
@@ -26,7 +26,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |---------|--------|
 | `bun run typecheck` | See PR #70 CI |
 | `bun run lint` | See PR #70 CI |
-| `CI=true bun test` | **685 pass**, 0 fail (159 files) |
+| `CI=true bun test` | **689 pass**, 0 fail (162 files) |
 | `bun run build` | See PR #70 CI |
 | `bunx drizzle-kit check` | See PR #70 CI |
 
@@ -44,7 +44,10 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 - Ancestor outbox backfill (parent-first, idempotent) when sync becomes eligible.
 - Inbox ingest: resolve by `noteId`, move source removal, batch topological multi-pass, delete duplicate guard.
 - `RelaySyncLifecycleHost` in workspace shells (not settings-only).
-- Regression: `relay-sync-convergence.e2e.test.ts`, `encrypted-sync-tombstone.test.ts`, move/batch/ancestor tests.
+- IDB sync move: search-index removal after notes/revisions transaction commits.
+- Tombstone heads kept for parent match (remote restore after delete).
+- Relay pull: vault-tag prefilter + per-event decrypt skip (no batch abort).
+- Inbox batch: head advancement-only progress, duplicate skips re-archive, bounded passes.
 
 ## Next actions
 

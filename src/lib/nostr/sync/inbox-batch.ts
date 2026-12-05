@@ -7,27 +7,27 @@ export async function ingestRevisionBatch(
   storage: RevisionCapableVaultStorage,
   userId: string,
   revisions: NoteRevision[],
-): Promise<{ applied: number; stored: number; duplicate: number }> {
+): Promise<{ applied: number; stored: number; duplicate: number; passes: number }> {
   const sorted = topologicalSortRevisions(revisions);
-  const counts = { applied: 0, stored: 0, duplicate: 0 };
+  const counts = { applied: 0, stored: 0, duplicate: 0, passes: 0 };
   if (sorted.length === 0) return counts;
 
-  const maxPasses = Math.max(2, sorted.length + 1);
+  const maxPasses = Math.min(sorted.length, 64);
   for (let pass = 0; pass < maxPasses; pass += 1) {
-    let progress = false;
+    counts.passes += 1;
+    let advancedHead = false;
     for (const revision of sorted) {
       const result = await ingestRemoteRevision(storage, userId, revision);
       if (result === "applied") {
         counts.applied += 1;
-        progress = true;
+        advancedHead = true;
       } else if (result === "stored") {
         counts.stored += 1;
-        progress = true;
       } else if (result === "duplicate") {
         counts.duplicate += 1;
       }
     }
-    if (!progress) break;
+    if (!advancedHead) break;
   }
   return counts;
 }

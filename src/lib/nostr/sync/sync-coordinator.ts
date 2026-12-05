@@ -25,6 +25,7 @@ import {
   enqueueMissingAncestorsForNote,
 } from "./ancestor-outbox-backfill";
 import { decryptRevisionEvent } from "./inbox-ingest";
+import { readRevisionVaultTag } from "@/lib/nostr/relay/event-validator";
 import { ingestRevisionBatch } from "./inbox-batch";
 import { scheduleOutboxRetryAfterBackoff } from "./outbox-retry-scheduler";
 import { computeNextBackoffMs } from "./outbox-types";
@@ -256,15 +257,44 @@ export async function pullRevisionsFromRelays(input: {
     since: input.since,
   });
   const revisions: NoteRevision[] = [];
+  let skippedForeignVault = 0;
+  let skippedInvalidEvent = 0;
   for (const event of events) {
-    revisions.push(
-      await decryptRevisionEvent({
-        signer: input.signer,
-        authorPubkeyHex: pubkey,
-        event,
-        expectedVaultId: vaultId,
-      }),
-    );
+    const taggedVaultId = readRevisionVaultTag(event);
+    if (!taggedVaultId) {
+      skippedInvalidEvent += 1;
+      continue;
+    }
+    if (taggedVaultId !== vaultId) {
+      skippedForeignVault += 1;
+      continue;
+    }
+    try {
+      revisions.push(
+        await decryptRevisionEvent({
+          signer: input.signer,
+          authorPubkeyHex: pubkey,
+          event,
+          expectedVaultId: vaultId,
+        }),
+      );
+    } catch (error) {
+      skippedInvalidEvent += 1;
+      if (process.env.NODE_ENV !== "production") {
+        console.warn("[relay-sync] skipped inbound revision event", {
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+  if (skippedForeignVault > 0 || skippedInvalidEvent > 0) {
+    if (process.env.NODE_ENV !== "production") {
+      console.info("[relay-sync] inbound event filter", {
+        skippedForeignVault,
+        skippedInvalidEvent,
+        accepted: revisions.length,
+      });
+    }
   }
   const counts = await ingestRevisionBatch(input.storage, input.userId, revisions);
   return counts.applied + counts.stored;

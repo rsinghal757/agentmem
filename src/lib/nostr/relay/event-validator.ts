@@ -8,6 +8,10 @@ import {
   oxmemRevisionDTag,
 } from "./constants";
 
+export function readRevisionVaultTag(event: Event): string | undefined {
+  return event.tags.find((tag) => tag[0] === OXMEM_TAG_VAULT)?.[1];
+}
+
 export function extractRevisionTags(event: Event): {
   vaultId: string;
   noteId: string;

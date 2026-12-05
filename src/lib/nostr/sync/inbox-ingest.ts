@@ -3,7 +3,6 @@ import type { NoteHead, NoteRevision, RevisionCapableVaultStorage } from "@/type
 import type { NostrSigner } from "@/types/nostr-signer";
 import { decryptOxmemPayload } from "@/lib/crypto/nip78-payload";
 import { validateInboundRevisionEvent, extractRevisionTags } from "@/lib/nostr/relay/event-validator";
-import { OXMEM_KIND_REVISION } from "@/lib/nostr/relay/constants";
 import {
   createNoteRevision,
   revisionParentIds,
@@ -63,17 +62,68 @@ export async function resolveHeadForIngest(
   revision: NoteRevision,
 ): Promise<NoteHead | null> {
   const byId = await storage.getNoteHeadById(userId, revision.noteId);
-  if (byId && !byId.deleted) return byId;
+  if (byId) return byId;
 
   const byPath = await storage.getNoteHead(userId, revision.path);
-  if (byPath && !byPath.deleted && byPath.noteId === revision.noteId) return byPath;
+  if (byPath && byPath.noteId === revision.noteId) return byPath;
 
   const fromPath = revision.meta?.fromPath;
   if (typeof fromPath === "string" && fromPath.length > 0) {
     const fromHead = await storage.getNoteHead(userId, normalizeVaultPath(fromPath));
-    if (fromHead && !fromHead.deleted && fromHead.noteId === revision.noteId) return fromHead;
+    if (fromHead && fromHead.noteId === revision.noteId) return fromHead;
   }
-  return byPath && !byPath.deleted ? byPath : null;
+  return byPath && byPath.noteId === revision.noteId ? byPath : null;
+}
+
+function parentsMatchHead(
+  currentHead: NoteHead | null,
+  revision: NoteRevision,
+): boolean {
+  const parents = revisionParentIds(currentHead);
+  return (
+    parents.length === revision.parentRevisionIds.length &&
+    parents.every((id, index) => id === revision.parentRevisionIds[index])
+  );
+}
+
+export function revisionWouldApplyToHead(
+  currentHead: NoteHead | null,
+  revision: NoteRevision,
+): boolean {
+  const parentsMatch = parentsMatchHead(currentHead, revision);
+  if (revision.operation === "delete") {
+    return !!(currentHead && parentsMatch);
+  }
+  if (!currentHead && revision.operation === "create" && parentsMatch) {
+    return true;
+  }
+  if (currentHead && parentsMatch) {
+    return true;
+  }
+  return false;
+}
+
+function revisionAlreadyIntegrated(
+  head: NoteHead | null,
+  graphHead: NoteHead | null,
+  revision: NoteRevision,
+): boolean {
+  if (head?.currentRevisionId === revision.revisionId) {
+    return true;
+  }
+  if (graphHead?.deleted && graphHead.currentRevisionId === revision.revisionId) {
+    return true;
+  }
+  if (
+    !head &&
+    revision.operation !== "create" &&
+    graphHead &&
+    !graphHead.deleted &&
+    graphHead.currentRevisionId === revision.revisionId
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /** Apply a remote revision when it extends the current head (linear). Otherwise archive only. */
@@ -82,48 +132,21 @@ export async function ingestRemoteRevision(
   userId: string,
   revision: NoteRevision,
 ): Promise<"applied" | "stored" | "duplicate"> {
+  const graphHead = await storage.getNoteHeadById(userId, revision.noteId);
   const existing = await storage.getRevision(userId, revision.revisionId);
-  if (existing) {
-    const head = await resolveHeadForIngest(storage, userId, revision);
-    if (head?.currentRevisionId === revision.revisionId) {
-      return "duplicate";
-    }
-    const graphHead = await storage.getNoteHeadById(userId, revision.noteId);
-    if (graphHead?.deleted && graphHead.currentRevisionId === revision.revisionId) {
-      return "duplicate";
-    }
-    if (
-      !head &&
-      revision.operation !== "create" &&
-      graphHead &&
-      !graphHead.deleted &&
-      graphHead.currentRevisionId === revision.revisionId
-    ) {
-      return "duplicate";
-    }
-  }
-
   const currentHead = await resolveHeadForIngest(storage, userId, revision);
-  const parents = revisionParentIds(currentHead);
-  const parentsMatch =
-    parents.length === revision.parentRevisionIds.length &&
-    parents.every((id, index) => id === revision.parentRevisionIds[index]);
 
-  if (revision.operation === "delete") {
-    if (currentHead && parentsMatch) {
-      await storage.applySyncedRevision(userId, revision);
-      return "applied";
+  if (existing) {
+    const head = currentHead;
+    if (revisionAlreadyIntegrated(head, graphHead, revision)) {
+      return "duplicate";
     }
-    await storage.storeOrphanRevision(userId, revision);
-    return "stored";
+    if (!revisionWouldApplyToHead(currentHead, revision)) {
+      return "duplicate";
+    }
   }
 
-  if (!currentHead && revision.operation === "create" && parentsMatch) {
-    await storage.applySyncedRevision(userId, revision);
-    return "applied";
-  }
-
-  if (currentHead && parentsMatch) {
+  if (revisionWouldApplyToHead(currentHead, revision)) {
     await storage.applySyncedRevision(userId, revision);
     return "applied";
   }
