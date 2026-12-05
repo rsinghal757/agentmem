@@ -21,7 +21,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | 6 Product & migration | Not started | |
 | 7–8 Post-MVP | Not started | |
 
-## Baseline command results (2026-12-05, PR #69 head `f7ab921`)
+## Baseline command results (2026-12-05, PR #69 head `aa8faa9`)
 
 Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
 
