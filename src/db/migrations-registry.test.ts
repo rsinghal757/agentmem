@@ -4,6 +4,7 @@ import path from "node:path";
 import { resolveMigrationsFolder } from "./migrations-folder";
 import { ensureNostrIdentityTables } from "./nostr-identity-tables";
 import { ensureUserVaultEncryptionSettingsTable } from "./user-vault-encryption-settings-table";
+import { ensureUserNostrRelaySettingsTable } from "./user-nostr-relay-settings-table";
 import { ensureVaultNoteIdentityAndRevisionsTables } from "./vault-note-identity-tables";
 
 describe("drizzle migrations registry", () => {
@@ -103,6 +104,26 @@ describe("drizzle migrations registry", () => {
     expect(sql).toContain("user_vault_encryption_settings");
     expect(sql).toContain("CREATE TABLE IF NOT EXISTS");
     expect(sql.toLowerCase()).not.toContain("drop table");
+  });
+
+  test("0009 SQL is idempotent CREATE TABLE IF NOT EXISTS", () => {
+    const sql = readFileSync(
+      path.join(migrationsFolder, "0009_user_nostr_relay_settings.sql"),
+      "utf8",
+    );
+    expect(sql).toContain("user_nostr_relay_settings");
+    expect(sql).toContain("CREATE TABLE IF NOT EXISTS");
+    expect(sql.toLowerCase()).not.toContain("drop table");
+  });
+
+  test("ensureUserNostrRelaySettingsTable matches migration 0009", async () => {
+    let executeCalls = 0;
+    await ensureUserNostrRelaySettingsTable({
+      execute: async () => {
+        executeCalls += 1;
+      },
+    });
+    expect(executeCalls).toBe(1);
   });
 
   test("ensureUserVaultEncryptionSettingsTable matches migration 0007", async () => {

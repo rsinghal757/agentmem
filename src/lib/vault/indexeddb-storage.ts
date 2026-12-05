@@ -240,6 +240,20 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     return records.map(({ key: _key, userId: _userId, ...revision }) => revision);
   }
 
+  /** Persist a revision without mutating the materialized note head (sync branch). */
+  async storeOrphanRevision(userId: string, revision: NoteRevision): Promise<void> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_REVISIONS_STORE, "readwrite");
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+    const record: VaultRevisionRecord = {
+      ...revision,
+      key: revisionRecordKey(userId, revision.revisionId),
+      userId,
+    };
+    revisions.put(record);
+    await idbTransactionDone(tx);
+  }
+
   async getRevision(userId: string, revisionId: string): Promise<NoteRevision | null> {
     const db = await this.openDatabase();
     const tx = db.transaction(VAULT_IDB_REVISIONS_STORE, "readonly");

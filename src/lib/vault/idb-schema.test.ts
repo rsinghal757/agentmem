@@ -8,6 +8,10 @@ import {
   VAULT_IDB_STORE,
   VAULT_IDB_VERSION,
 } from "./idb-schema";
+import {
+  VAULT_IDB_SYNC_OUTBOX_STORE,
+  VAULT_IDB_SYNC_PUBLISHED_STORE,
+} from "./indexeddb-vault-schema";
 import { VAULT_SEARCH_IDB_STORE } from "@/lib/vault/retrieval/indexeddb-search-index";
 
 const TEST_DB = `${VAULT_IDB_NAME}-schema-test`;
@@ -23,6 +27,8 @@ describe("vault IndexedDB schema upgrade", () => {
     expect(db.objectStoreNames.contains(VAULT_SEARCH_IDB_STORE)).toBe(true);
     expect(db.objectStoreNames.contains(VAULT_IDB_REVISIONS_STORE)).toBe(true);
     expect(db.objectStoreNames.contains(VAULT_IDB_META_STORE)).toBe(true);
+    expect(db.objectStoreNames.contains(VAULT_IDB_SYNC_OUTBOX_STORE)).toBe(true);
+    expect(db.objectStoreNames.contains(VAULT_IDB_SYNC_PUBLISHED_STORE)).toBe(true);
 
     const tx = db.transaction(VAULT_IDB_STORE, "readonly");
     const store = tx.objectStore(VAULT_IDB_STORE);

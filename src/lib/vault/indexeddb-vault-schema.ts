@@ -23,8 +23,12 @@ export const VAULT_IDB_META_STORE = "meta";
 
 export const VAULT_IDB_NAME = "agentmem-vault";
 
-/** v4 = search + meta (PR 15); v5 = purge ciphertext from search index (PR 08 encryption). */
-export const VAULT_IDB_VERSION = 5;
+export const VAULT_IDB_SYNC_OUTBOX_STORE = "sync_outbox";
+
+export const VAULT_IDB_SYNC_PUBLISHED_STORE = "sync_published";
+
+/** v4 = search + meta (PR 15); v5 = purge ciphertext from search (PR 08); v6 = sync outbox (PR 09). */
+export const VAULT_IDB_VERSION = 6;
 
 export const VAULT_IDB_STORE = "notes";
 
@@ -79,6 +83,28 @@ export function ensureSearchDocsStore(db: IDBDatabase, transaction: IDBTransacti
   if (!transaction) return;
   const store = transaction.objectStore(VAULT_SEARCH_IDB_STORE);
   ensureIndex(store, "by_user", "userId", { unique: false });
+}
+
+export function ensureSyncOutboxStore(db: IDBDatabase, transaction: IDBTransaction | null): void {
+  if (!db.objectStoreNames.contains(VAULT_IDB_SYNC_OUTBOX_STORE)) {
+    const store = db.createObjectStore(VAULT_IDB_SYNC_OUTBOX_STORE, { keyPath: "key" });
+    ensureIndex(store, "by_user", "userId", { unique: false });
+    ensureIndex(store, "by_user_status", ["userId", "status"], { unique: false });
+    ensureIndex(store, "by_revision_id", "revisionId", { unique: true });
+    return;
+  }
+  if (!transaction) return;
+  const store = transaction.objectStore(VAULT_IDB_SYNC_OUTBOX_STORE);
+  ensureIndex(store, "by_user", "userId", { unique: false });
+  ensureIndex(store, "by_user_status", ["userId", "status"], { unique: false });
+  ensureIndex(store, "by_revision_id", "revisionId", { unique: true });
+}
+
+export function ensureSyncPublishedStore(db: IDBDatabase): void {
+  if (!db.objectStoreNames.contains(VAULT_IDB_SYNC_PUBLISHED_STORE)) {
+    const store = db.createObjectStore(VAULT_IDB_SYNC_PUBLISHED_STORE, { keyPath: "key" });
+    store.createIndex("by_event_id", "nostrEventId", { unique: true });
+  }
 }
 
 export function ensureMetaStore(db: IDBDatabase, transaction: IDBTransaction | null): void {
@@ -207,6 +233,8 @@ export function runVaultIdbUpgrade(
   }
   ensureSearchDocsStore(db, transaction);
   ensureMetaStore(db, transaction);
+  ensureSyncOutboxStore(db, transaction);
+  ensureSyncPublishedStore(db);
   if (!transaction || oldVersion === 0) {
     return;
   }

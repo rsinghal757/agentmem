@@ -2,6 +2,7 @@ import { EncryptedVaultStorage } from "@/lib/crypto/encrypted-vault-storage";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import type { VaultStorage } from "@/types/vault";
+import { RelayOutboxVaultStorage } from "./relay-outbox-vault-storage";
 
 let innerVaultStorage: IndexedDbVaultStorage | null = null;
 let clientVaultStorage: VaultStorage | null = null;
@@ -11,10 +12,11 @@ function buildClientVaultStorage(): VaultStorage {
     innerVaultStorage = new IndexedDbVaultStorage();
   }
   const session = getVaultKeySession();
-  return new EncryptedVaultStorage(innerVaultStorage, {
+  const encrypted = new EncryptedVaultStorage(innerVaultStorage, {
     encryptionEnabled: () => session.isEncryptionEnabled(),
     getUnlockedSession: () => session.getUnlocked(),
   });
+  return new RelayOutboxVaultStorage(encrypted);
 }
 
 /** Process-wide browser IndexedDB vault (one per tab) with optional encryption decorator. */

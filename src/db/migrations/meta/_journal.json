@@ -57,6 +57,13 @@
       "when": 1773275068548,
       "tag": "0007_user_vault_encryption_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1773276068548,
+      "tag": "0009_user_nostr_relay_settings",
+      "breakpoints": true
     }
   ]
 }

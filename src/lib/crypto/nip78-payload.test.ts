@@ -13,9 +13,11 @@ const samplePayload = (): OxmemEncryptedPayloadV1 => ({
   vaultId: "vault",
   noteId: "note",
   revisionId: "rev",
+  parentRevisionIds: [],
+  operation: "update",
   path: "x.md",
   markdown: "secret body",
-  updatedAt: new Date().toISOString(),
+  timestamp: new Date().toISOString(),
 });
 
 describe("NIP-44 oxmem payload", () => {
