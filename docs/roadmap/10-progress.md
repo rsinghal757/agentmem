@@ -29,7 +29,7 @@ Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK; `bunfig.toml` preloads
 |---------|------|----------------|
 | `bun run typecheck` | 0 | Clean |
 | `bun run lint` | 0 | Clean |
-| `bun test` | 0 | Full suite (encryption CAS, hosted policy, session sync, agent permissions) |
+| `bun test` | 0 | **653** tests, **142** files — merge with `dev` (agent permissions + encryption) |
 | `bun run build` | 0 | Pass |
 
 **Migration ordering on `dev` (after merge):** `0005_vault_search_index`; **`0006_note_identity_and_revisions`**; **`0008_user_agent_settings`** (idx 7, PR 14/#69); **`0009_user_vault_encryption_settings`** (idx 8, PR 08). IndexedDB **v5** on PR 08 branch (v4 on `dev` through PR 15 path + PR 08 v5 search ciphertext purge).
