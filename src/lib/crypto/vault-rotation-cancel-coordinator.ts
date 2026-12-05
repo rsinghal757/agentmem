@@ -1,6 +1,7 @@
-/** Blocks vault encrypt-writes while rotation cancel reverts pending-key envelopes. */
+/** Blocks vault encrypt-writes during rotation cancel and envelope migration. */
 
 let cancelInProgress = false;
+let envelopeMigrationDepth = 0;
 let inFlightEncryptWrites = 0;
 let cancelDoneResolvers: (() => void)[] = [];
 let inFlightDrainResolve: (() => void) | null = null;
@@ -13,8 +14,12 @@ function notifyCancelDoneWaiters(): void {
   }
 }
 
-function waitUntilCancelEnds(): Promise<void> {
-  if (!cancelInProgress) {
+function encryptWritesBlocked(): boolean {
+  return cancelInProgress || envelopeMigrationDepth > 0;
+}
+
+function waitUntilEncryptWritesUnblocked(): Promise<void> {
+  if (!encryptWritesBlocked()) {
     return Promise.resolve();
   }
   return new Promise<void>((resolve) => {
@@ -46,7 +51,23 @@ export function isVaultRotationCancelInProgress(): boolean {
 
 /** Wait for any in-flight rotation cancel to finish (encrypt-on-write paths). */
 export async function waitForVaultRotationCancelToFinish(): Promise<void> {
-  await waitUntilCancelEnds();
+  await waitUntilEncryptWritesUnblocked();
+}
+
+export function isVaultEnvelopeMigrationInProgress(): boolean {
+  return envelopeMigrationDepth > 0;
+}
+
+/** Drain/block encrypt-writes while key envelope migration runs. */
+export async function runVaultEnvelopeMigrationBarrier<T>(work: () => Promise<T>): Promise<T> {
+  envelopeMigrationDepth += 1;
+  await drainInFlightEncryptWrites();
+  try {
+    return await work();
+  } finally {
+    envelopeMigrationDepth -= 1;
+    notifyCancelDoneWaiters();
+  }
 }
 
 /** Run rotation cancel work after draining encrypt-writes and blocking new ones. */
@@ -66,13 +87,13 @@ export async function runVaultRotationCancelBarrier<T>(work: () => Promise<T>): 
 
 /** Encrypt-on-write decorator entry — serializes with rotation cancel. */
 export async function withEncryptWriteLifecycle<T>(work: () => Promise<T>): Promise<T> {
-  while (cancelInProgress) {
-    await waitUntilCancelEnds();
+  while (encryptWritesBlocked()) {
+    await waitUntilEncryptWritesUnblocked();
   }
   inFlightEncryptWrites += 1;
   try {
-    if (cancelInProgress) {
-      await waitUntilCancelEnds();
+    if (encryptWritesBlocked()) {
+      await waitUntilEncryptWritesUnblocked();
     }
     return await work();
   } finally {
@@ -83,6 +104,8 @@ export async function withEncryptWriteLifecycle<T>(work: () => Promise<T>): Prom
 
 export function resetVaultRotationCancelCoordinatorForTests(): void {
   cancelInProgress = false;
+  envelopeMigrationDepth = 0;
   inFlightEncryptWrites = 0;
   cancelDoneResolvers = [];
+  inFlightDrainResolve = null;
 }

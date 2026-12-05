@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR 08: rotation-cancel write barrier, encryption preference re-enable on branch `cursor/pr-08-encryption-key-management-c47a`)
+**Last updated**: 2026-12-05 (PR 08: migration CAS raw writes, envelope migration barrier on branch `cursor/pr-08-encryption-key-management-c47a`)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 

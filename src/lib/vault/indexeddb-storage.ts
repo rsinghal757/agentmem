@@ -559,6 +559,59 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     await idbTransactionDone(tx);
   }
 
+  async compareAndSetNoteContent(
+    userId: string,
+    filePath: string,
+    expectedContent: string,
+    nextContent: string,
+  ): Promise<"written" | "conflict" | "deleted" | "missing"> {
+    const db = await this.openDatabase();
+    const normalizedPath = normalizeVaultPath(filePath);
+    const tx = db.transaction(VAULT_IDB_STORE, "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+    if (!existing) {
+      await idbTransactionDone(tx);
+      return "missing";
+    }
+    if (existing.deleted) {
+      await idbTransactionDone(tx);
+      return "deleted";
+    }
+    if (existing.content !== expectedContent) {
+      await idbTransactionDone(tx);
+      return "conflict";
+    }
+    notes.put({ ...existing, content: nextContent });
+    await idbTransactionDone(tx);
+    return "written";
+  }
+
+  async compareAndSetRevisionMarkdown(
+    userId: string,
+    revisionId: string,
+    expectedMarkdown: string,
+    nextMarkdown: string,
+  ): Promise<"written" | "conflict" | "deleted" | "missing"> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_REVISIONS_STORE, "readwrite");
+    const store = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+    const record = await idbRequest<VaultRevisionRecord | undefined>(
+      store.get(revisionRecordKey(userId, revisionId)),
+    );
+    if (!record) {
+      await idbTransactionDone(tx);
+      return "missing";
+    }
+    if (record.markdown !== expectedMarkdown) {
+      await idbTransactionDone(tx);
+      return "conflict";
+    }
+    store.put({ ...record, markdown: nextMarkdown });
+    await idbTransactionDone(tx);
+    return "written";
+  }
+
   async patchNoteContentAtPath(userId: string, path: string, content: string): Promise<void> {
     const db = await this.openDatabase();
     const normalizedPath = normalizeVaultPath(path);

@@ -28,6 +28,7 @@ import {
   subscribeVaultMutationInvalidation,
 } from "./vault-volatile-search-sync";
 import { withEncryptWriteLifecycle } from "./vault-rotation-cancel-coordinator";
+import { compareAndSetRawVaultBlob } from "./vault-raw-blob-cas";
 
 export type VaultCryptoAccess = {
   encryptionEnabled: () => boolean;
@@ -434,6 +435,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     if (!raw || !isEncryptedNoteEnvelope(raw)) {
       return;
     }
+    const snapshot = raw;
     const plaintext = await decryptNoteContent({
       vaultKey: params.oldVaultKey,
       expectedKeyId: params.oldKeyId,
@@ -448,6 +450,12 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       path: params.path,
       plaintext,
     });
-    await this.inner.write(params.userId, params.path, envelope);
+  await compareAndSetRawVaultBlob(
+      this.inner,
+      params.userId,
+      params.path,
+      snapshot,
+      envelope,
+    );
   }
 }

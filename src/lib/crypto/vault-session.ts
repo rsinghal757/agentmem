@@ -31,7 +31,10 @@ import {
   resetVaultRotationCancelCoordinatorForTests,
   runVaultRotationCancelBarrier,
 } from "./vault-rotation-cancel-coordinator";
-import { setBeforeRevertRoundHookForTests } from "./note-migration";
+import {
+  setAfterMigrateDecryptHookForTests,
+  setBeforeRevertRoundHookForTests,
+} from "./note-migration";
 import type { VaultStorage } from "@/types/vault";
 
 export class VaultLockedError extends Error {
@@ -521,6 +524,7 @@ export function getVaultKeySession(): VaultKeySession {
 export function resetVaultKeySessionForTests(session: VaultKeySession | null = null): void {
   resetVaultRotationCancelCoordinatorForTests();
   setBeforeRevertRoundHookForTests(null);
+  setAfterMigrateDecryptHookForTests(null);
   browserSession?.lock();
   browserSession = session;
 }
