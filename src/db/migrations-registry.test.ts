@@ -5,6 +5,7 @@ import { resolveMigrationsFolder } from "./migrations-folder";
 import { ensureNostrIdentityTables } from "./nostr-identity-tables";
 import { ensureUserVaultEncryptionSettingsTable } from "./user-vault-encryption-settings-table";
 import { ensureVaultNoteIdentityAndRevisionsTables } from "./vault-note-identity-tables";
+import { ensureUserAgentSettingsTable } from "./user-agent-settings-table";
 
 describe("drizzle migrations registry", () => {
   const migrationsFolder = resolveMigrationsFolder();
@@ -21,6 +22,23 @@ describe("drizzle migrations registry", () => {
     expect(
       journal.entries.some((entry) => entry.tag === "0003_user_inference_settings"),
     ).toBe(true);
+  });
+
+  test("journal registers agent settings as migration 0008 after dev chain", () => {
+    const journal = readJournal();
+    const agentEntry = journal.entries.find(
+      (entry) => entry.tag === "0008_user_agent_settings",
+    );
+    expect(agentEntry).toBeDefined();
+    expect(agentEntry?.idx).toBe(7);
+    expect(
+      journal.entries.map((entry) => entry.idx),
+    ).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    const noteEntry = journal.entries.find(
+      (entry) => entry.tag === "0006_note_identity_and_revisions",
+    );
+    expect(noteEntry?.idx).toBe(6);
+    expect(noteEntry!.idx).toBeLessThan(agentEntry!.idx);
   });
 
   test("journal registers nostr identity tables as migration 0004", () => {
@@ -63,13 +81,17 @@ describe("drizzle migrations registry", () => {
     expect(sql.toLowerCase()).not.toContain("drop table");
   });
 
-  test("journal registers vault encryption settings as migration 0007", () => {
+  test("journal registers vault encryption settings as migration 0009 after agent settings", () => {
     const journal = readJournal();
     const encryptionEntry = journal.entries.find(
-      (entry) => entry.tag === "0007_user_vault_encryption_settings",
+      (entry) => entry.tag === "0009_user_vault_encryption_settings",
     );
     expect(encryptionEntry).toBeDefined();
-    expect(encryptionEntry?.idx).toBe(7);
+    expect(encryptionEntry?.idx).toBe(8);
+    const agentEntry = journal.entries.find(
+      (entry) => entry.tag === "0008_user_agent_settings",
+    );
+    expect(agentEntry?.idx).toBeLessThan(encryptionEntry!.idx);
   });
 
   test("0004 SQL creates nostr tables idempotently", () => {
@@ -95,9 +117,9 @@ describe("drizzle migrations registry", () => {
     expect(sql.toLowerCase()).not.toContain("drop table");
   });
 
-  test("0007 SQL is idempotent CREATE TABLE IF NOT EXISTS", () => {
+  test("0009 SQL is idempotent CREATE TABLE IF NOT EXISTS", () => {
     const sql = readFileSync(
-      path.join(migrationsFolder, "0007_user_vault_encryption_settings.sql"),
+      path.join(migrationsFolder, "0009_user_vault_encryption_settings.sql"),
       "utf8",
     );
     expect(sql).toContain("user_vault_encryption_settings");
@@ -105,7 +127,7 @@ describe("drizzle migrations registry", () => {
     expect(sql.toLowerCase()).not.toContain("drop table");
   });
 
-  test("ensureUserVaultEncryptionSettingsTable matches migration 0007", async () => {
+  test("ensureUserVaultEncryptionSettingsTable matches migration 0009", async () => {
     let executeCalls = 0;
     await ensureUserVaultEncryptionSettingsTable({
       execute: async () => {
@@ -122,6 +144,16 @@ describe("drizzle migrations registry", () => {
       },
     });
     expect(executeCount).toBe(11);
+  });
+
+  test("ensureUserAgentSettingsTable mirrors migration 0008 idempotently", async () => {
+    let executeCalls = 0;
+    await ensureUserAgentSettingsTable({
+      execute: async () => {
+        executeCalls += 1;
+      },
+    });
+    expect(executeCalls).toBe(1);
   });
 
   test("ensureNostrIdentityTables runs post-migrate DDL for links and challenges", async () => {

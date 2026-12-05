@@ -1,9 +1,32 @@
 import type { VaultStorage } from "@/types/vault";
+import type {
+  AgentContextDisclosure,
+  AgentPermissionPolicy,
+} from "@/types/agent-permissions";
 import { getPolicyVaultStorage } from "../vault/storage";
+import { resolveCoreContextForAgent } from "./context-disclosure";
+import {
+  DEFAULT_AGENT_CONTEXT_DISCLOSURE,
+  DEFAULT_AGENT_PERMISSION_POLICY,
+} from "./permissions/defaults";
 
 export interface BuildVaultSystemPromptOptions {
   /** When set, skips storage reads (local vault sends _core.md from the browser). */
   coreContextOverride?: string;
+  contextDisclosure?: AgentContextDisclosure;
+  permissionPolicy?: AgentPermissionPolicy;
+}
+
+export function formatCoreVaultContextSection(
+  resolution: ReturnType<typeof resolveCoreContextForAgent>,
+): string {
+  if (resolution.text.trim().length > 0) {
+    return resolution.text;
+  }
+  if (resolution.suppressedByPolicy) {
+    return "Personal core memory is excluded from this session per your agent permissions.";
+  }
+  return "No _core.md context exists yet. Create it when you learn durable facts or preferences about the user.";
 }
 
 /** Build agent instructions using the user's own markdown vault as context. */
@@ -12,17 +35,27 @@ export async function buildVaultSystemPrompt(
   storage?: VaultStorage,
   options?: BuildVaultSystemPromptOptions,
 ): Promise<string> {
-  let coreContext = "";
+  const disclosure =
+    options?.contextDisclosure ?? DEFAULT_AGENT_CONTEXT_DISCLOSURE;
+  const permissionPolicy =
+    options?.permissionPolicy ?? DEFAULT_AGENT_PERMISSION_POLICY;
+  const resolvedStorage = storage ?? getPolicyVaultStorage(userId);
+  let coreFromVault = "";
   if (options?.coreContextOverride !== undefined) {
-    coreContext = options.coreContextOverride;
+    coreFromVault = options.coreContextOverride;
   } else {
-    const resolvedStorage = storage ?? getPolicyVaultStorage(userId);
     try {
-      coreContext = (await resolvedStorage.read(userId, "_core.md")) || "";
+      coreFromVault = (await resolvedStorage.read(userId, "_core.md")) || "";
     } catch {
-      coreContext = "";
+      coreFromVault = "";
     }
   }
+  const coreResolution = resolveCoreContextForAgent(
+    disclosure,
+    coreFromVault,
+    permissionPolicy,
+  );
+  const coreContext = formatCoreVaultContextSection(coreResolution);
   const today = new Date().toISOString().split("T")[0];
   const timestamp = new Date().toISOString();
 
@@ -74,10 +107,11 @@ Content here...
 \`\`\`
 
 ## Core Vault Context
-${coreContext || "No _core.md context exists yet. Create it when you learn durable facts or preferences about the user."}
+${coreContext}
 
-## Guidelines
-- Use vault tools to search, read, write, link, and list notes.
-- When you create or update notes, include complete frontmatter.
-- Be concise in chat; put durable knowledge in the vault.`;
+## Important Guidelines
+- Search before creating a note to avoid duplicates.
+- Briefly mention note changes in the response.
+- Build the graph proactively when a connection is genuinely useful.
+- Keep responses conversational and focused while maintaining the vault in the background.`;
 }

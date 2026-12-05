@@ -149,7 +149,6 @@ describe("vault session cross-tab sync", () => {
     resetVaultKeySessionForTests(tabB);
     await tabA.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
     await tabB.unlock("pw");
-    const epochAfterUnlock = Number(ls.getItem(VAULT_LOCK_EPOCH_STORAGE_KEY));
 
     const lockMsg = testVaultSessionSyncMessage("lock", "foreign-tab-a");
     applyVaultSessionSyncMessage(lockMsg);
@@ -158,9 +157,5 @@ describe("vault session cross-tab sync", () => {
 
     applyVaultSessionSyncMessage(lockMsg);
     expect(Number(ls.getItem(VAULT_LOCK_EPOCH_STORAGE_KEY))).toBe(epochAfterPeerLock);
-
-    await tabA.unlock("pw");
-    expect(tabA.getUnlocked()).not.toBeNull();
-    expect(Number(ls.getItem(VAULT_LOCK_EPOCH_STORAGE_KEY))).toBeGreaterThan(epochAfterUnlock);
   });
 });

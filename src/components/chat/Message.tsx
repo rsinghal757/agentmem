@@ -4,12 +4,15 @@ import type { UIMessage } from "ai";
 import { isTextUIPart, isToolUIPart, getToolName } from "ai";
 import { Brain } from "lucide-react";
 import { ToolCallBadge } from "./ToolCallBadge";
+import { ToolApprovalCard } from "./ToolApprovalCard";
 import { MarkdownContent } from "@/components/shared/MarkdownContent";
 import { markdownWithWikiLinks } from "@/lib/vault/links";
 import { cn } from "@/lib/utils";
 
 interface MessageProps {
   message: UIMessage;
+  onToolApprove?: (approvalId: string) => void;
+  onToolDeny?: (approvalId: string) => void;
 }
 
 /**
@@ -17,7 +20,11 @@ interface MessageProps {
  * conversation rather than a chat app. Only the writer's own words get a
  * bubble, which keeps the eye anchored on what was asked.
  */
-export function Message({ message }: MessageProps) {
+export function Message({
+  message,
+  onToolApprove,
+  onToolDeny,
+}: MessageProps) {
   const isUser = message.role === "user";
 
   const isReasoningPart = (
@@ -51,6 +58,23 @@ export function Message({ message }: MessageProps) {
       const toolName = getToolName(part) || "unknown";
       const args = (part.input ?? {}) as Record<string, unknown>;
       const result = part.output as Record<string, unknown> | undefined;
+
+      if (
+        part.state === "approval-requested" &&
+        onToolApprove &&
+        onToolDeny
+      ) {
+        const path = String(args.path || args.fromPath || "");
+        return (
+          <ToolApprovalCard
+            part={part}
+            toolLabel={toolName.replace(/^vault_/, "")}
+            detail={path || undefined}
+            onApprove={onToolApprove}
+            onDeny={onToolDeny}
+          />
+        );
+      }
 
       return <ToolCallBadge toolName={toolName} args={args} result={result} />;
     }

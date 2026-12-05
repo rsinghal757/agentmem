@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR 08: hosted encryption re-enable upsert, peer-unlock lock-epoch on branch `cursor/pr-08-encryption-key-management-c47a`)
+**Last updated**: 2026-12-05 (PR 08 merged with `dev` through `f07d371`; migration `0009_user_vault_encryption_settings`, CI sync-test fix)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
@@ -14,25 +14,25 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |-------|--------|-------|
 | 0 Research & architecture | **Done** | Merged #58 |
 | 1 Modular foundations | **In progress** | PR 02 merged (#59); PR 03 merged to `dev` (#61) |
-| 2 Local-first workspace | **In progress** | PR 04 (#60); PR 05 (#64); PR 06 on `dev` — UUID `noteId`, revision store, graph stable ids; local IndexedDB vault behind `NEXT_PUBLIC_ENABLE_LOCAL_VAULT` |
+| 2 Local-first workspace | **In progress** | PR 04 (#60); PR 05 (#64); PR 06 merged (#66) — UUID `noteId`, revision store |
 | 3 Nostr sync | **In progress** | PR 07 merged (#63); PR 08 — vault key wrap, at-rest + hosted ciphertext |
 | 4 Chutes inference | **In progress** | PR 12 merged (#62); migration `0003_user_inference_settings` |
-| 5 Local agent | **In progress** | PR 13 merged (#67) — client-side vault tool execution (`onToolCall`) |
+| 5 Local agent | **In progress** | PR 13 (#67); PR 14 on `dev` (#69) — permissions, `0008_user_agent_settings` |
 | 6 Product & migration | Not started | |
 | 7–8 Post-MVP | Not started | |
 
-## Baseline command results (2026-12-04, PR 08 branch after merge with `dev`)
+## Baseline command results (2026-12-05, PR 08 branch after merge with `dev`)
 
-Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK.
+Environment: Cloud agent VM, Bun 1.4.5, `bun install` OK; `bunfig.toml` preloads `fake-indexedDB` for tests.
 
 | Command | Exit | Output summary |
 |---------|------|----------------|
 | `bun run typecheck` | 0 | Clean |
 | `bun run lint` | 0 | Clean |
-| `bun test` | 0 | **477** tests, **117** files — hosted policy re-enable, peer-unlock without editor remount, move/restore CAS |
+| `bun test` | 0 | Full suite (encryption CAS, hosted policy, session sync, agent permissions) |
 | `bun run build` | 0 | Pass |
 
-**Migration ordering on `dev`:** `0004_nostr_identity` (PR 07); **`0006_note_identity_and_revisions`** (PR 06); **`0007_user_vault_encryption_settings`** (PR 08). PR 15 ([#65](https://github.com/rsinghal757/agentmem/pull/65)) reserves **`0005_vault_search_index`** and IndexedDB **v2** (`search_docs`). PR 06 uses IndexedDB **v3** (`revisions` + `noteId` backfill).
+**Migration ordering on `dev` (after merge):** `0005_vault_search_index`; **`0006_note_identity_and_revisions`**; **`0008_user_agent_settings`** (idx 7, PR 14/#69); **`0009_user_vault_encryption_settings`** (idx 8, PR 08). IndexedDB **v5** on PR 08 branch (v4 on `dev` through PR 15 path + PR 08 v5 search ciphertext purge).
 
 No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests.
 
@@ -49,7 +49,7 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 | 007 | NIP-78 event wire format | Proposed |
 | 008 | Revision DAG conflicts | **Partial (linear chain + restore in PR 06)** |
 | 009 | Inference provider registry | Proposed |
-| 010 | Client-side agent tools (private mode) | **Partial (PR 13 on dev)** |
+| 010 | Client-side agent tools (private mode) | **Partial (PR 13–14 on dev)** |
 | 011 | Legacy hosted migration | Proposed |
 | 012 | Public knowledge interop (Phase 7) | Proposed |
 
@@ -73,8 +73,8 @@ No `DATABASE_URL` or `OPENROUTER_API_KEY` required for typecheck/lint/unit tests
 ## Next actions
 
 1. Land **PR 08** on `dev`: encryption & key management (`docs/roadmap/08-encryption-key-management.md`).
-2. Land **PR 15** (#65) — coordinate IndexedDB v2→v3 with PR 06 upgrade helpers.
-3. Continue PR 09 / 14 per `00b-implementation-plan.md`.
+2. Land **PR 15** (#65) — coordinate IndexedDB v2→v3→v4→v5 with PR 06/08 upgrade helpers.
+3. Continue per `00b-implementation-plan.md`.
 
 ## Open PRs
 

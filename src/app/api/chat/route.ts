@@ -18,6 +18,9 @@ import {
   agentMaxStepsResponseHeaders,
   withAgentMaxStepsHeaders,
 } from "@/lib/agent/agent-step-response";
+import { resolveAgentSettingsForChat } from "@/lib/agent/resolve-agent-settings";
+import { getAgentSettingsStorage } from "@/lib/agent/permissions/database-storage";
+import { resolveCoreContextForAgent } from "@/lib/agent/context-disclosure";
 
 export async function POST(request: Request) {
   const {
@@ -25,6 +28,7 @@ export async function POST(request: Request) {
     vaultMode,
     localVaultContext,
     priorAgentSteps,
+    agentSettings,
     localEmbeddingsEnabled,
   } = await request.json();
   const localVaultMode = vaultMode === "local";
@@ -62,9 +66,19 @@ export async function POST(request: Request) {
       { localVaultMode },
     );
 
+    const agentSettingsResolved = await resolveAgentSettingsForChat(
+      userId,
+      getAgentSettingsStorage(),
+      agentSettings,
+    );
+
     const localVaultCoreContext =
       localVaultMode && typeof localVaultContext === "string"
-        ? localVaultContext
+        ? resolveCoreContextForAgent(
+            agentSettingsResolved.contextDisclosure,
+            localVaultContext,
+            agentSettingsResolved.policy,
+          ).text
         : undefined;
 
     return createAgentUIStreamResponse({
@@ -74,6 +88,8 @@ export async function POST(request: Request) {
         localVaultMode,
         localVaultCoreContext,
         priorAgentSteps: parsedPriorSteps,
+        permissionPolicy: agentSettingsResolved.policy,
+        contextDisclosure: agentSettingsResolved.contextDisclosure,
         localEmbeddingsEnabled: Boolean(localEmbeddingsEnabled),
       }),
       uiMessages: messages,

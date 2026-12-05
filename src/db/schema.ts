@@ -139,6 +139,15 @@ export const nostrLinkChallenges = pgTable("nostr_link_challenges", {
 
 export type NostrLinkChallengeRow = typeof nostrLinkChallenges.$inferSelect;
 
+export const userAgentSettings = pgTable("user_agent_settings", {
+  userId: text("user_id").primaryKey(),
+  policyJson: text("policy_json").notNull().default("{}"),
+  contextDisclosureJson: text("context_disclosure_json").notNull().default("{}"),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export type UserAgentSettingsRow = typeof userAgentSettings.$inferSelect;
+
 /** Hosted vault ciphertext transport flag — no key material. */
 export const userVaultEncryptionSettings = pgTable("user_vault_encryption_settings", {
   userId: text("user_id").primaryKey(),
