@@ -35,11 +35,28 @@ function policyForScope(readScope: AgentReadScope): AgentPermissionPolicy {
 
 async function seedDiscoveryVault(storage: InMemoryVaultStorage): Promise<void> {
   await storage.write(userId, "projects/public/ok.md", "# ok\n");
+  await storage.write(userId, "projects/public/deep/nested/target.md", "# deep\n");
   await storage.write(userId, "projects/public/secret/hidden.md", "# hidden\n");
   await storage.write(userId, "projects/private/leak.md", "# leak\n");
   await storage.write(userId, "projects/publicity/wrong.md", "# wrong\n");
   await storage.write(userId, "docs/internal/x.md", "# docs\n");
   await storage.write(userId, "other.md", "# other\n");
+}
+
+async function shallowListDirectory(
+  storage: InMemoryVaultStorage,
+  policy: AgentPermissionPolicy,
+  directory: string,
+): Promise<string[]> {
+  const output = await runVaultToolWithPermissions({
+    toolName: "vault_list",
+    userId,
+    storage,
+    input: { directory, recursive: false },
+    policy,
+    disclosure,
+  });
+  return (output as { files?: string[] }).files ?? [];
 }
 
 type DiscoveryCase = {
@@ -123,6 +140,18 @@ describe("scope discovery matrix", () => {
       },
     },
     {
+      name: "shallow projects/public keeps in-scope descendant directory",
+      readScope: folderScope,
+      tool: "vault_list",
+      input: { directory: "projects/public", recursive: false },
+      expectAllowed: true,
+      assertOutput: (output) => {
+        const files = (output as { files?: string[] }).files ?? [];
+        expect(files).toContain("projects/public/deep");
+        expect(files).not.toContain("projects/public/secret");
+      },
+    },
+    {
       name: "multi-folder shallow root ancestors",
       readScope: multiScope,
       tool: "vault_list",
@@ -201,10 +230,48 @@ describe("scope discovery matrix", () => {
       isListPathAllowedInAgentOutputs("projects/public", policy, disclosure),
     ).toBe(true);
     expect(
+      isListPathAllowedInAgentOutputs("projects/public/deep", policy, disclosure),
+    ).toBe(true);
+    expect(
       isListPathAllowedInAgentOutputs("projects/publicity", policy, disclosure),
     ).toBe(false);
     expect(
       isListPathAllowedInAgentOutputs("projects/private", policy, disclosure),
     ).toBe(false);
+  });
+
+  it("repeated shallow listings reach every permitted note without leaking scope", async () => {
+    const storage = new InMemoryVaultStorage();
+    await seedDiscoveryVault(storage);
+    const policy = policyForScope(folderScope);
+    const targetNote = "projects/public/deep/nested/target.md";
+
+    const queue = [""];
+    const visited = new Set<string>();
+    const seenPaths = new Set<string>();
+
+    while (queue.length > 0) {
+      const directory = queue.shift()!;
+      if (visited.has(directory)) {
+        continue;
+      }
+      visited.add(directory);
+      const entries = await shallowListDirectory(storage, policy, directory);
+      for (const entry of entries) {
+        seenPaths.add(entry);
+        expect(
+          isListPathAllowedInAgentOutputs(entry, policy, disclosure),
+        ).toBe(true);
+        if (!entry.endsWith(".md") && !visited.has(entry)) {
+          queue.push(entry);
+        }
+      }
+    }
+
+    expect(seenPaths.has(targetNote)).toBe(true);
+    expect([...seenPaths].some((p) => p.includes("private"))).toBe(false);
+    expect([...seenPaths].some((p) => p.includes("publicity"))).toBe(false);
+    expect([...seenPaths].some((p) => p.includes("secret"))).toBe(false);
+    expect([...seenPaths].some((p) => p.includes("other"))).toBe(false);
   });
 });

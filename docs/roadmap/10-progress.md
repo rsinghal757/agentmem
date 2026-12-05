@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR #69 — list ancestor dirs for scoped folders; scope discovery matrix; Codex r4810087712)
+**Last updated**: 2026-12-05 (PR #69 — settings PATCH merge without Zod defaults; list descendant dirs; scope reachability matrix)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 

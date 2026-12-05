@@ -2,14 +2,11 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireUserId } from "@/lib/auth";
 import { getAgentSettingsStorage } from "@/lib/agent/permissions/database-storage";
-import { agentSettingsSchema } from "@/types/agent-permissions";
 import { DEFAULT_AGENT_SETTINGS } from "@/lib/agent/permissions/defaults";
-
-const patchBodySchema = agentSettingsSchema.partial().extend({
-  policy: agentSettingsSchema.shape.policy.partial().optional(),
-  contextDisclosure:
-    agentSettingsSchema.shape.contextDisclosure.partial().optional(),
-});
+import {
+  agentSettingsPatchSchema,
+  mergeAgentSettingsPatch,
+} from "@/lib/agent/permissions/agent-settings-patch";
 
 export async function GET() {
   const userId = await requireUserId();
@@ -31,7 +28,7 @@ export async function PATCH(request: Request) {
   }
 
   const json: unknown = await request.json().catch(() => null);
-  const parsed = patchBodySchema.safeParse(json);
+  const parsed = agentSettingsPatchSchema.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Invalid body", details: parsed.error.flatten() },
@@ -43,13 +40,7 @@ export async function PATCH(request: Request) {
   const current =
     (await storage.getSettings(userId)) ?? { ...DEFAULT_AGENT_SETTINGS };
 
-  const nextSettings = agentSettingsSchema.parse({
-    policy: { ...current.policy, ...parsed.data.policy },
-    contextDisclosure: {
-      ...current.contextDisclosure,
-      ...parsed.data.contextDisclosure,
-    },
-  });
+  const nextSettings = mergeAgentSettingsPatch(current, parsed.data);
 
   try {
     const saved = await storage.saveSettings(userId, nextSettings);

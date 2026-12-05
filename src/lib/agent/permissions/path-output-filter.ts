@@ -42,7 +42,9 @@ function isDirectoryWithinReadScope(
       return true;
     }
     return (
-      normalizedDir === trimmed || trimmed.startsWith(`${normalizedDir}/`)
+      normalizedDir === trimmed ||
+      trimmed.startsWith(`${normalizedDir}/`) ||
+      normalizedDir.startsWith(`${trimmed}/`)
     );
   });
 }
