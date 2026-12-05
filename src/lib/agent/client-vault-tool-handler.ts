@@ -267,6 +267,28 @@ export function createClientVaultToolOnToolCall({
     });
 
     if (deferral.reason && !deferral.defer) {
+      if (isVaultToolMutation(toolName)) {
+        const blockedPre = await capturePreMutationContent(
+          userId,
+          toolName,
+          toolCall.input,
+          storage,
+        );
+        await recordAgentEditAudit({
+          userId,
+          threadId,
+          toolCallId: toolCall.toolCallId,
+          toolName,
+          input: toolCall.input,
+          output: null,
+          previousContent: blockedPre,
+          nextContent: null,
+          reason:
+            (toolCall.input as { reason?: string }).reason ?? "Agent edit",
+          approvalStatus: "denied",
+          executionError: deferral.reason,
+        });
+      }
       addToolOutput({
         state: "output-error",
         tool: toolName,
@@ -356,11 +378,15 @@ export function createClientVaultToolOnToolCall({
       return;
     }
 
+    const approved = toolCallHasApprovedApproval(messages, toolCall.toolCallId);
+    const preMutationContent = isVaultToolMutation(toolName)
+      ? await capturePreMutationContent(userId, toolName, toolCall.input, storage)
+      : null;
+    const approvalStatus = approved ? "approved" : "not_required";
+    const editReason =
+      (toolCall.input as { reason?: string }).reason ?? "Agent edit";
+
     try {
-      const approved = toolCallHasApprovedApproval(messages, toolCall.toolCallId);
-      const preMutationContent = isVaultToolMutation(toolName)
-        ? await capturePreMutationContent(userId, toolName, toolCall.input, storage)
-        : null;
       const retrieval = readVaultRetrievalSettings();
 
       const output = await runVaultToolWithPermissions({
@@ -383,9 +409,6 @@ export function createClientVaultToolOnToolCall({
         void revalidateVaultCachesForPaths(vaultCacheKey, affectedPaths);
         onNotePathsUsed?.(affectedPaths);
 
-        const approvalStatus = approved ? "approved" : "not_required";
-        const reason =
-          (toolCall.input as { reason?: string }).reason ?? "Agent edit";
         const postMutationContent = await capturePostMutationContent(
           userId,
           toolName,
@@ -402,7 +425,7 @@ export function createClientVaultToolOnToolCall({
           output,
           previousContent: preMutationContent,
           nextContent: postMutationContent,
-          reason,
+          reason: editReason,
           approvalStatus,
         });
       } else if (toolName === "vault_read") {
@@ -441,6 +464,21 @@ export function createClientVaultToolOnToolCall({
           : error instanceof Error
             ? error.message
             : "Local vault tool failed";
+      if (isVaultToolMutation(toolName)) {
+        await recordAgentEditAudit({
+          userId,
+          threadId,
+          toolCallId: toolCall.toolCallId,
+          toolName,
+          input: toolCall.input,
+          output: null,
+          previousContent: preMutationContent,
+          nextContent: null,
+          reason: editReason,
+          approvalStatus,
+          executionError: message,
+        });
+      }
       addToolOutput({
         state: "output-error",
         tool: toolName,
@@ -476,6 +514,8 @@ export async function executeApprovedLocalVaultTool(options: {
         storage,
       )
     : null;
+  const editReason =
+    (options.input as { reason?: string }).reason ?? "Agent edit";
 
   try {
     const output = await runVaultToolWithPermissions({
@@ -512,7 +552,7 @@ export async function executeApprovedLocalVaultTool(options: {
         output,
         previousContent: preMutationContent,
         nextContent: postMutationContent,
-        reason: (options.input as { reason?: string }).reason ?? "Agent edit",
+        reason: editReason,
         approvalStatus: "approved",
       });
     }
@@ -529,6 +569,21 @@ export async function executeApprovedLocalVaultTool(options: {
         : error instanceof Error
           ? error.message
           : "Approved local vault tool failed";
+    if (isVaultToolMutation(options.toolName)) {
+      await recordAgentEditAudit({
+        userId: options.userId,
+        threadId: options.threadId,
+        toolCallId: options.toolCallId,
+        toolName: options.toolName,
+        input: options.input,
+        output: null,
+        previousContent: preMutationContent,
+        nextContent: null,
+        reason: editReason,
+        approvalStatus: "approved",
+        executionError: message,
+      });
+    }
     options.addToolOutput({
       state: "output-error",
       tool: options.toolName,

@@ -1,7 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { AgentEditAuditEntry } from "@/lib/agent/agent-edit-audit";
+import {
+  agentEditDisplayFailed,
+  canUndoAgentEdit,
+  type AgentEditAuditEntry,
+} from "@/lib/agent/agent-edit-audit";
 import { getAgentEditAuditStore } from "@/lib/vault/agent-audit-indexeddb";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { useVaultMode } from "@/components/workspace/VaultModeProvider";
@@ -51,14 +55,24 @@ export function AgentEditAuditPanel() {
             <span className="font-mono text-[11px] text-[var(--text-strong)]">
               {entry.path}
             </span>
-            <span className="text-[10px] text-[var(--text-faint)]">
-              {entry.diffSummary}
+            <span
+              className={
+                agentEditDisplayFailed(entry)
+                  ? "text-[10px] font-medium text-destructive"
+                  : "text-[10px] text-[var(--text-faint)]"
+              }
+            >
+              {agentEditDisplayFailed(entry)
+                ? entry.failureMessage ?? entry.diffSummary
+                : entry.diffSummary}
             </span>
           </div>
           <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-            {entry.toolName} · {entry.approvalStatus} · {entry.reason}
+            {entry.toolName} · {entry.executionStatus ?? "succeeded"} ·{" "}
+            {entry.approvalStatus}{" "}
+            · {entry.reason}
           </p>
-          {entry.previousContent !== null ? (
+          {canUndoAgentEdit(entry) ? (
             <Button
               type="button"
               size="sm"

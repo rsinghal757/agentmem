@@ -6,6 +6,8 @@ export type AgentEditApprovalStatus =
   | "approved"
   | "denied";
 
+export type AgentEditExecutionStatus = "succeeded" | "failed";
+
 export interface AgentEditAuditEntry {
   id: string;
   userId: string;
@@ -18,7 +20,18 @@ export interface AgentEditAuditEntry {
   nextContent: string | null;
   diffSummary: string;
   approvalStatus: AgentEditApprovalStatus;
+  executionStatus?: AgentEditExecutionStatus;
+  failureMessage?: string | null;
   createdAt: number;
+}
+
+export function canUndoAgentEdit(entry: AgentEditAuditEntry): boolean {
+  const executionStatus = entry.executionStatus ?? "succeeded";
+  return executionStatus === "succeeded" && entry.previousContent !== null;
+}
+
+export function agentEditDisplayFailed(entry: AgentEditAuditEntry): boolean {
+  return (entry.executionStatus ?? "succeeded") === "failed";
 }
 
 export function buildLineDiffSummary(

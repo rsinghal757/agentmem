@@ -11,6 +11,11 @@ import { InMemoryVaultStorage } from "@/lib/vault/memory-storage";
 import { setClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import { DEFAULT_AGENT_SETTINGS } from "./permissions/defaults";
+import {
+  setAgentEditAuditStore,
+  type AgentEditAuditIndexedDb,
+} from "@/lib/vault/agent-audit-indexeddb";
+import type { AgentEditAuditEntry } from "./agent-edit-audit";
 
 type ScenarioStep =
   | { kind: "messages"; messages: UIMessage[] }
@@ -134,6 +139,14 @@ describe("local tool call lifecycle (table)", () => {
   }
 
   it("policy tightening on approved write emits output-error (terminal)", async () => {
+    const auditRows: AgentEditAuditEntry[] = [];
+    setAgentEditAuditStore({
+      append: async (entry: AgentEditAuditEntry) => {
+        auditRows.push(entry);
+      },
+      listForUser: async () => auditRows,
+    } as unknown as AgentEditAuditIndexedDb);
+
     const storage = new InMemoryVaultStorage();
     setClientVaultStorage(storage as unknown as IndexedDbVaultStorage);
     const userId = "policy-tighten-user";
@@ -160,8 +173,10 @@ describe("local tool call lifecycle (table)", () => {
     expect(outputs).toHaveLength(1);
     expect(outputs[0]?.state).toBe("output-error");
     expect(outputs[0]?.errorText).toBeDefined();
+    expect(auditRows.at(-1)?.executionStatus).toBe("failed");
 
     setClientVaultStorage(null);
+    setAgentEditAuditStore(null);
   });
 
   it("denied approval collector stays empty once output-error is recorded", () => {

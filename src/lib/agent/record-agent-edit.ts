@@ -3,10 +3,12 @@ import {
   extractAuditPathFromTool,
   type AgentEditApprovalStatus,
   type AgentEditAuditEntry,
+  type AgentEditExecutionStatus,
 } from "./agent-edit-audit";
 import type { VaultToolName } from "@/lib/vault/vault-tool-names";
 import { vaultToolMutatesStorage } from "@/lib/vault/vault-tool-names";
 import { getAgentEditAuditStore } from "@/lib/vault/agent-audit-indexeddb";
+import { interpretVaultMutationOutput } from "./mutation-outcome";
 
 export async function recordAgentEditAudit(options: {
   userId: string;
@@ -19,16 +21,47 @@ export async function recordAgentEditAudit(options: {
   nextContent: string | null;
   reason: string;
   approvalStatus: AgentEditApprovalStatus;
+  executionError?: string | null;
 }): Promise<AgentEditAuditEntry | null> {
   if (!vaultToolMutatesStorage(options.toolName)) {
     return null;
   }
+
   const path =
     extractAuditPathFromTool(
       options.toolName,
       options.input,
       options.output,
     ) ?? "unknown";
+
+  let executionStatus: AgentEditExecutionStatus = "succeeded";
+  let failureMessage: string | null = null;
+  let nextContent = options.nextContent;
+  let diffSummary: string;
+
+  if (options.executionError) {
+    executionStatus = "failed";
+    failureMessage = options.executionError;
+    nextContent = null;
+    diffSummary = "Edit failed — no changes persisted";
+  } else {
+    const outcome = interpretVaultMutationOutput(
+      options.toolName,
+      options.output,
+    );
+    if (!outcome.persisted) {
+      executionStatus = "failed";
+      failureMessage = outcome.errorMessage ?? "Edit did not persist";
+      nextContent = null;
+      diffSummary = failureMessage;
+    } else {
+      diffSummary = buildLineDiffSummary(
+        options.previousContent,
+        nextContent,
+      );
+    }
+  }
+
   const entry: AgentEditAuditEntry = {
     id: crypto.randomUUID(),
     userId: options.userId,
@@ -38,12 +71,11 @@ export async function recordAgentEditAudit(options: {
     path,
     reason: options.reason,
     previousContent: options.previousContent,
-    nextContent: options.nextContent,
-    diffSummary: buildLineDiffSummary(
-      options.previousContent,
-      options.nextContent,
-    ),
+    nextContent,
+    diffSummary,
     approvalStatus: options.approvalStatus,
+    executionStatus,
+    failureMessage,
     createdAt: Date.now(),
   };
   await getAgentEditAuditStore().append(entry);

@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR #69 — approval reconciliation: SDK vs local UI dedupe, thread clear, single-execute guard)
+**Last updated**: 2026-12-05 (PR #69 — audit entries match persist outcome; failed edits hide Undo)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md) (product/engineering master spec on `main`).
 
