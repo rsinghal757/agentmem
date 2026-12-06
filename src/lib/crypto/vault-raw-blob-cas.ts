@@ -1,10 +1,8 @@
 import type { VaultStorage } from "@/types/vault";
+import { unwrapVaultStorageChain } from "@/lib/vault/vault-storage-unwrap";
 
 function getUnderlyingVaultStorage(storage: VaultStorage): VaultStorage {
-  const withUnderlying = storage as VaultStorage & {
-    getUnderlyingStorage?: () => VaultStorage;
-  };
-  return withUnderlying.getUnderlyingStorage?.() ?? storage;
+  return unwrapVaultStorageChain(storage);
 }
 
 async function readRawHeadBlob(

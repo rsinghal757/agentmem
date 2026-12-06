@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-05 (PR 09 Codex round 7: applied heads, wire vault id)
+**Last updated**: 2026-12-06 (PR 09 Codex round 8: unwrap chain, signer bootstrap, ingest SWR, outbox backoff)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 

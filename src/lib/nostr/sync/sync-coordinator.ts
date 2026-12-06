@@ -269,9 +269,10 @@ export async function pullRevisionsFromRelays(input: {
   settings: RelaySettingsV1;
   storage: RevisionCapableVaultStorage;
   since?: number;
-}): Promise<number> {
-  if (!input.settings.syncEnabled || input.settings.relayUrls.length === 0) return 0;
-  if (!isRevisionCapableStorage(input.storage)) return 0;
+}): Promise<{ ingested: number; appliedPaths: string[] }> {
+  const empty = { ingested: 0, appliedPaths: [] as string[] };
+  if (!input.settings.syncEnabled || input.settings.relayUrls.length === 0) return empty;
+  if (!isRevisionCapableStorage(input.storage)) return empty;
 
   const outbox = getSyncOutboxStorage();
   const vaultId = await reconcileSyncVaultIdentity({
@@ -279,7 +280,7 @@ export async function pullRevisionsFromRelays(input: {
     outbox,
     signer: input.signer,
   });
-  if (!vaultId) return 0;
+  if (!vaultId) return empty;
 
   const pubkey = await input.signer.getPublicKey();
   const publisher = await resolveRelayPublisher(input.settings.relayUrls, input.signer);
@@ -329,7 +330,10 @@ export async function pullRevisionsFromRelays(input: {
     }
   }
   const counts = await ingestRevisionBatch(input.storage, input.userId, revisions);
-  return counts.applied + counts.stored;
+  return {
+    ingested: counts.applied + counts.stored,
+    appliedPaths: counts.appliedPaths,
+  };
 }
 
 export function readClientRelaySettings(

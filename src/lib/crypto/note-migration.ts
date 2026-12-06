@@ -14,12 +14,10 @@ import {
   compareAndSetRawRevisionMarkdown,
   compareAndSetRawVaultBlob,
 } from "./vault-raw-blob-cas";
+import { unwrapVaultStorageChain } from "@/lib/vault/vault-storage-unwrap";
 
 export function getUnderlyingVaultStorage(storage: VaultStorage): VaultStorage {
-  const withUnderlying = storage as VaultStorage & {
-    getUnderlyingStorage?: () => VaultStorage;
-  };
-  return withUnderlying.getUnderlyingStorage?.() ?? storage;
+  return unwrapVaultStorageChain(storage);
 }
 
 export async function readRawVaultBlob(

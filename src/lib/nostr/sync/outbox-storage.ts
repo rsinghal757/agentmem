@@ -69,28 +69,37 @@ export class SyncOutboxStorage {
 
   async enqueue(entry: Omit<OutboxEntryV1, "key" | "createdAt" | "updatedAt">): Promise<OutboxEntryV1> {
     const now = Date.now();
+    const existing = await this.getEntry(entry.userId, entry.revisionId);
     const record: OutboxEntryV1 = {
       ...entry,
       key: outboxEntryKey(entry.userId, entry.revisionId),
-      createdAt: now,
+      createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
-    const existing = await this.getEntry(entry.userId, entry.revisionId);
     if (existing) {
-      record.createdAt = existing.createdAt;
-      const mergedAcks = { ...existing.relayAcks, ...entry.relayAcks };
+      record.attemptCount = existing.attemptCount;
+      record.nextAttemptAt = existing.nextAttemptAt;
+      record.nostrEventId = existing.nostrEventId ?? entry.nostrEventId;
+      record.lastError = existing.lastError;
+
+      const mergedAcks: Record<string, RelayAckState> = { ...existing.relayAcks };
+      for (const [url, state] of Object.entries(entry.relayAcks)) {
+        if (!(url in mergedAcks)) {
+          mergedAcks[url] = state;
+        }
+      }
+      record.relayAcks = mergedAcks;
+
       const missing = relaysMissingPublication(
-        Object.keys(entry.relayAcks),
+        Object.keys(mergedAcks),
         mergedAcks,
       );
       if (existing.status === "published" && missing.length === 0) {
         return existing;
       }
-      record.relayAcks = mergedAcks;
-      if (missing.length > 0) {
-        record.status = "pending";
-        record.nostrEventId = existing.nostrEventId;
-      } else if (existing.status === "failed") {
+
+      const newRelayUrls = Object.keys(entry.relayAcks).filter((url) => !(url in existing.relayAcks));
+      if (newRelayUrls.length > 0 && existing.status === "published") {
         record.status = "pending";
       } else {
         record.status = existing.status;

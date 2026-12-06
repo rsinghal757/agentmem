@@ -20,19 +20,14 @@ export async function enqueueMissingAncestorsForNote(input: {
     const existing = await input.outbox.getEntry(input.userId, revision.revisionId);
     const missingRelays = relaysMissingPublication(input.relayUrls, existing?.relayAcks);
     if (missingRelays.length === 0) continue;
-    if (
-      existing &&
-      (existing.status === "pending" || existing.status === "publishing") &&
-      missingRelays.every((url) => existing.relayAcks[url] === "pending")
-    ) {
-      continue;
-    }
+    const newDestinations = missingRelays.filter((url) => existing?.relayAcks[url] === undefined);
+    if (newDestinations.length === 0) continue;
     await enqueueRevisionOutbox({
       outbox: input.outbox,
       userId: input.userId,
       vaultId: input.vaultId,
       revisionId: revision.revisionId,
-      relayUrls: missingRelays,
+      relayUrls: newDestinations,
     });
     enqueued += 1;
   }

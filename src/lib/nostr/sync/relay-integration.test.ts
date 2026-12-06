@@ -184,13 +184,13 @@ describe("relay integration (mock ws)", () => {
     }
 
     const empty = new IndexedDbVaultStorage(indexedDB, `agentmem-vault-test-${randomUUID()}`);
-    const ingested = await pullRevisionsFromRelays({
+    const pull = await pullRevisionsFromRelays({
       userId,
       signer,
       settings,
       storage: empty,
     });
-    expect(ingested).toBeGreaterThan(0);
+    expect(pull.ingested).toBeGreaterThan(0);
     expect(await empty.read(userId, revision.path)).toBe("from relay");
   });
 
@@ -248,13 +248,13 @@ describe("relay integration (mock ws)", () => {
     } as Event);
 
     const empty = new IndexedDbVaultStorage(indexedDB, `agentmem-vault-test-${randomUUID()}`);
-    const ingested = await pullRevisionsFromRelays({
+    const pull = await pullRevisionsFromRelays({
       userId,
       signer,
       settings,
       storage: empty,
     });
-    expect(ingested).toBe(1);
+    expect(pull.ingested).toBe(1);
     expect(await empty.read(userId, revision.path)).toBe("kept");
     expect(await empty.exists(userId, foreignRevision.path)).toBe(false);
   });
