@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-06 (PR 09 Codex round 8: unwrap chain, signer bootstrap, ingest SWR, outbox backoff)
+**Last updated**: 2026-12-10 (PR 09 Codex round 9: inbound encrypt lifecycle, restore tombstone slot)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 

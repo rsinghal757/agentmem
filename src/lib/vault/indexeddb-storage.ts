@@ -272,6 +272,24 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     return record ? headFromRecord(record) : null;
   }
 
+  /** Drop tombstone/stale head rows so `by_user_note_id` is free for a live head at `targetPath`. */
+  private async releaseRetainedHeadAwayFromPath(
+    notes: IDBObjectStore,
+    userId: string,
+    noteId: string,
+    targetPath: string,
+  ): Promise<string | null> {
+    const retained = await idbRequest<VaultNoteRecord | undefined>(
+      notes.index("by_user_note_id").get([userId, noteId]),
+    );
+    if (!retained) return null;
+    const retainedPath = normalizeVaultPath(retained.path);
+    const normalizedTarget = normalizeVaultPath(targetPath);
+    if (retainedPath === normalizedTarget) return null;
+    notes.delete(vaultStorageKey(userId, retainedPath));
+    return retainedPath;
+  }
+
   private assertSyncDestinationPathAllowed(
     transaction: IDBTransaction,
     occupant: VaultNoteRecord | undefined,
@@ -352,6 +370,12 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
           searchRemoveFrom = fromPath;
         }
       }
+      const releasedPath = await this.releaseRetainedHeadAwayFromPath(
+        notes,
+        userId,
+        revision.noteId,
+        normalizedPath,
+      );
       const record: VaultNoteRecord = {
         key: vaultStorageKey(userId, normalizedPath),
         userId,
@@ -366,6 +390,9 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       notes.put(record);
       await this.putRevision(userId, revision, revisionCtx);
       await idbTransactionDone(tx);
+      if (releasedPath) {
+        await this.searchIndex.remove(userId, releasedPath);
+      }
       if (searchRemoveFrom) {
         await this.searchIndex.remove(userId, searchRemoveFrom);
       }
@@ -386,6 +413,12 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       return archiveOnParentConflict();
     }
     if (!existing || existing.deleted) {
+      const releasedPath = await this.releaseRetainedHeadAwayFromPath(
+        notes,
+        userId,
+        revision.noteId,
+        normalizedPath,
+      );
       const record: VaultNoteRecord = {
         key: vaultStorageKey(userId, normalizedPath),
         userId,
@@ -400,6 +433,9 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       notes.put(record);
       await this.putRevision(userId, revision, revisionCtx);
       await idbTransactionDone(tx);
+      if (releasedPath) {
+        await this.searchIndex.remove(userId, releasedPath);
+      }
       await syncSearchAfterMutation(
         this.searchIndex,
         userId,
@@ -410,6 +446,12 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       return "applied";
     }
 
+    const releasedPath = await this.releaseRetainedHeadAwayFromPath(
+      notes,
+      userId,
+      revision.noteId,
+      normalizedPath,
+    );
     const updated: VaultNoteRecord = {
       ...existing,
       noteId: revision.noteId,
@@ -421,6 +463,9 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     notes.put(updated);
     await this.putRevision(userId, revision, revisionCtx);
     await idbTransactionDone(tx);
+    if (releasedPath) {
+      await this.searchIndex.remove(userId, releasedPath);
+    }
     await syncSearchAfterMutation(
       this.searchIndex,
       userId,
@@ -774,6 +819,12 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       meta: { restoredFromRevisionId: revisionId },
     });
 
+    const releasedPath = await this.releaseRetainedHeadAwayFromPath(
+      notes,
+      userId,
+      revision.noteId,
+      normalizedPath,
+    );
     const record: VaultNoteRecord = {
       key: vaultStorageKey(userId, normalizedPath),
       userId,
@@ -788,6 +839,9 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     notes.put(record);
     await this.putRevision(userId, restoreEntry, { notes, revisions });
     await idbTransactionDone(tx);
+    if (releasedPath) {
+      await this.searchIndex.remove(userId, releasedPath);
+    }
     await syncSearchAfterMutation(this.searchIndex, userId, normalizedPath, commit.noteContent, now);
     return { ok: true, head: headFromRecord(record) };
   }
@@ -864,6 +918,12 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       meta: { restoredFromRevisionId: revisionId },
     });
 
+    const releasedPath = await this.releaseRetainedHeadAwayFromPath(
+      notes,
+      userId,
+      revision.noteId,
+      normalizedPath,
+    );
     const record: VaultNoteRecord = {
       key: vaultStorageKey(userId, normalizedPath),
       userId,
@@ -878,6 +938,9 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     notes.put(record);
     await this.putRevision(userId, restoreEntry, { notes, revisions });
     await idbTransactionDone(tx);
+    if (releasedPath) {
+      await this.searchIndex.remove(userId, releasedPath);
+    }
     const skipSearch =
       overrides != null && isEncryptedNoteEnvelope(overrides.noteContent);
     if (!skipSearch) {

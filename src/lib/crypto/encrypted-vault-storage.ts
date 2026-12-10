@@ -285,17 +285,21 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
 
   async storeOrphanRevision(userId: string, revision: NoteRevision): Promise<void> {
     const inner = this.revisionInner();
-    const sealed = await this.encryptRevisionForAtRest(userId, revision);
-    await inner.storeOrphanRevision(userId, sealed);
+    if (!this.access.encryptionEnabled()) {
+      await inner.storeOrphanRevision(userId, revision);
+      return;
+    }
+    await withEncryptWriteLifecycle(async () => {
+      const sealed = await this.encryptRevisionForAtRest(userId, revision);
+      await inner.storeOrphanRevision(userId, sealed);
+    });
   }
 
-  async applySyncedRevision(userId: string, revision: NoteRevision) {
-    const inner = this.revisionInner();
-    if (!this.access.encryptionEnabled()) {
-      return inner.applySyncedRevision(userId, revision);
-    }
-    const sealed = await this.encryptRevisionForAtRest(userId, revision);
-    const outcome = await inner.applySyncedRevision(userId, sealed);
+  private async afterEncryptedInboundApply(
+    userId: string,
+    revision: NoteRevision,
+    outcome: "applied" | "conflict",
+  ): Promise<"applied" | "conflict"> {
     if (outcome === "conflict") {
       return outcome;
     }
@@ -336,6 +340,18 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     );
     this.announceMutation(userId, [normalizedPath]);
     return outcome;
+  }
+
+  async applySyncedRevision(userId: string, revision: NoteRevision) {
+    const inner = this.revisionInner();
+    if (!this.access.encryptionEnabled()) {
+      return inner.applySyncedRevision(userId, revision);
+    }
+    return withEncryptWriteLifecycle(async () => {
+      const sealed = await this.encryptRevisionForAtRest(userId, revision);
+      const outcome = await inner.applySyncedRevision(userId, sealed);
+      return this.afterEncryptedInboundApply(userId, revision, outcome);
+    });
   }
 
   async delete(userId: string, filePath: string): Promise<void> {

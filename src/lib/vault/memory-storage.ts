@@ -80,6 +80,22 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     this.notesById.set(noteIdentityKey(note.userId, note.noteId), note);
   }
 
+  /** Free the unique note-id slot when a tombstone lives at a different path than the restore/apply target. */
+  private releaseRetainedHeadAwayFromPath(
+    userId: string,
+    noteId: string,
+    targetPath: string,
+  ): string | null {
+    const retained = this.notesById.get(noteIdentityKey(userId, noteId));
+    if (!retained) return null;
+    const retainedPath = normalizeVaultPath(retained.path);
+    const normalizedTarget = normalizeVaultPath(targetPath);
+    if (retainedPath === normalizedTarget) return null;
+    this.notesByPath.delete(vaultStorageKey(userId, retainedPath));
+    this.notesById.delete(noteIdentityKey(userId, noteId));
+    return retainedPath;
+  }
+
   private appendRevision(userId: string, revision: NoteRevision): void {
     const key = noteIdentityKey(userId, revision.noteId);
     const list = this.revisionsByNote.get(key) ?? [];
@@ -196,6 +212,11 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
       return archiveOnParentConflict();
     }
     this.appendRevision(userId, revision);
+    const releasedPath = this.releaseRetainedHeadAwayFromPath(
+      userId,
+      revision.noteId,
+      normalizedPath,
+    );
     const note: StoredNote = {
       userId,
       noteId: revision.noteId,
@@ -207,6 +228,9 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
       deleted: false,
     };
     this.putStored(note);
+    if (releasedPath) {
+      await this.searchIndex.remove(userId, releasedPath);
+    }
     await upsertSearchDocument(this.searchIndex, userId, normalizedPath, revision.markdown, {
       embeddingsEnabled: false,
       updatedAt: timestamp,
@@ -221,6 +245,11 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     }
     this.appendRevision(userId, revision);
     if (!existing || existing.deleted) {
+      const releasedPath = this.releaseRetainedHeadAwayFromPath(
+        userId,
+        revision.noteId,
+        normalizedPath,
+      );
       const note: StoredNote = {
         userId,
         noteId: revision.noteId,
@@ -232,18 +261,29 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
         deleted: false,
       };
       this.putStored(note);
+      if (releasedPath) {
+        await this.searchIndex.remove(userId, releasedPath);
+      }
       await upsertSearchDocument(this.searchIndex, userId, normalizedPath, revision.markdown, {
         embeddingsEnabled: false,
         updatedAt: timestamp,
       });
       return "applied";
     }
+    const releasedPath = this.releaseRetainedHeadAwayFromPath(
+      userId,
+      revision.noteId,
+      normalizedPath,
+    );
     existing.noteId = revision.noteId;
     existing.content = revision.markdown;
     existing.currentRevisionId = revision.revisionId;
     existing.updatedAt = timestamp;
     existing.deleted = false;
     this.putStored(existing);
+    if (releasedPath) {
+      await this.searchIndex.remove(userId, releasedPath);
+    }
     await upsertSearchDocument(this.searchIndex, userId, normalizedPath, revision.markdown, {
       embeddingsEnabled: false,
       updatedAt: timestamp,
@@ -498,12 +538,21 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     });
     this.appendRevision(userId, restoreRevisionEntry);
 
-    if (note && !note.deleted) {
+    const releasedPath = this.releaseRetainedHeadAwayFromPath(
+      userId,
+      revision.noteId,
+      normalizedPath,
+    );
+
+    if (note && !note.deleted && normalizeVaultPath(note.path) === normalizedPath) {
       note.content = commit.noteContent;
       note.path = normalizedPath;
       note.currentRevisionId = restoreRevisionEntry.revisionId;
       note.updatedAt = now;
       this.putStored(note);
+      if (releasedPath) {
+        await this.searchIndex.remove(userId, releasedPath);
+      }
       await upsertSearchDocument(this.searchIndex, userId, normalizedPath, commit.noteContent, {
         embeddingsEnabled: false,
         updatedAt: now,
@@ -529,6 +578,9 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
       deleted: false,
     };
     this.putStored(stored);
+    if (releasedPath) {
+      await this.searchIndex.remove(userId, releasedPath);
+    }
     await upsertSearchDocument(this.searchIndex, userId, normalizedPath, commit.noteContent, {
       embeddingsEnabled: false,
       updatedAt: now,
@@ -595,12 +647,21 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     });
     this.appendRevision(userId, restoreRevisionEntry);
 
-    if (note && !note.deleted) {
+    const releasedPath = this.releaseRetainedHeadAwayFromPath(
+      userId,
+      revision.noteId,
+      normalizedPath,
+    );
+
+    if (note && !note.deleted && normalizeVaultPath(note.path) === normalizedPath) {
       note.content = content;
       note.path = normalizedPath;
       note.currentRevisionId = restoreRevisionEntry.revisionId;
       note.updatedAt = now;
       this.putStored(note);
+      if (releasedPath) {
+        await this.searchIndex.remove(userId, releasedPath);
+      }
       await upsertSearchDocument(this.searchIndex, userId, normalizedPath, content, {
         embeddingsEnabled: false,
         updatedAt: now,
@@ -626,6 +687,9 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
       deleted: false,
     };
     this.putStored(stored);
+    if (releasedPath) {
+      await this.searchIndex.remove(userId, releasedPath);
+    }
     await upsertSearchDocument(this.searchIndex, userId, normalizedPath, content, {
       embeddingsEnabled: false,
       updatedAt: now,
