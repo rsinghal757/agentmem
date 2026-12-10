@@ -9,7 +9,7 @@
 
 ## Current State
 
-**0xMem PR 09** (`cursor/pr-09-relay-communication-outbox-e9e1`, #70): relay outbox + inbox; Codex round 8 (`7078289`): full-chain vault unwrap for raw reads/CAS, signer bootstrap on sync cycle, ingest SWR revalidation, outbox backoff preservation on backfill/enqueue. **716** tests locally; IDB v7 per-relay publication ledger.
+**0xMem PR 09** (`cursor/pr-09-relay-communication-outbox-e9e1`, #70): relay outbox + inbox; Codex round 9 (`ad6d296`): inbound sync encrypt under `withEncryptWriteLifecycle`; restore/sync apply releases retained tombstone rows before live head write. **718** tests locally; IDB v7 per-relay publication ledger.
 
 **Project Status**: ✅ Core architecture implemented — Phases 1-5 complete
 
