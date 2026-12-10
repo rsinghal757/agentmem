@@ -27,10 +27,13 @@ export const VAULT_IDB_SYNC_OUTBOX_STORE = "sync_outbox";
 
 export const VAULT_IDB_SYNC_PUBLISHED_STORE = "sync_published";
 
-/** v4 = search + meta (PR 15); v5 = purge ciphertext from search (PR 08); v6 = sync outbox (PR 09); v7 = per-relay published ledger. */
-export const VAULT_IDB_VERSION = 7;
+/** v4 = search + meta (PR 15); v5 = purge ciphertext from search (PR 08); v6 = sync outbox (PR 09); v7 = per-relay published ledger; v8 = per-noteId applied heads. */
+export const VAULT_IDB_VERSION = 8;
 
 export const VAULT_IDB_STORE = "notes";
+
+/** Applied head/tombstone per note id (independent of path-keyed materialized rows). */
+export const VAULT_IDB_NOTE_HEADS_STORE = "note_heads";
 
 function ensureIndex(
   store: IDBObjectStore,
@@ -45,6 +48,62 @@ function ensureIndex(
 
 export function revisionRecordKey(userId: string, revisionId: string): string {
   return `${userId}\0rev\0${revisionId}`;
+}
+
+export function noteHeadRecordKey(userId: string, noteId: string): string {
+  return `${userId}\0note_head\0${noteId}`;
+}
+
+export type NoteHeadRow = {
+  key: string;
+  userId: string;
+  noteId: string;
+  path: string;
+  content: string;
+  currentRevisionId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  deleted?: boolean;
+};
+
+export function noteHeadRowFromNoteRow(
+  record: NoteHeadRow & { key?: string },
+): NoteHeadRow {
+  return {
+    ...record,
+    key: noteHeadRecordKey(record.userId, record.noteId),
+  };
+}
+
+export function ensureNoteHeadsStore(
+  db: IDBDatabase,
+  transaction: IDBTransaction | null,
+): void {
+  if (!db.objectStoreNames.contains(VAULT_IDB_NOTE_HEADS_STORE)) {
+    const store = db.createObjectStore(VAULT_IDB_NOTE_HEADS_STORE, { keyPath: "key" });
+    store.createIndex("by_user", "userId", { unique: false });
+    store.createIndex("by_user_note_id", ["userId", "noteId"], { unique: true });
+    return;
+  }
+  if (!transaction) return;
+  const store = transaction.objectStore(VAULT_IDB_NOTE_HEADS_STORE);
+  ensureIndex(store, "by_user", "userId", { unique: false });
+  ensureIndex(store, "by_user_note_id", ["userId", "noteId"], { unique: true });
+}
+
+export function backfillNoteHeadsFromNotes(transaction: IDBTransaction): void {
+  if (!transaction.db.objectStoreNames.contains(VAULT_IDB_STORE)) return;
+  if (!transaction.db.objectStoreNames.contains(VAULT_IDB_NOTE_HEADS_STORE)) return;
+  const notes = transaction.objectStore(VAULT_IDB_STORE);
+  const heads = transaction.objectStore(VAULT_IDB_NOTE_HEADS_STORE);
+  const cursorReq = notes.openCursor();
+  cursorReq.onsuccess = () => {
+    const cursor = cursorReq.result;
+    if (!cursor) return;
+    const note = cursor.value as NoteHeadRow;
+    heads.put(noteHeadRowFromNoteRow(note));
+    cursor.continue();
+  };
 }
 
 export function ensureVaultNotesStore(
@@ -296,6 +355,7 @@ export function runVaultIdbUpgrade(
   oldVersion: number,
 ): void {
   ensureVaultNotesStore(db, transaction);
+  ensureNoteHeadsStore(db, transaction);
   ensureRevisionsStore(db);
   if (oldVersion > 0 && oldVersion < 3 && transaction) {
     backfillNoteIdentityFromLegacyNotes(transaction);
@@ -309,6 +369,9 @@ export function runVaultIdbUpgrade(
   }
   if (oldVersion < 7) {
     migratePublishedLedgerToPerRelay(transaction);
+  }
+  if (oldVersion < 8) {
+    backfillNoteHeadsFromNotes(transaction);
   }
   if (oldVersion < 4) {
     backfillSearchDocsFromNotes(transaction);

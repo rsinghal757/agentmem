@@ -9,8 +9,10 @@ import {
   VAULT_IDB_VERSION,
 } from "./idb-schema";
 import {
+  VAULT_IDB_NOTE_HEADS_STORE,
   VAULT_IDB_SYNC_OUTBOX_STORE,
   VAULT_IDB_SYNC_PUBLISHED_STORE,
+  noteHeadRecordKey,
 } from "./indexeddb-vault-schema";
 import { VAULT_SEARCH_IDB_STORE } from "@/lib/vault/retrieval/indexeddb-search-index";
 
@@ -29,6 +31,7 @@ describe("vault IndexedDB schema upgrade", () => {
     expect(db.objectStoreNames.contains(VAULT_IDB_META_STORE)).toBe(true);
     expect(db.objectStoreNames.contains(VAULT_IDB_SYNC_OUTBOX_STORE)).toBe(true);
     expect(db.objectStoreNames.contains(VAULT_IDB_SYNC_PUBLISHED_STORE)).toBe(true);
+    expect(db.objectStoreNames.contains(VAULT_IDB_NOTE_HEADS_STORE)).toBe(true);
 
     const tx = db.transaction(VAULT_IDB_STORE, "readonly");
     const store = tx.objectStore(VAULT_IDB_STORE);
@@ -141,6 +144,31 @@ describe("vault IndexedDB schema upgrade", () => {
     expect(byEvent.unique).toBe(false);
     v7.close();
   });
+
+  test("v7 notes without note_heads backfill applied heads on v8 upgrade", async () => {
+    const userId = "head-backfill";
+    const noteId = "note-v8";
+    const atV7 = await openDb(TEST_DB, 7, 0);
+    atV7.close();
+    await putNoteOnDb(TEST_DB, {
+      key: `${userId}\0slot.md`,
+      userId,
+      path: "slot.md",
+      content: "tombstone",
+      noteId,
+      currentRevisionId: "rev-del",
+      createdAt: 1,
+      updatedAt: 2,
+      deleted: true,
+    });
+
+    const v8 = await openDb(TEST_DB, VAULT_IDB_VERSION, 7);
+    expect(v8.objectStoreNames.contains(VAULT_IDB_NOTE_HEADS_STORE)).toBe(true);
+    const head = await getNoteHeadRow(v8, userId, noteId);
+    expect(head?.deleted).toBe(true);
+    expect(head?.currentRevisionId).toBe("rev-del");
+    v8.close();
+  });
 });
 
 function openDb(
@@ -214,6 +242,41 @@ async function putSyncPublishedRow(dbName: string, record: Record<string, unknow
       const db = request.result;
       const tx = db.transaction(VAULT_IDB_SYNC_PUBLISHED_STORE, "readwrite");
       tx.objectStore(VAULT_IDB_SYNC_PUBLISHED_STORE).put(record);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => reject(tx.error);
+    };
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function getNoteHeadRow(
+  db: IDBDatabase,
+  userId: string,
+  noteId: string,
+): Promise<{ deleted?: boolean; currentRevisionId: string | null } | undefined> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(VAULT_IDB_NOTE_HEADS_STORE, "readonly");
+    const request = tx
+      .objectStore(VAULT_IDB_NOTE_HEADS_STORE)
+      .get(noteHeadRecordKey(userId, noteId));
+    request.onsuccess = () =>
+      resolve(
+        request.result as { deleted?: boolean; currentRevisionId: string | null } | undefined,
+      );
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function putNoteOnDb(dbName: string, record: Record<string, unknown>): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open(dbName);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction(VAULT_IDB_STORE, "readwrite");
+      tx.objectStore(VAULT_IDB_STORE).put(record);
       tx.oncomplete = () => {
         db.close();
         resolve();

@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-10 (PR 09 Codex round 10: relay query auth, ingest ancestry cache)
+**Last updated**: 2026-12-10 (PR 09 Codex round 11: IDB v8 note_heads)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
@@ -26,11 +26,11 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |---------|--------|
 | `bun run typecheck` | See PR #70 CI |
 | `bun run lint` | See PR #70 CI |
-| `CI=true bun test` | **721 pass**, 0 fail (179 files) |
+| `CI=true bun test` | **723 pass**, 0 fail (180 files) |
 | `bun run build` | See PR #70 CI |
 | `bunx drizzle-kit check` | See PR #70 CI |
 
-**Migrations on `dev` + PR 09:** `0008_user_agent_settings` (PR 14); `0009_user_vault_encryption_settings` (PR 08); **`0010_user_nostr_relay_settings` (PR 09)**. IndexedDB **v5** on `dev`; **v6** sync outbox; **v7** per-relay `sync_published` ledger (+ legacy row migration).
+**Migrations on `dev` + PR 09:** `0008_user_agent_settings` (PR 14); `0009_user_vault_encryption_settings` (PR 08); **`0010_user_nostr_relay_settings` (PR 09)**. IndexedDB **v5** on `dev`; **v6** sync outbox; **v7** per-relay `sync_published` ledger (+ legacy row migration); **v8** `note_heads` (applied head per note id, independent of path-keyed rows).
 
 ## Open PRs
 
@@ -50,6 +50,11 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 - Inbox batch: head advancement-only progress, duplicate skips re-archive, bounded passes.
 - Inbound path collisions archive to orphans (encrypted at rest); `applySyncedRevision` guards on IDB/memory.
 - Outbox retry / lifecycle flush re-read sync settings + relays at fire time via `relay-sync-context`.
+
+### Codex round 11 (IDB v8 applied heads by note id)
+
+- IndexedDB **`note_heads`** store: tombstones and live heads keyed by `(userId, noteId)` so reusing a path does not overwrite another note’s applied head; `getNoteHeadById` / sync apply CAS read from `note_heads`; v7→v8 backfill.
+- Regression: same-path A/B create/delete relay batch converges without re-applying heads; replay is duplicate-only (`indexeddb-same-path-relay-ingest.test.ts`).
 
 ### Codex round 10 (relay REQ auth, ingest ancestry cache)
 

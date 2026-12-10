@@ -9,7 +9,7 @@
 
 ## Current State
 
-**0xMem PR 09** (`cursor/pr-09-relay-communication-outbox-e9e1`, #70): relay outbox + inbox; Codex round 9 (`ad6d296`): inbound sync encrypt under `withEncryptWriteLifecycle`; restore/sync apply releases retained tombstone rows before live head write. **718** tests locally; IDB v7 per-relay publication ledger.
+**0xMem PR 09** (`cursor/pr-09-relay-communication-outbox-e9e1`, #70): relay outbox + inbox; Codex round 11: IDB **v8** `note_heads` (applied head/tombstone per note id, independent of path rows); sync CAS + `getNoteHeadById` read from `note_heads`. **723** tests locally; IDB v7 per-relay publication ledger.
 
 **Project Status**: ✅ Core architecture implemented — Phases 1-5 complete
 
