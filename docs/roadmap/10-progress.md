@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-10 (PR 09 Codex round 9: inbound encrypt lifecycle, restore tombstone slot)
+**Last updated**: 2026-12-10 (PR 09 Codex round 10: relay query auth, ingest ancestry cache)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
@@ -26,7 +26,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |---------|--------|
 | `bun run typecheck` | See PR #70 CI |
 | `bun run lint` | See PR #70 CI |
-| `CI=true bun test` | **718 pass**, 0 fail (177 files) |
+| `CI=true bun test` | **721 pass**, 0 fail (179 files) |
 | `bun run build` | See PR #70 CI |
 | `bunx drizzle-kit check` | See PR #70 CI |
 
@@ -50,6 +50,16 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 - Inbox batch: head advancement-only progress, duplicate skips re-archive, bounded passes.
 - Inbound path collisions archive to orphans (encrypted at rest); `applySyncedRevision` guards on IDB/memory.
 - Outbox retry / lifecycle flush re-read sync settings + relays at fire time via `relay-sync-context`.
+
+### Codex round 10 (relay REQ auth, ingest ancestry cache)
+
+- Relay pool: `automaticallyAuth` + `onauth` on `querySync` so protected relays authenticate reads (NIP-42); mock relay sends `auth-required` on unauthenticated REQ.
+- Inbox batch: per-note ancestry cache — one `listRevisions` per note per batch; head advances on apply.
+
+### Codex round 9 (inbound encrypt barrier, restore tombstone)
+
+- `EncryptedVaultStorage.applySyncedRevision` / `storeOrphanRevision` run seal + persist inside `withEncryptWriteLifecycle` (rotation-cancel safe).
+- IndexedDB/memory restore + inbound apply call `releaseRetainedHeadAwayFromPath` before live head write (move → delete → restore at historical path).
 
 ### Codex round 7 (applied heads + wire vault id)
 

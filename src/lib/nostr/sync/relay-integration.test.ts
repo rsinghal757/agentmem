@@ -155,6 +155,56 @@ describe("relay integration (mock ws)", () => {
     }
   });
 
+  test("fresh receiver pulls from auth relay without publishing first", async () => {
+    const revision = await revisionFromWrite("fresh-pull.md", "auth relay body");
+    const publishSettings = {
+      version: 1 as const,
+      syncEnabled: true,
+      relayUrls: [relayAuth.url],
+    };
+    await outbox.enqueue({
+      userId,
+      revisionId: revision.revisionId,
+      vaultId,
+      status: "pending",
+      attemptCount: 0,
+      nextAttemptAt: Date.now(),
+      relayAcks: { [relayAuth.url]: "pending" },
+    });
+    const publisher = createSimplePoolPublisher({
+      relayUrls: publishSettings.relayUrls,
+      signer,
+    });
+    try {
+      await flushOutboxEntry({
+        outbox,
+        publisher,
+        signer,
+        authorPubkeyHex: pubkey,
+        settings: publishSettings,
+        userId,
+        revision,
+        vaultId,
+      });
+    } finally {
+      publisher.destroy();
+    }
+    expect(relayAuth.events.length).toBeGreaterThan(0);
+
+    const receiver = new IndexedDbVaultStorage(
+      indexedDB,
+      `agentmem-vault-receiver-${randomUUID()}`,
+    );
+    const pull = await pullRevisionsFromRelays({
+      userId,
+      signer,
+      settings: publishSettings,
+      storage: receiver,
+    });
+    expect(pull.ingested).toBeGreaterThan(0);
+    expect(await receiver.read(userId, revision.path)).toBe("auth relay body");
+  });
+
   test("pull ingests published revision into empty vault", async () => {
     const revision = await revisionFromWrite("remote.md", "from relay");
     const settings = { version: 1 as const, syncEnabled: true, relayUrls: [relay.url] };

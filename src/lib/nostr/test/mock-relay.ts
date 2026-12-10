@@ -102,7 +102,12 @@ export class MockNostrRelay {
 
     if (type === "REQ") {
       const subId = String(rest[0] ?? "");
-      if (this.requireAuth && !ws.data.authenticated) return;
+      if (this.requireAuth && !ws.data.authenticated) {
+        const challenge = ws.data.challenge ?? crypto.randomUUID();
+        ws.data.challenge = challenge;
+        ws.send(JSON.stringify(["CLOSED", subId, `auth-required: ${challenge}`]));
+        return;
+      }
       for (const event of this.events) {
         ws.send(JSON.stringify(["EVENT", subId, event]));
       }

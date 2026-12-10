@@ -9,6 +9,15 @@ import {
 } from "@/lib/vault/note-revision-engine";
 import { normalizeVaultPath } from "@/lib/vault/paths";
 import { destinationPathOccupiedByOtherNote } from "./sync-path-collision";
+import {
+  createIngestBatchAncestryCache,
+  type IngestBatchAncestryCache,
+  isRevisionInAppliedAncestryWithCache,
+  recordAppliedRevisionInAncestryCache,
+} from "./inbox-ingest-ancestry-cache";
+
+export type { IngestBatchAncestryCache };
+export { createIngestBatchAncestryCache };
 
 export function payloadToNoteRevision(payload: {
   noteId: string;
@@ -133,6 +142,7 @@ export async function ingestRemoteRevision(
   storage: RevisionCapableVaultStorage,
   userId: string,
   revision: NoteRevision,
+  options?: { ancestryCache?: IngestBatchAncestryCache },
 ): Promise<"applied" | "stored" | "duplicate"> {
   const existing = await storage.getRevision(userId, revision.revisionId);
   const currentHead = await resolveHeadForIngest(storage, userId, revision);
@@ -142,7 +152,16 @@ export async function ingestRemoteRevision(
       return "duplicate";
     }
     if (!revisionWouldApplyToHead(currentHead, revision)) {
-      if (await revisionInAppliedAncestry(storage, userId, revision, currentHead)) {
+      const inAncestry = options?.ancestryCache
+        ? await isRevisionInAppliedAncestryWithCache(
+            options.ancestryCache,
+            storage,
+            userId,
+            revision,
+            currentHead,
+          )
+        : await revisionInAppliedAncestry(storage, userId, revision, currentHead);
+      if (inAncestry) {
         return "duplicate";
       }
       return "stored";
@@ -159,6 +178,15 @@ export async function ingestRemoteRevision(
 
   if (revisionWouldApplyToHead(currentHead, revision)) {
     const outcome = await storage.applySyncedRevision(userId, revision);
+    if (outcome === "applied" && options?.ancestryCache) {
+      await recordAppliedRevisionInAncestryCache(
+        options.ancestryCache,
+        storage,
+        userId,
+        revision,
+        currentHead,
+      );
+    }
     return outcome === "applied" ? "applied" : "stored";
   }
 

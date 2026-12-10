@@ -1,6 +1,6 @@
 import type { NoteRevision, RevisionCapableVaultStorage } from "@/types/vault";
 import { normalizeVaultPath } from "@/lib/vault/paths";
-import { ingestRemoteRevision } from "./inbox-ingest";
+import { createIngestBatchAncestryCache, ingestRemoteRevision } from "./inbox-ingest";
 import { topologicalSortRevisions } from "./revision-topology";
 
 function pathsTouchedByAppliedRevision(revision: NoteRevision): string[] {
@@ -36,12 +36,15 @@ export async function ingestRevisionBatch(
   };
   if (sorted.length === 0) return counts;
 
+  const ancestryCache = createIngestBatchAncestryCache();
   const maxPasses = Math.min(sorted.length, 64);
   for (let pass = 0; pass < maxPasses; pass += 1) {
     counts.passes += 1;
     let advancedHead = false;
     for (const revision of sorted) {
-      const result = await ingestRemoteRevision(storage, userId, revision);
+      const result = await ingestRemoteRevision(storage, userId, revision, {
+        ancestryCache,
+      });
       if (result === "applied") {
         counts.applied += 1;
         counts.appliedPaths.push(...pathsTouchedByAppliedRevision(revision));

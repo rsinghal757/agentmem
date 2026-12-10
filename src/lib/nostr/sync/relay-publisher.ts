@@ -1,6 +1,7 @@
-import { SimplePool } from "nostr-tools/pool";
+import { SimplePool, type AbstractSimplePool } from "nostr-tools/pool";
 import { makeAuthEvent } from "nostr-tools/nip42";
-import type { Event, VerifiedEvent } from "nostr-tools";
+import type { Event, VerifiedEvent, EventTemplate } from "nostr-tools";
+import { normalizeURL } from "nostr-tools/utils";
 import type { NostrSigner } from "@/types/nostr-signer";
 
 export type RelayPublishAck = {
@@ -19,11 +20,16 @@ export function createSimplePoolPublisher(input: {
   relayUrls: string[];
   signer: NostrSigner;
 }): RelayPublisher {
-  const pool = new SimplePool();
   const relays = [...input.relayUrls];
+  const relayAllowlist = new Set(relays.map((url) => normalizeURL(url)));
 
-  const onauth = async (template: Parameters<NostrSigner["signEvent"]>[0]) =>
-    input.signer.signEvent(template);
+  const onauth = async (template: EventTemplate) => input.signer.signEvent(template);
+
+  type PoolAuthOptions = ConstructorParameters<typeof AbstractSimplePool>[0];
+  const pool = new SimplePool({
+    automaticallyAuth: (relayURL: string) =>
+      relayAllowlist.has(normalizeURL(relayURL)) ? onauth : null,
+  } as PoolAuthOptions);
 
   return {
     async publish(event: VerifiedEvent, options?: { relayUrls?: string[] }): Promise<RelayPublishAck[]> {
@@ -47,7 +53,10 @@ export function createSimplePoolPublisher(input: {
       return acks;
     },
     async queryEvents(relayUrls, filter) {
-      return pool.querySync(relayUrls, filter, { maxWait: 8_000 });
+      return pool.querySync(relayUrls, filter, {
+        maxWait: 8_000,
+        onauth,
+      } as Parameters<SimplePool["querySync"]>[2] & { onauth: typeof onauth });
     },
     destroy() {
       pool.destroy();
