@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-11 (PR 10 multi-device sync implemented)
+**Last updated**: 2026-12-11 (PR 11 conflict resolution & recovery)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
@@ -15,20 +15,20 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | 0 Research & architecture | **Done** | Merged #58 |
 | 1 Modular foundations | **In progress** | PR 02 (#59); PR 03 on `dev` (#61) |
 | 2 Local-first workspace | **In progress** | PR 04–06 on `dev`; PR 15 (#65) search index |
-| 3 Nostr sync | **In progress** | PR 07 (#63); PR 08 (#68); PR 09 (#70) merged; PR 10 multi-device sync on branch |
+| 3 Nostr sync | **In progress** | PR 07–10 merged; PR 11 conflict resolution on branch |
 | 4 Chutes inference | **In progress** | PR 12 (#62) |
 | 5 Local agent | **In progress** | PR 13 (#67); PR 14 (#69) permissions on `dev` |
 | 6 Product & migration | Not started | |
 
-## Baseline (2026-12-11, PR 10 branch)
+## Baseline (2026-12-11, PR 11 branch)
 
 | Command | Result |
 |---------|--------|
-| `bun run typecheck` | See PR 10 CI |
-| `bun run lint` | See PR 10 CI |
-| `CI=true bun test` | See PR 10 CI |
-| `bun run build` | See PR 10 CI |
-| `bunx drizzle-kit check` | See PR 10 CI |
+| `bun run typecheck` | See PR 11 CI |
+| `bun run lint` | See PR 11 CI |
+| `CI=true bun test` | See PR 11 CI |
+| `bun run build` | See PR 11 CI |
+| `bunx drizzle-kit check` | See PR 11 CI |
 
 **Migrations on `dev`:** `0010_user_nostr_relay_settings` (PR 09). IndexedDB **v9** adds **`sync_cursors`** (per-relay checkpoints); **v8** `note_heads`; **v7** per-relay publish ledger; **v6** outbox.
 
@@ -36,7 +36,8 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 
 | PR | Branch | Title |
 |----|--------|-------|
-| (pending) | `cursor/pr-10-multi-device-sync-e6d4` | 0xMem PR 10: Multi-device synchronisation |
+| #72 merged | `dev` | 0xMem PR 10: Multi-device synchronisation |
+| (pending) | `cursor/pr-11-conflict-resolution-d72f` | 0xMem PR 11: Conflict resolution & recovery |
 
 ## PR 09 — Codex follow-ups (2026-12-05)
 
@@ -104,11 +105,18 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 - Doc: `10-multi-device-sync.md`.
 - Codex follow-up: delayed offline publish recovery + settings panel reactivity (#72).
 
+## PR 11 — conflict resolution & recovery (2026-12-11)
+
+- Merge revisions (`operation: merge`) with dual parents; multi-parent ancestry in `summarizeSyncDivergence`.
+- `commitMergeResolution` on IDB/memory storage; relay outbox + encryption decorators.
+- `ConflictResolutionPanel`, `VaultRecoveryPanel`; note header + relay status integration.
+- E2E: branch resolutions + path collision keep-both; recovery cursor/outbox helpers.
+- Doc: `11-conflict-resolution-and-recovery.md`.
+
 ## Next actions
 
-1. Review/merge PR 10 after CI green.
-2. PR 11 — conflict branch UI on divergence metadata.
-3. Coordinate PR 15 (#65) with IDB v6.
+1. Review/merge PR 11 after CI green.
+2. Coordinate PR 15 (#65) with IDB v6.
 
 ## Research notes
 

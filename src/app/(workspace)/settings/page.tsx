@@ -2,6 +2,7 @@ import Link from "next/link";
 import { NostrIdentitySettings } from "@/components/settings/NostrIdentitySettings";
 import { NostrRelaySettings } from "@/components/settings/NostrRelaySettings";
 import { VaultEncryptionSettings } from "@/components/settings/VaultEncryptionSettings";
+import { VaultRecoveryPanel } from "@/components/settings/VaultRecoveryPanel";
 
 export default function SettingsPage() {
   return (
@@ -34,6 +35,7 @@ export default function SettingsPage() {
           <NostrIdentitySettings />
           <NostrRelaySettings />
           <VaultEncryptionSettings />
+          <VaultRecoveryPanel />
         </div>
       </div>
     </div>

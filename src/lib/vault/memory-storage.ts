@@ -23,6 +23,7 @@ import { liveParentsMatchRevision, type SyncApplyResult } from "./sync-apply-cas
 import type {
   EncryptedMoveCommit,
   EncryptedRestoreCommit,
+  MergeRevisionCommit,
   MoveNoteCasResult,
   RestoreSnapshotCasResult,
 } from "./revision-cas";
@@ -700,6 +701,69 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
       updatedAt: now,
     });
     return head;
+  }
+
+  async commitMergeRevision(userId: string, commit: MergeRevisionCommit): Promise<NoteHead> {
+    const normalizedPath = normalizeVaultPath(commit.path);
+    const now = Date.now();
+    const note = this.notesById.get(noteIdentityKey(userId, commit.noteId));
+    const mergeRevision = createNoteRevision({
+      noteId: commit.noteId,
+      path: normalizedPath,
+      markdown: commit.revisionMarkdown,
+      operation: "merge",
+      parentRevisionIds: [...commit.parentRevisionIds],
+      meta: commit.meta,
+    });
+    this.appendRevision(userId, mergeRevision);
+
+    const occupant = this.getStoredAtPath(userId, normalizedPath);
+    if (occupant && occupant.noteId !== commit.noteId && !occupant.deleted) {
+      throw new Error(`merge_path_occupied:${normalizedPath}`);
+    }
+
+    const releasedPath = this.releaseRetainedHeadAwayFromPath(
+      userId,
+      commit.noteId,
+      normalizedPath,
+    );
+
+    if (note) {
+      if (
+        occupant &&
+        normalizeVaultPath(occupant.path) !== normalizedPath &&
+        occupant.noteId === commit.noteId
+      ) {
+        this.notesByPath.delete(vaultStorageKey(userId, normalizeVaultPath(note.path)));
+      }
+      note.path = normalizedPath;
+      note.content = commit.noteContent;
+      note.currentRevisionId = mergeRevision.revisionId;
+      note.updatedAt = now;
+      note.deleted = false;
+      this.putStored(note);
+    } else {
+      const stored: StoredNote = {
+        userId,
+        noteId: commit.noteId,
+        path: normalizedPath,
+        content: commit.noteContent,
+        currentRevisionId: mergeRevision.revisionId,
+        createdAt: now,
+        updatedAt: now,
+        deleted: false,
+      };
+      this.putStored(stored);
+    }
+
+    if (releasedPath) {
+      await this.searchIndex.remove(userId, releasedPath);
+    }
+    await upsertSearchDocument(this.searchIndex, userId, normalizedPath, commit.noteContent, {
+      embeddingsEnabled: false,
+      updatedAt: now,
+    });
+    return (await this.getNoteHeadById(userId, commit.noteId))!;
   }
 
   async patchNoteContentAtPath(userId: string, path: string, content: string): Promise<void> {

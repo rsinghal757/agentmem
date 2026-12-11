@@ -9,6 +9,11 @@ import {
 } from "@/lib/vault/note-revision-engine";
 import { normalizeVaultPath } from "@/lib/vault/paths";
 import { destinationPathOccupiedByOtherNote } from "./sync-path-collision";
+import { liveParentsMatchRevision } from "@/lib/vault/sync-apply-cas";
+import {
+  parentMapForRevisions,
+  revisionInAncestry,
+} from "@/lib/vault/revision-ancestry";
 import {
   createIngestBatchAncestryCache,
   type IngestBatchAncestryCache,
@@ -89,11 +94,7 @@ function parentsMatchHead(
   currentHead: NoteHead | null,
   revision: NoteRevision,
 ): boolean {
-  const parents = revisionParentIds(currentHead);
-  return (
-    parents.length === revision.parentRevisionIds.length &&
-    parents.every((id, index) => id === revision.parentRevisionIds[index])
-  );
+  return liveParentsMatchRevision(currentHead, revision);
 }
 
 export function revisionWouldApplyToHead(
@@ -107,7 +108,12 @@ export function revisionWouldApplyToHead(
   if (!currentHead && revision.operation === "create" && parentsMatch) {
     return true;
   }
-  if (currentHead && parentsMatch) {
+  if (
+    currentHead &&
+    (parentsMatch ||
+      (revision.operation === "merge" &&
+        revision.parentRevisionIds.includes(currentHead.currentRevisionId ?? "")))
+  ) {
     return true;
   }
   return false;
@@ -126,15 +132,12 @@ async function revisionInAppliedAncestry(
   if (!head?.currentRevisionId) return false;
   if (head.currentRevisionId === revision.revisionId) return true;
   const revisions = await storage.listRevisions(userId, revision.noteId);
-  const byId = new Map(revisions.map((row) => [row.revisionId, row]));
-  let cursor: string | undefined = head.currentRevisionId;
-  const seen = new Set<string>();
-  while (cursor && !seen.has(cursor)) {
-    seen.add(cursor);
-    if (cursor === revision.revisionId) return true;
-    cursor = byId.get(cursor)?.parentRevisionIds[0];
-  }
-  return false;
+  const parentByRevisionId = parentMapForRevisions(revisions);
+  return revisionInAncestry(
+    parentByRevisionId,
+    head.currentRevisionId,
+    revision.revisionId,
+  );
 }
 
 /** Apply a remote revision when it extends the current head (linear). Otherwise archive only. */

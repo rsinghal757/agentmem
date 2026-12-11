@@ -93,11 +93,32 @@ export async function createHarnessDevice(input: {
   };
 }
 
+let deviceDriverActivationChain: Promise<void> = Promise.resolve();
+
 export function activateDeviceDriver(device: MultiDeviceHarnessDevice): void {
   Object.defineProperty(globalThis, "localStorage", {
     value: device.driver,
     configurable: true,
   });
+}
+
+/** Serialize global `localStorage` driver swaps so parallel e2e tests do not cross-pollute vault ids. */
+export async function withIsolatedDeviceDriver<T>(
+  device: MultiDeviceHarnessDevice,
+  run: () => Promise<T>,
+): Promise<T> {
+  const previous = deviceDriverActivationChain;
+  let release: () => void = () => undefined;
+  deviceDriverActivationChain = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  activateDeviceDriver(device);
+  try {
+    return await run();
+  } finally {
+    release();
+  }
 }
 
 export function startMultiDeviceHarness(options?: {
@@ -144,42 +165,68 @@ export async function writeNoteAndSync(
   path: string,
   markdown: string,
 ): Promise<void> {
-  activateDeviceDriver(device);
-  await device.storage.write(device.userId, normalizeVaultPath(path), markdown);
-  const head = await device.storage.getNoteHead(device.userId, path);
-  const rev = head?.currentRevisionId
-    ? await device.storage.getRevision(device.userId, head.currentRevisionId)
-    : null;
-  if (!rev) return;
-  await onRevisionCommittedForSync({
-    userId: device.userId,
-    revision: rev,
-    signer: device.signer,
-    settings: device.settings,
-    outbox: device.outbox,
-    storage: device.storage,
-    factory: indexedDB,
+  await withIsolatedDeviceDriver(device, async () => {
+    await device.storage.write(device.userId, normalizeVaultPath(path), markdown);
+    const head = await device.storage.getNoteHead(device.userId, path);
+    const rev = head?.currentRevisionId
+      ? await device.storage.getRevision(device.userId, head.currentRevisionId)
+      : null;
+    if (!rev) return;
+    await onRevisionCommittedForSync({
+      userId: device.userId,
+      revision: rev,
+      signer: device.signer,
+      settings: device.settings,
+      outbox: device.outbox,
+      storage: device.storage,
+      factory: indexedDB,
+    });
+    await runDeviceSyncCycle(device);
   });
-  await runDeviceSyncCycle(device);
+}
+
+export async function publishHeadRevisionAndSync(
+  device: MultiDeviceHarnessDevice,
+  path: string,
+): Promise<void> {
+  await withIsolatedDeviceDriver(device, async () => {
+    const head = await device.storage.getNoteHead(device.userId, path);
+    const rev = head?.currentRevisionId
+      ? await device.storage.getRevision(device.userId, head.currentRevisionId)
+      : null;
+    if (!rev) return;
+    await onRevisionCommittedForSync({
+      userId: device.userId,
+      revision: rev,
+      signer: device.signer,
+      settings: device.settings,
+      outbox: device.outbox,
+      storage: device.storage,
+      factory: indexedDB,
+    });
+    await runDeviceSyncCycle(device);
+  });
 }
 
 export async function pullDeviceToHead(device: MultiDeviceHarnessDevice): Promise<void> {
-  activateDeviceDriver(device);
-  await runDeviceSyncCycle(device);
+  await withIsolatedDeviceDriver(device, async () => {
+    await runDeviceSyncCycle(device);
+  });
 }
 
 export async function pullDeviceFullReconciliation(
   device: MultiDeviceHarnessDevice,
 ): Promise<void> {
-  activateDeviceDriver(device);
-  await runRelaySyncCycle({
-    userId: device.userId,
-    signer: device.signer,
-    settings: device.settings,
-    storage: device.storage,
-    cursors: device.cursors,
-    outbox: device.outbox,
-    forceFullHistory: true,
+  await withIsolatedDeviceDriver(device, async () => {
+    await runRelaySyncCycle({
+      userId: device.userId,
+      signer: device.signer,
+      settings: device.settings,
+      storage: device.storage,
+      cursors: device.cursors,
+      outbox: device.outbox,
+      forceFullHistory: true,
+    });
   });
 }
 

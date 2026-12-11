@@ -1,27 +1,14 @@
 import type { NoteRevision, RevisionCapableVaultStorage } from "@/types/vault";
+import {
+  parentMapForRevisions,
+  revisionInAncestry,
+} from "@/lib/vault/revision-ancestry";
 
 export type SyncDivergenceSummaryV1 = {
   /** Revisions stored locally that are not on the applied head ancestry (archived branches). */
   archivedBranchCount: number;
   affectedNoteIds: string[];
 };
-
-function revisionInAncestry(
-  parentByRevisionId: Map<string, string | undefined>,
-  headRevisionId: string | null | undefined,
-  revisionId: string,
-): boolean {
-  if (!headRevisionId) return false;
-  if (headRevisionId === revisionId) return true;
-  let cursor: string | undefined = headRevisionId;
-  const seen = new Set<string>();
-  while (cursor && !seen.has(cursor)) {
-    seen.add(cursor);
-    if (cursor === revisionId) return true;
-    cursor = parentByRevisionId.get(cursor);
-  }
-  return false;
-}
 
 /** Summarize divergent/archived revision branches for PR 11 UI hooks. */
 export async function summarizeSyncDivergence(
@@ -42,9 +29,7 @@ export async function summarizeSyncDivergence(
   for (const [noteId, noteRevisions] of byNote) {
     const head = await storage.getNoteHeadById(userId, noteId);
     const headRevisionId = head?.currentRevisionId ?? null;
-    const parentByRevisionId = new Map(
-      noteRevisions.map((row) => [row.revisionId, row.parentRevisionIds[0]] as const),
-    );
+    const parentByRevisionId = parentMapForRevisions(noteRevisions);
     for (const revision of noteRevisions) {
       if (revisionInAncestry(parentByRevisionId, headRevisionId, revision.revisionId)) {
         continue;

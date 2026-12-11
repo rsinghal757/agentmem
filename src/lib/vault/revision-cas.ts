@@ -25,6 +25,15 @@ export type EncryptedRestoreCommit = {
   revisionMarkdown: string;
 };
 
+export type MergeRevisionCommit = {
+  noteId: string;
+  path: string;
+  parentRevisionIds: string[];
+  noteContent: string;
+  revisionMarkdown: string;
+  meta?: Record<string, unknown>;
+};
+
 export const ENCRYPTED_REVISION_CAS_MAX_ATTEMPTS = 8;
 
 export type RevisionCasCapableStorage = {

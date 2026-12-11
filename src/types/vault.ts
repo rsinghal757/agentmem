@@ -43,7 +43,7 @@ export interface NoteHead {
   deleted?: boolean;
 }
 
-export type RevisionOperation = "create" | "update" | "delete" | "move";
+export type RevisionOperation = "create" | "update" | "delete" | "move" | "merge";
 
 /** One immutable revision in a note's DAG (linear chain for MVP). */
 export interface NoteRevision {
@@ -148,4 +148,9 @@ export interface RevisionCapableVaultStorage extends VaultStorage {
   listAllRevisionsForUser(userId: string): Promise<NoteRevision[]>;
   /** Persist an out-of-order revision without mutating note head. */
   storeOrphanRevision(userId: string, revision: NoteRevision): Promise<void>;
+  /** Record a merge resolution revision and materialize the new applied head. */
+  commitMergeRevision(
+    userId: string,
+    commit: import("@/lib/vault/revision-cas").MergeRevisionCommit,
+  ): Promise<NoteHead>;
 }

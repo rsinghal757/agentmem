@@ -8,6 +8,11 @@ export function liveParentsMatchRevision(
   liveHead: NoteHead | null,
   revision: NoteRevision,
 ): boolean {
+  const liveId = liveHead?.currentRevisionId ?? null;
+  if (revision.operation === "merge" || revision.parentRevisionIds.length > 1) {
+    if (!liveId) return revision.parentRevisionIds.length === 0;
+    return revision.parentRevisionIds.includes(liveId);
+  }
   const parents = revisionParentIds(liveHead);
   return (
     parents.length === revision.parentRevisionIds.length &&

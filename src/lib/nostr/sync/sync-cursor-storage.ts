@@ -141,6 +141,32 @@ export class SyncCursorStorage {
     return record;
   }
 
+  async resetHydrationForUserVault(input: {
+    userId: string;
+    vaultId: string;
+  }): Promise<void> {
+    const rows = await this.listCursorsForUserVault(input.userId, input.vaultId);
+    if (rows.length === 0) return;
+    const now = Date.now();
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_SYNC_CURSORS_STORE, "readwrite");
+    const store = tx.objectStore(VAULT_IDB_SYNC_CURSORS_STORE);
+    for (const row of rows) {
+      await idbPut(store, {
+        ...row,
+        lastSeenCreatedAt: 0,
+        hydrated: false,
+        updatedAt: now,
+      });
+    }
+    await idbTransactionDone(tx);
+    await this.setReconcileMeta({
+      userId: input.userId,
+      vaultId: input.vaultId,
+      lastFullReconciliationAt: 0,
+    });
+  }
+
   async clearCursorsForVaultRekey(input: {
     userId: string;
     fromVaultId: string;

@@ -1,7 +1,11 @@
 import type { NoteHead, NoteRevision, RevisionCapableVaultStorage } from "@/types/vault";
+import {
+  parentMapForRevisions,
+  revisionInAncestry,
+} from "@/lib/vault/revision-ancestry";
 
 type NoteAncestryCacheEntry = {
-  parentByRevisionId: Map<string, string | undefined>;
+  parentByRevisionId: Map<string, string[]>;
   trackedHeadRevisionId: string | null;
 };
 
@@ -18,7 +22,7 @@ export function registerRevisionInAncestryCache(
   revision: NoteRevision,
 ): void {
   if (!entry.parentByRevisionId.has(revision.revisionId)) {
-    entry.parentByRevisionId.set(revision.revisionId, revision.parentRevisionIds[0]);
+    entry.parentByRevisionId.set(revision.revisionId, [...revision.parentRevisionIds]);
   }
 }
 
@@ -32,11 +36,8 @@ export async function ensureNoteAncestryLoaded(
   let entry = cache.byNote.get(noteId);
   if (!entry) {
     const revisions = await storage.listRevisions(userId, noteId);
-    const parentByRevisionId = new Map(
-      revisions.map((row) => [row.revisionId, row.parentRevisionIds[0]] as const),
-    );
     entry = {
-      parentByRevisionId,
+      parentByRevisionId: parentMapForRevisions(revisions),
       trackedHeadRevisionId: currentHeadRevisionId ?? null,
     };
     cache.byNote.set(noteId, entry);
@@ -54,16 +55,7 @@ export function revisionInCachedAncestry(
   fallbackHeadRevisionId: string | null | undefined,
 ): boolean {
   const head = entry.trackedHeadRevisionId ?? fallbackHeadRevisionId ?? null;
-  if (!head) return false;
-  if (head === revisionId) return true;
-  let cursor: string | undefined = head;
-  const seen = new Set<string>();
-  while (cursor && !seen.has(cursor)) {
-    seen.add(cursor);
-    if (cursor === revisionId) return true;
-    cursor = entry.parentByRevisionId.get(cursor);
-  }
-  return false;
+  return revisionInAncestry(entry.parentByRevisionId, head, revisionId);
 }
 
 export function advanceAncestryHead(

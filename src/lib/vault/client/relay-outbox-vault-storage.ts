@@ -142,4 +142,17 @@ export class RelayOutboxVaultStorage implements RevisionCapableVaultStorage {
     }
     return head;
   }
+
+  async commitMergeRevision(
+    userId: string,
+    commit: import("@/lib/vault/revision-cas").MergeRevisionCommit,
+  ): Promise<NoteHead> {
+    const head = await this.revisionInner.commitMergeRevision(userId, commit);
+    if (head.currentRevisionId) {
+      await this.notifyRevisionId(userId, head.currentRevisionId);
+    } else {
+      await this.notifyLatestRevision(userId, head.path);
+    }
+    return head;
+  }
 }
