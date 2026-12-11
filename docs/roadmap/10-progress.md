@@ -15,7 +15,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | 0 Research & architecture | **Done** | Merged #58 |
 | 1 Modular foundations | **In progress** | PR 02 (#59); PR 03 on `dev` (#61) |
 | 2 Local-first workspace | **In progress** | PR 04–06 on `dev`; PR 15 (#65) search index |
-| 3 Nostr sync | **In progress** | PR 07–10 merged; PR 11 conflict resolution on branch |
+| 3 Nostr sync | **In progress** | PR 07 (#63); PR 08 (#68); PR 09 (#70); PR 10 (#72) merged; PR 11 on branch |
 | 4 Chutes inference | **In progress** | PR 12 (#62) |
 | 5 Local agent | **In progress** | PR 13 (#67); PR 14 (#69) permissions on `dev` |
 | 6 Product & migration | Not started | |
