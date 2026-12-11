@@ -119,7 +119,7 @@ export function NostrRelaySettings() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <RelaySyncStatusPanel />
+        <RelaySyncStatusPanel settings={settings} />
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"

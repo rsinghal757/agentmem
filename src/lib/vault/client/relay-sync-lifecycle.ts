@@ -13,7 +13,7 @@ const RELAY_PULL_INTERVAL_MS = 60_000;
 let activeCleanup: (() => void) | null = null;
 let syncCycleInFlight: Promise<void> | null = null;
 
-async function runRelaySyncCycleOnce(): Promise<void> {
+async function runRelaySyncCycleOnce(options?: { forceFullReconciliation?: boolean }): Promise<void> {
   if (syncCycleInFlight) {
     await syncCycleInFlight;
     return;
@@ -33,6 +33,7 @@ async function runRelaySyncCycleOnce(): Promise<void> {
         signer: ctx.signer,
         settings: ctx.settings,
         storage: ctx.storage,
+        forceFullHistory: options?.forceFullReconciliation === true,
       });
       const vaultCacheKey = readOfflineVaultCacheKey();
       if (vaultCacheKey && result.appliedPaths.length > 0) {
@@ -76,6 +77,7 @@ export function ensureClientRelaySyncLifecycle(): () => void {
 }
 
 /** Manual "Sync now" from settings — same cycle as lifecycle scheduler. */
+/** Manual sync always runs full reconciliation to recover delayed/offline revisions. */
 export function runClientRelaySyncNow(): Promise<void> {
-  return runRelaySyncCycleOnce();
+  return runRelaySyncCycleOnce({ forceFullReconciliation: true });
 }

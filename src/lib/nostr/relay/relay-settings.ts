@@ -65,6 +65,21 @@ export function readLocalRelaySettings(driver: RelaySettingsDriver): RelaySettin
   return parseRelaySettingsJson(driver.getItem(RELAY_SETTINGS_STORAGE_KEY));
 }
 
+const relaySettingsListeners = new Set<(settings: RelaySettingsV1) => void>();
+
+export function subscribeLocalRelaySettings(
+  listener: (settings: RelaySettingsV1) => void,
+): () => void {
+  relaySettingsListeners.add(listener);
+  return () => relaySettingsListeners.delete(listener);
+}
+
+function notifyRelaySettingsListeners(settings: RelaySettingsV1): void {
+  for (const listener of relaySettingsListeners) {
+    listener(settings);
+  }
+}
+
 export function writeLocalRelaySettings(
   driver: RelaySettingsDriver,
   settings: RelaySettingsV1,
@@ -74,4 +89,5 @@ export function writeLocalRelaySettings(
     relayUrls: dedupeRelayUrls(settings.relayUrls.map(normalizeRelayUrl)),
   });
   driver.setItem(RELAY_SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
+  notifyRelaySettingsListeners(normalized);
 }

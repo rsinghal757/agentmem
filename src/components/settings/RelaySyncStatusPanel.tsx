@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   readRelaySyncRuntimeSnapshot,
@@ -8,17 +8,14 @@ import {
   type RelaySyncRuntimeSnapshotV1,
 } from "@/lib/nostr/sync/sync-runtime-state";
 import { runClientRelaySyncNow } from "@/lib/vault/client/relay-sync-lifecycle";
-import { readLocalRelaySettings } from "@/lib/nostr/relay/relay-settings";
+import {
+  readLocalRelaySettings,
+  subscribeLocalRelaySettings,
+  type RelaySettingsV1,
+} from "@/lib/nostr/relay/relay-settings";
 
-function readInitialRelayUiState(): { syncEnabled: boolean; visible: boolean } {
-  if (typeof globalThis.localStorage === "undefined") {
-    return { syncEnabled: false, visible: false };
-  }
-  const settings = readLocalRelaySettings(globalThis.localStorage);
-  return {
-    syncEnabled: settings.syncEnabled,
-    visible: settings.syncEnabled && settings.relayUrls.length > 0,
-  };
+export function isRelaySyncStatusPanelVisible(settings: RelaySettingsV1): boolean {
+  return settings.syncEnabled && settings.relayUrls.length > 0;
 }
 
 function formatPhase(snapshot: RelaySyncRuntimeSnapshotV1, syncEnabled: boolean): string {
@@ -35,14 +32,33 @@ function formatPhase(snapshot: RelaySyncRuntimeSnapshotV1, syncEnabled: boolean)
   }
 }
 
-export function RelaySyncStatusPanel() {
-  const initialRelayUi = readInitialRelayUiState();
+export type RelaySyncStatusPanelProps = {
+  /** When provided (e.g. from settings parent), visibility tracks live relay settings. */
+  settings?: RelaySettingsV1;
+};
+
+export function RelaySyncStatusPanel({ settings: controlledSettings }: RelaySyncStatusPanelProps) {
   const [snapshot, setSnapshot] = useState(readRelaySyncRuntimeSnapshot);
   const [busy, setBusy] = useState(false);
-  const [syncEnabled] = useState(initialRelayUi.syncEnabled);
-  const [settingsVisible] = useState(initialRelayUi.visible);
+  const [localSettings, setLocalSettings] = useState<RelaySettingsV1>(() =>
+    typeof globalThis.localStorage !== "undefined"
+      ? readLocalRelaySettings(globalThis.localStorage)
+      : { version: 1, syncEnabled: false, relayUrls: [] },
+  );
 
   useEffect(() => subscribeRelaySyncRuntime(setSnapshot), []);
+
+  useEffect(() => {
+    if (controlledSettings) return;
+    if (typeof globalThis.localStorage === "undefined") return;
+    const sync = () =>
+      setLocalSettings(readLocalRelaySettings(globalThis.localStorage));
+    sync();
+    return subscribeLocalRelaySettings((next) => setLocalSettings(next));
+  }, [controlledSettings]);
+
+  const settings = controlledSettings ?? localSettings;
+  const settingsVisible = useMemo(() => isRelaySyncStatusPanelVisible(settings), [settings]);
 
   if (!settingsVisible) return null;
 
@@ -52,11 +68,14 @@ export function RelaySyncStatusPanel() {
       : "Not yet";
 
   return (
-    <div className="rounded-md border border-border/60 bg-muted/30 p-3 text-sm space-y-2">
+    <div
+      className="rounded-md border border-border/60 bg-muted/30 p-3 text-sm space-y-2"
+      data-testid="relay-sync-status-panel"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="font-medium">Multi-device sync</p>
-          <p className="text-muted-foreground">{formatPhase(snapshot, syncEnabled)}</p>
+          <p className="text-muted-foreground">{formatPhase(snapshot, settings.syncEnabled)}</p>
         </div>
         <Button
           type="button"

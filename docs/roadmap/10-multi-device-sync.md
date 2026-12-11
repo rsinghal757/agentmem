@@ -52,6 +52,8 @@ flowchart LR
 
 Cold start / new device: any relay without `hydrated` triggers full-history pull (no `since`). Reconnects use overlap to tolerate skew and out-of-order delivery; ingest remains idempotent on `revisionId`.
 
+**Full reconciliation:** Revision events use `created_at` from the original revision timestamp (not relay publish time), so offline edits can fall outside the 120s overlap once cursors advance. `sync_cursors` also stores `vault_reconcile_meta` (`lastFullReconciliationAt`). A full-history pull runs when hydration is required, when the reconcile interval elapses (default 24h), or when the user clicks **Sync now** (always full). Idempotent ingest + `lastSeenCreatedAt` max guard prevent cursor regression on replay.
+
 Vault rekey (`reconcileSyncVaultIdentity`): cursors copied to new `vaultId` with reset timestamps (same pattern as outbox rekey).
 
 ## E2E harness

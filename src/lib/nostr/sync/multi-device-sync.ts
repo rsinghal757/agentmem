@@ -19,7 +19,7 @@ import {
   getSyncCursorStorage,
   type SyncCursorStorage,
 } from "./sync-cursor-storage";
-import { sinceFromSyncCursor } from "./sync-cursor-types";
+import { isFullReconciliationDue, sinceFromSyncCursor } from "./sync-cursor-types";
 import { summarizeSyncDivergence } from "./sync-divergence";
 import {
   markRelaySyncOffline,
@@ -97,7 +97,7 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
 
   for (const relayUrl of input.settings.relayUrls) {
     const cursor = await input.cursors.getCursor(input.userId, input.vaultId, relayUrl);
-  const since =
+    const since =
       input.forceFullHistory === true
         ? undefined
         : sinceFromSyncCursor(cursor ?? null);
@@ -131,6 +131,14 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
   }
 
   const counts = await ingestRevisionBatch(input.storage, input.userId, revisions);
+
+  if (input.forceFullHistory === true) {
+    await input.cursors.setReconcileMeta({
+      userId: input.userId,
+      vaultId: input.vaultId,
+      lastFullReconciliationAt: Date.now(),
+    });
+  }
 
   for (const [relayUrl, relayEvents] of eventsByRelay) {
     const prior = await input.cursors.getCursor(input.userId, input.vaultId, relayUrl);
@@ -251,15 +259,19 @@ export async function runRelaySyncCycle(input: {
     });
 
     const publisher = await resolveCyclePublisher(input.settings.relayUrls, input.signer);
-    let needsHydration = input.forceFullHistory === true;
-    if (!needsHydration) {
+    const reconcileMeta = await cursors.getReconcileMeta(input.userId, vaultId);
+    let needsFullHistory = input.forceFullHistory === true;
+    if (!needsFullHistory) {
       for (const relayUrl of input.settings.relayUrls) {
         const cursor = await cursors.getCursor(input.userId, vaultId, relayUrl);
         if (!cursor?.hydrated) {
-          needsHydration = true;
+          needsFullHistory = true;
           break;
         }
       }
+    }
+    if (!needsFullHistory && isFullReconciliationDue(reconcileMeta)) {
+      needsFullHistory = true;
     }
 
     const pull = await pullRevisionsFromRelaysWithCursors({
@@ -270,7 +282,7 @@ export async function runRelaySyncCycle(input: {
       vaultId,
       publisher,
       cursors,
-      forceFullHistory: needsHydration,
+      forceFullHistory: needsFullHistory,
     });
 
     await flushRelayOutboxNow({

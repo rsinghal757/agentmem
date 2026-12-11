@@ -6,7 +6,9 @@ import {
 } from "@/lib/vault/indexeddb-vault-schema";
 import {
   syncCursorRecordKey,
+  vaultReconcileMetaKey,
   type SyncCursorRecordV1,
+  type SyncVaultReconcileMetaV1,
 } from "./sync-cursor-types";
 
 function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
@@ -103,6 +105,42 @@ export class SyncCursorStorage {
     return record;
   }
 
+  async getReconcileMeta(
+    userId: string,
+    vaultId: string,
+  ): Promise<SyncVaultReconcileMetaV1 | null> {
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_SYNC_CURSORS_STORE, "readonly");
+    const value = await idbRequest<SyncVaultReconcileMetaV1 | undefined>(
+      tx.objectStore(VAULT_IDB_SYNC_CURSORS_STORE).get(
+        vaultReconcileMetaKey(userId, vaultId),
+      ),
+    );
+    await idbTransactionDone(tx);
+    return value ?? null;
+  }
+
+  async setReconcileMeta(input: {
+    userId: string;
+    vaultId: string;
+    lastFullReconciliationAt: number;
+  }): Promise<SyncVaultReconcileMetaV1> {
+    const now = Date.now();
+    const record: SyncVaultReconcileMetaV1 = {
+      key: vaultReconcileMetaKey(input.userId, input.vaultId),
+      userId: input.userId,
+      vaultId: input.vaultId,
+      kind: "vault_reconcile_meta",
+      lastFullReconciliationAt: input.lastFullReconciliationAt,
+      updatedAt: now,
+    };
+    const db = await this.openDatabase();
+    const tx = db.transaction(VAULT_IDB_SYNC_CURSORS_STORE, "readwrite");
+    await idbPut(tx.objectStore(VAULT_IDB_SYNC_CURSORS_STORE), record);
+    await idbTransactionDone(tx);
+    return record;
+  }
+
   async clearCursorsForVaultRekey(input: {
     userId: string;
     fromVaultId: string;
@@ -124,6 +162,11 @@ export class SyncCursorStorage {
       });
     }
     await idbTransactionDone(tx);
+    await this.setReconcileMeta({
+      userId: input.userId,
+      vaultId: input.toVaultId,
+      lastFullReconciliationAt: 0,
+    });
   }
 }
 

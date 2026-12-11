@@ -13,10 +13,13 @@ import {
   assertDevicesConverged,
   createHarnessDevice,
   memoryDriver,
+  pullDeviceFullReconciliation,
   pullDeviceToHead,
   startMultiDeviceHarness,
   writeNoteAndSync,
 } from "./test/multi-device-harness";
+import { setSyncFullReconcileIntervalForTests } from "./sync-cursor-types";
+import { resetMultiDeviceSyncForTests } from "./multi-device-sync";
 import { flushOutboxEntry } from "./outbox-engine";
 import { createSimplePoolPublisher } from "./relay-publisher";
 import { onRevisionCommittedForSync } from "./sync-coordinator";
@@ -30,10 +33,12 @@ describe("multi-device sync e2e harness", () => {
   const previousLocalStorage = globalThis.localStorage;
 
   beforeEach(() => {
+    resetMultiDeviceSyncForTests();
     harness = startMultiDeviceHarness();
   });
 
   afterEach(() => {
+    setSyncFullReconcileIntervalForTests(null);
     harness.stop();
     resetVaultKeySessionForTests(new VaultKeySession(null));
     if (previousLocalStorage) {
@@ -293,6 +298,89 @@ describe("multi-device sync e2e harness", () => {
       authHarness.stop();
     }
   },
+    20_000,
+  );
+
+  test(
+    "full reconciliation recovers revisions published outside cursor overlap",
+    async () => {
+      const secret = generateSecretKey();
+      const signer = new MemoryNostrSigner(secret);
+      const relayUrls = [harness.relay.url];
+      const deviceA = await createHarnessDevice({
+        label: "full-a",
+        userId: "full-user",
+        signer,
+        relayUrls,
+      });
+      const deviceB = await createHarnessDevice({
+        label: "full-b",
+        userId: "full-user",
+        signer,
+        relayUrls,
+      });
+      await writeNoteAndSync(deviceA, "delayed.md", "base");
+      await pullDeviceToHead(deviceB);
+      const relayUrl = relayUrls[0]!;
+      await deviceB.cursors.upsertCursor({
+        userId: deviceB.userId,
+        vaultId: deviceB.vaultId,
+        relayUrl,
+        lastSeenCreatedAt: 2_000_000_000,
+        hydrated: true,
+      });
+      await deviceB.cursors.setReconcileMeta({
+        userId: deviceB.userId,
+        vaultId: deviceB.vaultId,
+        lastFullReconciliationAt: Date.now(),
+      });
+      await writeNoteAndSync(deviceA, "delayed.md", "delayed edit");
+      await pullDeviceToHead(deviceB);
+      expect(await deviceB.storage.read(deviceB.userId, "delayed.md")).toBe("base");
+      await pullDeviceFullReconciliation(deviceB);
+      expect(await deviceB.storage.read(deviceB.userId, "delayed.md")).toBe("delayed edit");
+    },
+    20_000,
+  );
+
+  test(
+    "overdue periodic full reconciliation recovers outside overlap",
+    async () => {
+      setSyncFullReconcileIntervalForTests(1);
+      const secret = generateSecretKey();
+      const signer = new MemoryNostrSigner(secret);
+      const relayUrls = [harness.relay.url];
+      const deviceA = await createHarnessDevice({
+        label: "periodic-a",
+        userId: "periodic-user",
+        signer,
+        relayUrls,
+      });
+      const deviceB = await createHarnessDevice({
+        label: "periodic-b",
+        userId: "periodic-user",
+        signer,
+        relayUrls,
+      });
+      await writeNoteAndSync(deviceA, "periodic.md", "base");
+      await pullDeviceToHead(deviceB);
+      const relayUrl = relayUrls[0]!;
+      await deviceB.cursors.upsertCursor({
+        userId: deviceB.userId,
+        vaultId: deviceB.vaultId,
+        relayUrl,
+        lastSeenCreatedAt: 2_000_000_000,
+        hydrated: true,
+      });
+      await deviceB.cursors.setReconcileMeta({
+        userId: deviceB.userId,
+        vaultId: deviceB.vaultId,
+        lastFullReconciliationAt: 0,
+      });
+      await writeNoteAndSync(deviceA, "periodic.md", "periodic delayed");
+      await pullDeviceToHead(deviceB);
+      expect(await deviceB.storage.read(deviceB.userId, "periodic.md")).toBe("periodic delayed");
+    },
     20_000,
   );
 

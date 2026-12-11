@@ -97,10 +97,12 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 
 - `runRelaySyncCycle`: outbox flush, per-relay cursor pull, divergence summary, runtime snapshot.
 - IDB **v9** `sync_cursors`; overlap `since`; vault rekey resets cursors.
+- **Full reconciliation:** `vault_reconcile_meta` + 24h periodic full pull; **Sync now** always full-history.
 - `relay-sync-lifecycle`: Web Lock cycle, online + visibility + interval; manual sync API.
-- UI: `RelaySyncStatusPanel` + settings **Sync now**.
-- E2E: `multi-device-harness.ts` + `multi-device-sync.e2e.test.ts`.
+- UI: `RelaySyncStatusPanel` (controlled settings props + `subscribeLocalRelaySettings`).
+- E2E: `multi-device-harness.ts` + `multi-device-sync.e2e.test.ts` (overlap recovery tests).
 - Doc: `10-multi-device-sync.md`.
+- Codex follow-up: delayed offline publish recovery + settings panel reactivity (#72).
 
 ## Next actions
 

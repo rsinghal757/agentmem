@@ -168,6 +168,21 @@ export async function pullDeviceToHead(device: MultiDeviceHarnessDevice): Promis
   await runDeviceSyncCycle(device);
 }
 
+export async function pullDeviceFullReconciliation(
+  device: MultiDeviceHarnessDevice,
+): Promise<void> {
+  activateDeviceDriver(device);
+  await runRelaySyncCycle({
+    userId: device.userId,
+    signer: device.signer,
+    settings: device.settings,
+    storage: device.storage,
+    cursors: device.cursors,
+    outbox: device.outbox,
+    forceFullHistory: true,
+  });
+}
+
 export async function assertDevicesConverged(
   a: MultiDeviceHarnessDevice,
   b: MultiDeviceHarnessDevice,
