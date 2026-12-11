@@ -180,11 +180,20 @@ export function headFromRevisionGraph(
   };
 }
 
+/** Destination path for restore: live non-delete head path, else historical revision path. */
+export function restoreDestinationPath(
+  parentHead: NoteHead | null,
+  historicalRevisionPath: string,
+): string {
+  return parentHead && !parentHead.deleted ? parentHead.path : historicalRevisionPath;
+}
+
+/** Prefer the retained applied head (including delete tombstones) over revision-graph tips. */
 export function resolveParentHeadForRestore(
-  liveHead: NoteHead | null,
+  appliedHead: NoteHead | null,
   historicalHead: NoteHead | null,
 ): NoteHead | null {
-  if (liveHead && !liveHead.deleted) return liveHead;
+  if (appliedHead) return appliedHead;
   return historicalHead;
 }
 

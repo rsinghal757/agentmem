@@ -75,6 +75,28 @@ describe("Codex PR66 revision regressions", () => {
     expect(await storage.read(userId, "gone.md")).toBe("history");
   });
 
+  test("IndexedDB restore after move and delete clears tombstone at new path", async () => {
+    const idb = new IndexedDbVaultStorage(indexedDB, `idb-move-del-restore-${randomUUID()}`);
+    await idb.clear();
+    const uid = `move-del-${randomUUID()}`;
+    await idb.write(uid, "old.md", "content");
+    const beforeMove = await idb.getNoteHead(uid, "old.md");
+    const createRevision = (await idb.listRevisions(uid, beforeMove!.noteId)).find(
+      (r) => r.operation === "create",
+    )!;
+    await idb.moveNote(uid, "old.md", "new.md");
+    await idb.delete(uid, "new.md");
+    expect(await idb.getNoteHead(uid, "new.md")).toBeNull();
+    const tombstone = await idb.getNoteHeadById(uid, beforeMove!.noteId);
+    expect(tombstone?.deleted).toBe(true);
+
+    const restored = await idb.restoreRevision(uid, createRevision.revisionId);
+    expect(restored.path).toBe("old.md");
+    expect(await idb.read(uid, "old.md")).toBe("content");
+    expect(await idb.exists(uid, "new.md")).toBe(false);
+    expect((await idb.getNoteHeadById(uid, beforeMove!.noteId))?.deleted).toBe(false);
+  });
+
   test("restore after delete chains parent to the tombstone head", async () => {
     await storage.write(userId, "revive.md", "body");
     const head = await storage.getNoteHead(userId, "revive.md");

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { NostrIdentitySettings } from "@/components/settings/NostrIdentitySettings";
+import { NostrRelaySettings } from "@/components/settings/NostrRelaySettings";
 import { VaultEncryptionSettings } from "@/components/settings/VaultEncryptionSettings";
 
 export default function SettingsPage() {
@@ -31,6 +32,7 @@ export default function SettingsPage() {
         </p>
         <div className="mt-8 space-y-8">
           <NostrIdentitySettings />
+          <NostrRelaySettings />
           <VaultEncryptionSettings />
         </div>
       </div>

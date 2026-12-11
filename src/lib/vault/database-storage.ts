@@ -22,6 +22,7 @@ import {
   revisionParentIds,
   headFromRevisionGraph,
   resolveParentHeadForRestore,
+  restoreDestinationPath,
 } from "./note-revision-engine";
 import {
   acquireVaultMutationLocks,
@@ -408,6 +409,14 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     return movedHead!;
   }
 
+  async applySyncedRevision(_userId: string, _revision: NoteRevision): Promise<"applied" | "conflict"> {
+    throw new Error("hosted_apply_synced_revision_not_supported");
+  }
+
+  async storeOrphanRevision(_userId: string, _revision: NoteRevision): Promise<void> {
+    throw new Error("hosted_store_orphan_revision_not_supported");
+  }
+
   async restoreRevision(userId: string, revisionId: string): Promise<NoteHead> {
     const db = await this.requireDb();
     let restoredHead: NoteHead | null = null;
@@ -455,7 +464,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
       const livePeekHead = livePeek[0] ? rowToHead(livePeek[0]) : null;
       const peekParentHead = resolveParentHeadForRestore(livePeekHead, historicalHead);
       const targetPath = normalizeVaultPath(
-        peekParentHead && !peekParentHead.deleted ? peekParentHead.path : revision.path,
+        restoreDestinationPath(peekParentHead, revision.path),
       );
 
       const { byPath, byNoteId } = await acquireVaultMutationLocks(tx, userId, {

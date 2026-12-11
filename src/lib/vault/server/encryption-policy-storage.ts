@@ -6,7 +6,7 @@ import type {
 } from "@/types/vault";
 import { isEncryptedNoteEnvelope, peekEnvelopeKeyId } from "@/lib/crypto/note-envelope";
 import { getVaultEncryptionSettingsStorage } from "@/lib/vault/encryption-settings-storage";
-import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
+import { isRevisionCapableStorage, restoreDestinationPath } from "@/lib/vault/note-revision-engine";
 import {
   HostedPlaintextVaultWriteError,
   VaultEncryptedEnvelopeKeyMismatchError,
@@ -148,7 +148,7 @@ export class EncryptionPolicyVaultStorage implements VaultStorage {
     }
 
     const liveHead = await inner.getNoteHeadById(userId, revision.noteId);
-    const targetPath = liveHead && !liveHead.deleted ? liveHead.path : revision.path;
+    const targetPath = restoreDestinationPath(liveHead, revision.path);
     const bodyToWrite = revision.markdown;
 
     await this.assertWriteAllowed(targetPath, bodyToWrite);

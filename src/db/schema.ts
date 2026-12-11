@@ -157,3 +157,12 @@ export const userVaultEncryptionSettings = pgTable("user_vault_encryption_settin
 
 export type UserVaultEncryptionSettingsRow =
   typeof userVaultEncryptionSettings.$inferSelect;
+
+export const userNostrRelaySettings = pgTable("user_nostr_relay_settings", {
+  userId: text("user_id").primaryKey(),
+  relayUrls: text("relay_urls").notNull().default("[]"),
+  syncEnabled: boolean("sync_enabled").notNull().default(false),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export type UserNostrRelaySettingsRow = typeof userNostrRelaySettings.$inferSelect;

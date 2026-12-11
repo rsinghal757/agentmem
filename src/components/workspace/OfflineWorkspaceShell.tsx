@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { ArrowLeft, CloudOff, Menu } from "lucide-react";
 import { NoteRail } from "@/components/workspace/NoteRail";
 import { OfflineVaultModeProvider } from "@/components/workspace/OfflineVaultModeProvider";
+import { RelaySyncLifecycleHost } from "@/components/workspace/RelaySyncLifecycleHost";
 import { NoteDocument } from "@/components/vault/NoteDocument";
 import {
   resolveOfflineMobileLayout,
@@ -180,6 +181,7 @@ function OfflineMessage({ children }: { children: React.ReactNode }) {
 export function OfflineWorkspaceShell() {
   return (
     <OfflineVaultModeProvider>
+      <RelaySyncLifecycleHost />
       <div className="flex h-full w-full flex-col overflow-hidden">
         <header className="flex h-[var(--topbar-height)] shrink-0 items-center gap-2 border-b border-border bg-card px-3">
           <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-900 dark:text-amber-100">

@@ -6,6 +6,7 @@ import { ensureNostrIdentityTables } from "./nostr-identity-tables";
 import { ensureUserVaultEncryptionSettingsTable } from "./user-vault-encryption-settings-table";
 import { ensureVaultNoteIdentityAndRevisionsTables } from "./vault-note-identity-tables";
 import { ensureUserAgentSettingsTable } from "./user-agent-settings-table";
+import { ensureUserNostrRelaySettingsTable } from "./user-nostr-relay-settings-table";
 
 describe("drizzle migrations registry", () => {
   const migrationsFolder = resolveMigrationsFolder();
@@ -33,7 +34,7 @@ describe("drizzle migrations registry", () => {
     expect(agentEntry?.idx).toBe(7);
     expect(
       journal.entries.map((entry) => entry.idx),
-    ).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    ).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     const noteEntry = journal.entries.find(
       (entry) => entry.tag === "0006_note_identity_and_revisions",
     );
@@ -169,5 +170,36 @@ describe("drizzle migrations registry", () => {
     expect(resolveMigrationsFolder()).toEndWith(
       `${path.sep}src${path.sep}db${path.sep}migrations`,
     );
+  });
+
+  test("0010 SQL is idempotent CREATE TABLE IF NOT EXISTS", () => {
+    const sql = readFileSync(
+      path.join(migrationsFolder, "0010_user_nostr_relay_settings.sql"),
+      "utf8",
+    );
+    expect(sql).toContain("user_nostr_relay_settings");
+    expect(sql).toContain("CREATE TABLE IF NOT EXISTS");
+    expect(sql.toLowerCase()).not.toContain("drop table");
+  });
+
+  test("journal registers relay settings as migration 0010 after encryption", () => {
+    const journalPath = path.join(migrationsFolder, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
+      entries: { idx: number; tag: string }[];
+    };
+    const relay = journal.entries.find((e) => e.tag === "0010_user_nostr_relay_settings");
+    const encryption = journal.entries.find((e) => e.tag === "0009_user_vault_encryption_settings");
+    expect(relay?.idx).toBe(9);
+    expect(encryption?.idx).toBeLessThan(relay!.idx);
+  });
+
+  test("ensureUserNostrRelaySettingsTable matches migration 0010", async () => {
+    let executeCalls = 0;
+    await ensureUserNostrRelaySettingsTable({
+      execute: async () => {
+        executeCalls += 1;
+      },
+    });
+    expect(executeCalls).toBe(1);
   });
 });

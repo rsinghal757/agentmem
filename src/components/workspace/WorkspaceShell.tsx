@@ -11,6 +11,7 @@ import {
   ServiceWorkerRegister,
 } from "@/components/workspace/ServiceWorkerRegister";
 import { VaultModeProvider } from "@/components/workspace/VaultModeProvider";
+import { RelaySyncLifecycleHost } from "@/components/workspace/RelaySyncLifecycleHost";
 import { cn } from "@/lib/utils";
 
 /**
@@ -34,6 +35,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   return (
     <VaultModeProvider>
+    <RelaySyncLifecycleHost />
     <ServiceWorkerRegister />
     <ServiceWorkerCacheLifecycle userId={userId ?? null} />
     <div className="flex h-full w-full flex-col overflow-hidden bg-background">
