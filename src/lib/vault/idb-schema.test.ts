@@ -169,6 +169,66 @@ describe("vault IndexedDB schema upgrade", () => {
     expect(head?.currentRevisionId).toBe("rev-del");
     v8.close();
   });
+
+  test("v1 legacy notes get note_heads with noteId after full upgrade", async () => {
+    const dbName = `${TEST_DB}-v1-heads`;
+    await deleteDb(dbName);
+    const userId = "v1-legacy-user";
+    const v1 = await openDb(dbName, 1, 0, (db) => {
+      if (!db.objectStoreNames.contains(VAULT_IDB_STORE)) {
+        db.createObjectStore(VAULT_IDB_STORE, { keyPath: "key" });
+      }
+    });
+    await putNote(v1, {
+      key: `${userId}\0legacy-v1.md`,
+      userId,
+      path: "legacy-v1.md",
+      content: "No id on v1 row",
+      updatedAt: 10,
+    });
+    v1.close();
+
+    const upgraded = await openDb(dbName, VAULT_IDB_VERSION, 1);
+    const heads = await getAllNoteHeadRows(upgraded);
+    expect(heads.length).toBeGreaterThan(0);
+    expect(heads.every((row) => typeof row.noteId === "string" && row.noteId.length > 0)).toBe(
+      true,
+    );
+    const noteId = heads[0]!.noteId;
+    const byId = await getNoteHeadRow(upgraded, userId, noteId);
+    expect(heads[0]?.path).toBe("legacy-v1.md");
+    expect(byId).toBeDefined();
+    upgraded.close();
+    await deleteDb(dbName);
+  });
+
+  test("v2 legacy notes get note_heads with noteId after full upgrade", async () => {
+    const dbName = `${TEST_DB}-v2-heads`;
+    await deleteDb(dbName);
+    const userId = "v2-legacy-user";
+    const v2 = await openDb(dbName, 2, 0, (db) => {
+      if (!db.objectStoreNames.contains(VAULT_IDB_STORE)) {
+        const notes = db.createObjectStore(VAULT_IDB_STORE, { keyPath: "key" });
+        notes.createIndex("by_user", "userId", { unique: false });
+      }
+    });
+    await putNote(v2, {
+      key: `${userId}\0legacy-v2.md`,
+      userId,
+      path: "legacy-v2.md",
+      content: "No id on v2 row",
+      updatedAt: 11,
+    });
+    v2.close();
+
+    const upgraded = await openDb(dbName, VAULT_IDB_VERSION, 2);
+    const heads = await getAllNoteHeadRows(upgraded);
+    expect(heads.length).toBe(1);
+    expect(heads[0]?.noteId).toBeDefined();
+    expect(await getNoteHeadRow(upgraded, userId, heads[0]!.noteId)).toBeDefined();
+    upgraded.close();
+    await deleteDb(dbName);
+  });
 });
 
 function openDb(
@@ -252,11 +312,25 @@ async function putSyncPublishedRow(dbName: string, record: Record<string, unknow
   });
 }
 
+async function getAllNoteHeadRows(
+  db: IDBDatabase,
+): Promise<{ userId: string; noteId: string; path: string }[]> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(VAULT_IDB_NOTE_HEADS_STORE, "readonly");
+    const request = tx.objectStore(VAULT_IDB_NOTE_HEADS_STORE).getAll();
+    request.onsuccess = () =>
+      resolve(request.result as { userId: string; noteId: string; path: string }[]);
+    request.onerror = () => reject(request.error);
+  });
+}
+
 async function getNoteHeadRow(
   db: IDBDatabase,
   userId: string,
   noteId: string,
-): Promise<{ deleted?: boolean; currentRevisionId: string | null } | undefined> {
+): Promise<
+  { deleted?: boolean; currentRevisionId: string | null; path?: string } | undefined
+> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(VAULT_IDB_NOTE_HEADS_STORE, "readonly");
     const request = tx

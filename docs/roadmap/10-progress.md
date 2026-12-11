@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-10 (PR 09 Codex round 11: IDB v8 note_heads)
+**Last updated**: 2026-12-11 (PR 09 Codex round 12: retained-path restore + v8 upgrade order)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
@@ -26,7 +26,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |---------|--------|
 | `bun run typecheck` | See PR #70 CI |
 | `bun run lint` | See PR #70 CI |
-| `CI=true bun test` | **723 pass**, 0 fail (180 files) |
+| `CI=true bun test` | **727 pass**, 0 fail (181 files) |
 | `bun run build` | See PR #70 CI |
 | `bunx drizzle-kit check` | See PR #70 CI |
 
@@ -50,6 +50,11 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 - Inbox batch: head advancement-only progress, duplicate skips re-archive, bounded passes.
 - Inbound path collisions archive to orphans (encrypted at rest); `applySyncedRevision` guards on IDB/memory.
 - Outbox retry / lifecycle flush re-read sync settings + relays at fire time via `relay-sync-context`.
+
+### Codex round 12 (retained-path restore guard + v8 upgrade sequencing)
+
+- `releaseRetainedHeadAwayFromPath` deletes a materialized path row only when the occupant’s `noteId` matches the retained note; avoids evicting unrelated live notes (and their search rows) on restore — IndexedDB + memory.
+- v1/v2→v8: `note_heads` backfill runs after legacy identity backfill completes; identity backfill also writes heads inline when minting ids. Upgrade tests assert defined `noteId` on every head row.
 
 ### Codex round 11 (IDB v8 applied heads by note id)
 

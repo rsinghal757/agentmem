@@ -101,7 +101,9 @@ export function backfillNoteHeadsFromNotes(transaction: IDBTransaction): void {
     const cursor = cursorReq.result;
     if (!cursor) return;
     const note = cursor.value as NoteHeadRow;
-    heads.put(noteHeadRowFromNoteRow(note));
+    if (note.noteId) {
+      heads.put(noteHeadRowFromNoteRow(note));
+    }
     cursor.continue();
   };
 }
@@ -259,6 +261,7 @@ export function ensureRevisionsStore(db: IDBDatabase): void {
 /** Backfill immutable note ids + seed create revisions (PR 06), keyed on pre-v3 databases. */
 export function backfillNoteIdentityFromLegacyNotes(
   transaction: IDBTransaction,
+  options?: { onComplete?: () => void },
 ): void {
   if (!transaction.db.objectStoreNames.contains("notes")) return;
   if (!transaction.db.objectStoreNames.contains(VAULT_IDB_REVISIONS_STORE)) return;
@@ -269,7 +272,10 @@ export function backfillNoteIdentityFromLegacyNotes(
 
   cursorReq.onsuccess = () => {
     const cursor = cursorReq.result;
-    if (!cursor) return;
+    if (!cursor) {
+      options?.onComplete?.();
+      return;
+    }
     const legacy = cursor.value as LegacyNoteRow;
     const now = legacy.updatedAt ?? Date.now();
     if (!legacy.noteId) {
@@ -291,6 +297,22 @@ export function backfillNoteIdentityFromLegacyNotes(
         userId: legacy.userId,
       });
       cursor.update(legacy);
+      if (transaction.db.objectStoreNames.contains(VAULT_IDB_NOTE_HEADS_STORE)) {
+        const heads = transaction.objectStore(VAULT_IDB_NOTE_HEADS_STORE);
+        heads.put(
+          noteHeadRowFromNoteRow({
+            key: vaultStorageKey(legacy.userId, legacy.path),
+            userId: legacy.userId,
+            noteId,
+            path: legacy.path,
+            content: legacy.content,
+            currentRevisionId: revision.revisionId,
+            createdAt: now,
+            updatedAt: now,
+            deleted: legacy.deleted,
+          }),
+        );
+      }
     }
     cursor.continue();
   };
@@ -357,8 +379,16 @@ export function runVaultIdbUpgrade(
   ensureVaultNotesStore(db, transaction);
   ensureNoteHeadsStore(db, transaction);
   ensureRevisionsStore(db);
+  const scheduleHeadBackfill =
+    oldVersion < 8 && transaction
+      ? () => backfillNoteHeadsFromNotes(transaction)
+      : null;
   if (oldVersion > 0 && oldVersion < 3 && transaction) {
-    backfillNoteIdentityFromLegacyNotes(transaction);
+    backfillNoteIdentityFromLegacyNotes(transaction, {
+      onComplete: scheduleHeadBackfill ?? undefined,
+    });
+  } else if (scheduleHeadBackfill) {
+    scheduleHeadBackfill();
   }
   ensureSearchDocsStore(db, transaction);
   ensureMetaStore(db, transaction);
@@ -369,9 +399,6 @@ export function runVaultIdbUpgrade(
   }
   if (oldVersion < 7) {
     migratePublishedLedgerToPerRelay(transaction);
-  }
-  if (oldVersion < 8) {
-    backfillNoteHeadsFromNotes(transaction);
   }
   if (oldVersion < 4) {
     backfillSearchDocsFromNotes(transaction);

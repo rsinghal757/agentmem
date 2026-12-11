@@ -91,9 +91,14 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     const retainedPath = normalizeVaultPath(retained.path);
     const normalizedTarget = normalizeVaultPath(targetPath);
     if (retainedPath === normalizedTarget) return null;
-    this.notesByPath.delete(vaultStorageKey(userId, retainedPath));
-    this.notesById.delete(noteIdentityKey(userId, noteId));
-    return retainedPath;
+    const occupant = this.getStoredAtPath(userId, retainedPath);
+    if (occupant && occupant.noteId !== noteId) {
+      return null;
+    }
+    if (occupant) {
+      this.notesByPath.delete(vaultStorageKey(userId, retainedPath));
+    }
+    return occupant ? retainedPath : null;
   }
 
   private appendRevision(userId: string, revision: NoteRevision): void {

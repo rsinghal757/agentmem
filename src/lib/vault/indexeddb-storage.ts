@@ -315,8 +315,16 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     const retainedPath = normalizeVaultPath(retained.path);
     const normalizedTarget = normalizeVaultPath(targetPath);
     if (retainedPath === normalizedTarget) return null;
-    notes.delete(vaultStorageKey(userId, retainedPath));
-    return retainedPath;
+    const occupant = await idbRequest<VaultNoteRecord | undefined>(
+      notes.get(vaultStorageKey(userId, retainedPath)),
+    );
+    if (occupant && occupant.noteId !== noteId) {
+      return null;
+    }
+    if (occupant) {
+      notes.delete(vaultStorageKey(userId, retainedPath));
+    }
+    return occupant ? retainedPath : null;
   }
 
   private assertSyncDestinationPathAllowed(
