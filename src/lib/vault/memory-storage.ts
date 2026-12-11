@@ -15,6 +15,7 @@ import {
   createNoteRevision,
   headFromRevisionGraph,
   resolveParentHeadForRestore,
+  restoreDestinationPath,
   resolveRestoreContent,
   revisionParentIds,
 } from "./note-revision-engine";
@@ -486,10 +487,10 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
   private async computeRestoreTargetPath(userId: string, revision: NoteRevision): Promise<string> {
     const note = this.notesById.get(noteIdentityKey(userId, revision.noteId));
     const allRevisions = await this.listRevisions(userId, revision.noteId);
-    const liveHead = note && !note.deleted ? headFromStored(note) : null;
+    const appliedHead = note ? headFromStored(note) : null;
     const historicalHead = headFromRevisionGraph(userId, revision.noteId, allRevisions);
-    const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
-    return parentHead && !parentHead.deleted ? parentHead.path : revision.path;
+    const parentHead = resolveParentHeadForRestore(appliedHead, historicalHead);
+    return restoreDestinationPath(parentHead, revision.path);
   }
 
   async previewRestoreTargetPath(userId: string, revision: NoteRevision): Promise<string> {
@@ -528,9 +529,9 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
 
     const note = this.notesById.get(noteIdentityKey(userId, revision.noteId));
     const allRevisions = await this.listRevisions(userId, revision.noteId);
-    const liveHead = note && !note.deleted ? headFromStored(note) : null;
+    const appliedHead = note ? headFromStored(note) : null;
     const historicalHead = headFromRevisionGraph(userId, revision.noteId, allRevisions);
-    const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
+    const parentHead = resolveParentHeadForRestore(appliedHead, historicalHead);
     const now = Date.now();
 
     const restoreRevisionEntry = createNoteRevision({
@@ -622,11 +623,10 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     const content = resolveRestoreContent(revision);
     const note = this.notesById.get(noteIdentityKey(userId, revision.noteId));
     const allRevisions = await this.listRevisions(userId, revision.noteId);
-    const liveHead = note && !note.deleted ? headFromStored(note) : null;
+    const appliedHead = note ? headFromStored(note) : null;
     const historicalHead = headFromRevisionGraph(userId, revision.noteId, allRevisions);
-    const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
-    const targetPath =
-      parentHead && !parentHead.deleted ? parentHead.path : revision.path;
+    const parentHead = resolveParentHeadForRestore(appliedHead, historicalHead);
+    const targetPath = restoreDestinationPath(parentHead, revision.path);
 
     const historicalPath = normalizeVaultPath(revision.path);
     const normalizedPath = normalizeVaultPath(targetPath);

@@ -22,6 +22,7 @@ import {
   revisionParentIds,
   headFromRevisionGraph,
   resolveParentHeadForRestore,
+  restoreDestinationPath,
 } from "./note-revision-engine";
 import {
   acquireVaultMutationLocks,
@@ -463,7 +464,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
       const livePeekHead = livePeek[0] ? rowToHead(livePeek[0]) : null;
       const peekParentHead = resolveParentHeadForRestore(livePeekHead, historicalHead);
       const targetPath = normalizeVaultPath(
-        peekParentHead && !peekParentHead.deleted ? peekParentHead.path : revision.path,
+        restoreDestinationPath(peekParentHead, revision.path),
       );
 
       const { byPath, byNoteId } = await acquireVaultMutationLocks(tx, userId, {

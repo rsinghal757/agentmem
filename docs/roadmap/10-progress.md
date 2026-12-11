@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-11 (PR 09 Codex round 12: retained-path restore + v8 upgrade order)
+**Last updated**: 2026-12-11 (PR 09 Codex round 13: restore parent tombstone)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
@@ -26,7 +26,7 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |---------|--------|
 | `bun run typecheck` | See PR #70 CI |
 | `bun run lint` | See PR #70 CI |
-| `CI=true bun test` | **727 pass**, 0 fail (181 files) |
+| `CI=true bun test` | **731 pass**, 0 fail (182 files) |
 | `bun run build` | See PR #70 CI |
 | `bunx drizzle-kit check` | See PR #70 CI |
 
@@ -50,6 +50,11 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 - Inbox batch: head advancement-only progress, duplicate skips re-archive, bounded passes.
 - Inbound path collisions archive to orphans (encrypted at rest); `applySyncedRevision` guards on IDB/memory.
 - Outbox retry / lifecycle flush re-read sync settings + relays at fire time via `relay-sync-context`.
+
+### Codex round 13 (restore parentage uses applied tombstone)
+
+- Restore paths pass retained applied heads (including delete tombstones) into `resolveParentHeadForRestore`; destination path still uses `restoreDestinationPath` (historical path when head is tombstone). IndexedDB, memory, Postgres, encryption-policy aligned.
+- Regression: orphaned concurrent remote update does not become restore parent; peer tombstone ingests restore (`restore-tombstone-orphan-parent.test.ts`).
 
 ### Codex round 12 (retained-path restore guard + v8 upgrade sequencing)
 

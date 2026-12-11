@@ -20,6 +20,7 @@ import {
   revisionParentIds,
   headFromRevisionGraph,
   resolveParentHeadForRestore,
+  restoreDestinationPath,
 } from "./note-revision-engine";
 import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import type {
@@ -780,9 +781,8 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
 
     const historicalPath = normalizeVaultPath(revision.path);
-    const liveByNoteId = await getNoteHeadRowFromStore(noteHeads, userId, revision.noteId);
-    const liveHead =
-      liveByNoteId && !liveByNoteId.deleted ? headFromRecord(liveByNoteId) : null;
+    const appliedRow = await getNoteHeadRowFromStore(noteHeads, userId, revision.noteId);
+    const appliedHead = appliedRow ? headFromRecord(appliedRow) : null;
 
     const historyRecords = await idbRequest<VaultRevisionRecord[]>(
       revisions.index("by_user_note").getAll([userId, revision.noteId]),
@@ -791,8 +791,8 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       ({ key: _key, userId: _userId, ...rev }) => rev,
     );
     const historicalHead = headFromRevisionGraph(userId, revision.noteId, history);
-    const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
-    const targetPath = parentHead && !parentHead.deleted ? parentHead.path : revision.path;
+    const parentHead = resolveParentHeadForRestore(appliedHead, historicalHead);
+    const targetPath = restoreDestinationPath(parentHead, revision.path);
     await idbTransactionDone(tx);
     return normalizeVaultPath(targetPath);
   }
@@ -818,9 +818,8 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       historicalPath,
     );
 
-    const liveByNoteId = await getNoteHeadRowFromStore(noteHeads, userId, revision.noteId);
-    const liveHead =
-      liveByNoteId && !liveByNoteId.deleted ? headFromRecord(liveByNoteId) : null;
+    const appliedRow = await getNoteHeadRowFromStore(noteHeads, userId, revision.noteId);
+    const appliedHead = appliedRow ? headFromRecord(appliedRow) : null;
 
     const historyRecords = await idbRequest<VaultRevisionRecord[]>(
       revisions.index("by_user_note").getAll([userId, revision.noteId]),
@@ -829,8 +828,8 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       ({ key: _key, userId: _userId, ...rev }) => rev,
     );
     const historicalHead = headFromRevisionGraph(userId, revision.noteId, history);
-    const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
-    const targetPath = parentHead && !parentHead.deleted ? parentHead.path : revision.path;
+    const parentHead = resolveParentHeadForRestore(appliedHead, historicalHead);
+    const targetPath = restoreDestinationPath(parentHead, revision.path);
     const normalizedPath = normalizeVaultPath(targetPath);
 
     const expectedTarget = normalizeVaultPath(commit.expectedTargetPath);
@@ -929,9 +928,8 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       historicalPath,
     );
 
-    const liveByNoteId = await getNoteHeadRowFromStore(noteHeads, userId, revision.noteId);
-    const liveHead =
-      liveByNoteId && !liveByNoteId.deleted ? headFromRecord(liveByNoteId) : null;
+    const appliedRow = await getNoteHeadRowFromStore(noteHeads, userId, revision.noteId);
+    const appliedHead = appliedRow ? headFromRecord(appliedRow) : null;
 
     const historyRecords = await idbRequest<VaultRevisionRecord[]>(
       revisions.index("by_user_note").getAll([userId, revision.noteId]),
@@ -940,8 +938,8 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       ({ key: _key, userId: _userId, ...rev }) => rev,
     );
     const historicalHead = headFromRevisionGraph(userId, revision.noteId, history);
-    const parentHead = resolveParentHeadForRestore(liveHead, historicalHead);
-    const targetPath = parentHead && !parentHead.deleted ? parentHead.path : revision.path;
+    const parentHead = resolveParentHeadForRestore(appliedHead, historicalHead);
+    const targetPath = restoreDestinationPath(parentHead, revision.path);
     const normalizedPath = normalizeVaultPath(targetPath);
 
     const occupantAtTarget =
