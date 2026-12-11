@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-11 (PR 10 multi-device sync implemented)
+**Last updated**: 2026-12-11 (PR 10 #72 merged to `dev`)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
