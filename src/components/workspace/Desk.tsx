@@ -170,8 +170,15 @@ export function Desk() {
             </div>
           ) : notes.length === 0 ? (
             <p className="pt-6 text-[14px] leading-relaxed text-[var(--text-muted)]">
-              Your vault is empty. Create a note from the rail, or ask the agent to draft the
-              first one for you.
+              Your vault is empty. Create a note from the rail, ask the agent to draft the first
+              one, or open{" "}
+              <Link
+                href="/settings"
+                className="text-[var(--brand-deep)] underline-offset-2 hover:underline"
+              >
+                Settings
+              </Link>{" "}
+              to run the setup guide or import Markdown.
             </p>
           ) : (
             <ul className="divide-y divide-border">

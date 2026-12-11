@@ -12,6 +12,7 @@ import {
 } from "@/components/workspace/ServiceWorkerRegister";
 import { VaultModeProvider } from "@/components/workspace/VaultModeProvider";
 import { RelaySyncLifecycleHost } from "@/components/workspace/RelaySyncLifecycleHost";
+import { OnboardingHost } from "@/components/onboarding/OnboardingHost";
 import { cn } from "@/lib/utils";
 
 /**
@@ -35,6 +36,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   return (
     <VaultModeProvider>
+    <OnboardingHost />
     <RelaySyncLifecycleHost />
     <ServiceWorkerRegister />
     <ServiceWorkerCacheLifecycle userId={userId ?? null} />

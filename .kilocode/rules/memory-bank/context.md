@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## 0xMem PR 16 (2026-12-11)
+
+- Branch `cursor/pr-16-onboarding-migration-mvp-a134`: onboarding modal + `onboarding-state`, unified Settings nav, `/settings/portability` (ZIP export/import, hosted→local wizard), `WorkspaceStatusChips`, docs `docs/roadmap/16-onboarding-migration-mvp.md`. Final roadmap PR (16/16) after PR 11 #73 on `dev`.
+
 ## 0xMem Phase 0 (2026-03-20)
 
 - Documentation-only PR: `docs/roadmap/` (master plan through progress) and `docs/adr/` (001–012) per bot-store master spec; targets evolving AgentMem into local-first 0xMem.

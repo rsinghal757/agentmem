@@ -22,7 +22,7 @@ type SavedPreferences = {
   providerConsents: Record<string, string>;
 };
 
-export function InferenceSettingsPanel() {
+export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolean }) {
   const { mode: vaultMode } = useVaultMode();
   const [catalogue, setCatalogue] = useState<InferenceCatalogue | null>(null);
   const [saved, setSaved] = useState<SavedPreferences | null>(null);
@@ -168,12 +168,24 @@ export function InferenceSettingsPanel() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 p-4 sm:p-6">
+    <div
+      className={
+        embedded
+          ? "flex w-full flex-col gap-4"
+          : "mx-auto flex w-full max-w-2xl flex-col gap-4 p-4 sm:p-6"
+      }
+    >
       <div>
-        <h1 className="text-lg font-semibold tracking-[-0.02em] text-[var(--text-strong)]">
+        <h1
+          className={
+            embedded
+              ? "font-serif text-3xl font-normal tracking-[-0.02em] text-[var(--text-strong)]"
+              : "text-lg font-semibold tracking-[-0.02em] text-[var(--text-strong)]"
+          }
+        >
           Inference
         </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className={`${embedded ? "mt-2 max-w-xl text-[15px] leading-relaxed text-[var(--text-muted)]" : "mt-1 text-sm text-muted-foreground"}`}>
           Choose which provider processes agent conversations. Remote providers
           receive vault context only after you consent below.
         </p>
