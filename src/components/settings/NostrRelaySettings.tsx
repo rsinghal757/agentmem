@@ -10,11 +10,12 @@ import {
   writeLocalRelaySettings,
   type RelaySettingsV1,
 } from "@/lib/nostr/relay/relay-settings";
-import { flushRelayOutboxNow } from "@/lib/nostr/sync/sync-coordinator";
 import { getNostrSigner } from "@/lib/nostr/signer";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
+import { RelaySyncStatusPanel } from "@/components/settings/RelaySyncStatusPanel";
+import { runClientRelaySyncNow } from "@/lib/vault/client/relay-sync-lifecycle";
 
 export function NostrRelaySettings() {
   const [settings, setSettings] = useState<RelaySettingsV1>(() =>
@@ -96,13 +97,8 @@ export function NostrRelaySettings() {
     setBusy(true);
     setError(null);
     try {
-      await flushRelayOutboxNow({
-        userId,
-        signer,
-        settings,
-        storage,
-      });
-      setMessage("Outbox flush completed.");
+      await runClientRelaySyncNow();
+      setMessage("Sync cycle completed.");
     } catch (flushError) {
       setError(flushError instanceof Error ? flushError.message : "Flush failed");
     } finally {
@@ -123,6 +119,7 @@ export function NostrRelaySettings() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <RelaySyncStatusPanel settings={settings} />
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"
@@ -168,7 +165,7 @@ export function NostrRelaySettings() {
             Save settings
           </Button>
           <Button type="button" variant="outline" disabled={busy} onClick={() => void flushNow()}>
-            Flush outbox now
+            Sync now
           </Button>
         </div>
         {message ? <p className="text-sm text-emerald-600">{message}</p> : null}

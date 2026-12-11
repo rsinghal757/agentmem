@@ -27,8 +27,10 @@ export const VAULT_IDB_SYNC_OUTBOX_STORE = "sync_outbox";
 
 export const VAULT_IDB_SYNC_PUBLISHED_STORE = "sync_published";
 
-/** v4 = search + meta (PR 15); v5 = purge ciphertext from search (PR 08); v6 = sync outbox (PR 09); v7 = per-relay published ledger; v8 = per-noteId applied heads. */
-export const VAULT_IDB_VERSION = 8;
+export const VAULT_IDB_SYNC_CURSORS_STORE = "sync_cursors";
+
+/** v4 = search + meta (PR 15); v5 = purge ciphertext from search (PR 08); v6 = sync outbox (PR 09); v7 = per-relay published ledger; v8 = per-noteId applied heads; v9 = per-relay sync cursors (PR 10). */
+export const VAULT_IDB_VERSION = 9;
 
 export const VAULT_IDB_STORE = "notes";
 
@@ -159,6 +161,25 @@ export function ensureSyncOutboxStore(db: IDBDatabase, transaction: IDBTransacti
   ensureIndex(store, "by_user", "userId", { unique: false });
   ensureIndex(store, "by_user_status", ["userId", "status"], { unique: false });
   ensureIndex(store, "by_revision_id", "revisionId", { unique: true });
+}
+
+export function ensureSyncCursorsStore(db: IDBDatabase, transaction?: IDBTransaction | null): void {
+  if (!db.objectStoreNames.contains(VAULT_IDB_SYNC_CURSORS_STORE)) {
+    const store = db.createObjectStore(VAULT_IDB_SYNC_CURSORS_STORE, { keyPath: "key" });
+    store.createIndex("by_user_vault", ["userId", "vaultId"], { unique: false });
+    store.createIndex("by_user_vault_relay", ["userId", "vaultId", "relayUrl"], {
+      unique: true,
+    });
+    return;
+  }
+  if (!transaction) return;
+  const store = transaction.objectStore(VAULT_IDB_SYNC_CURSORS_STORE);
+  ensureIndex(store, "by_user_vault", ["userId", "vaultId"], { unique: false });
+  if (!store.indexNames.contains("by_user_vault_relay")) {
+    store.createIndex("by_user_vault_relay", ["userId", "vaultId", "relayUrl"], {
+      unique: true,
+    });
+  }
 }
 
 export function ensureSyncPublishedStore(db: IDBDatabase, transaction?: IDBTransaction | null): void {
@@ -394,6 +415,7 @@ export function runVaultIdbUpgrade(
   ensureMetaStore(db, transaction);
   ensureSyncOutboxStore(db, transaction);
   ensureSyncPublishedStore(db, transaction);
+  ensureSyncCursorsStore(db, transaction);
   if (!transaction || oldVersion === 0) {
     return;
   }

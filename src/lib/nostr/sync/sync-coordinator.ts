@@ -29,6 +29,8 @@ import { readRevisionVaultTag } from "@/lib/nostr/relay/event-validator";
 import { ingestRevisionBatch } from "./inbox-batch";
 import { scheduleOutboxRetryAfterBackoff } from "./outbox-retry-scheduler";
 import { computeNextBackoffMs } from "./outbox-types";
+import { getSyncCursorStorage, resetSyncCursorStorageForTests } from "./sync-cursor-storage";
+import { resetRelaySyncRuntimeForTests } from "./sync-runtime-state";
 
 type VaultIdDriver = {
   getItem: (key: string) => string | null;
@@ -54,6 +56,8 @@ export function resetSyncCoordinatorForTests(): void {
   activePublisher = null;
   activePublisherKey = null;
   sharedOutbox = null;
+  resetSyncCursorStorageForTests();
+  resetRelaySyncRuntimeForTests();
 }
 
 function resolveVaultIdDriver(): VaultIdDriver | null {
@@ -101,6 +105,11 @@ export async function reconcileSyncVaultIdentity(input: {
   const stored = readLocalVaultId(driver);
   if (stored && stored !== canonical) {
     await input.outbox.rekeyVaultId(input.userId, stored, canonical);
+    await getSyncCursorStorage().clearCursorsForVaultRekey({
+      userId: input.userId,
+      fromVaultId: stored,
+      toVaultId: canonical,
+    });
   }
   writeLocalVaultId(driver, canonical);
   return canonical;
