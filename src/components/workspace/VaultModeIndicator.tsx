@@ -189,7 +189,13 @@ export function VaultModeIndicator() {
             </p>
             <p className="mt-1 text-[12px] leading-snug text-[var(--text-faint)]">
               Hosted mode uses your GizzNote database. Local mode keeps Markdown in
-              this browser only.
+              this browser only.{" "}
+              <a
+                href="/settings/portability"
+                className="text-[var(--brand-deep)] underline-offset-2 hover:underline"
+              >
+                Portability settings
+              </a>
             </p>
 
             <div className="mt-3 flex flex-col gap-1">

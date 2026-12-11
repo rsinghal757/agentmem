@@ -7,6 +7,7 @@ import { SignedIn, SignedOut, SignInButton, UserButton } from "@clerk/nextjs";
 import { BrandMark } from "@/components/workspace/BrandMark";
 import { ThemeToggle } from "@/components/workspace/ThemeToggle";
 import { OfflineIndicator } from "@/components/workspace/OfflineIndicator";
+import { WorkspaceStatusChips } from "@/components/workspace/WorkspaceStatusChips";
 import { VaultModeIndicator } from "@/components/workspace/VaultModeIndicator";
 import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
 import { AFTER_SIGN_OUT_URL } from "@/lib/vault/client/offline-vault-user";
@@ -20,6 +21,18 @@ function useCrumbs(): Crumb[] {
 
   if (pathname === "/settings/inference") {
     return [{ label: "Settings", href: "/settings/inference" }, { label: "Inference" }];
+  }
+
+  if (pathname === "/settings/portability") {
+    return [{ label: "Settings", href: "/settings/portability" }, { label: "Portability" }];
+  }
+
+  if (pathname === "/settings/agent") {
+    return [{ label: "Settings", href: "/settings/agent" }, { label: "Agent permissions" }];
+  }
+
+  if (pathname === "/settings") {
+    return [{ label: "Settings" }];
   }
 
   if (pathname === "/vault/graph") {
@@ -130,6 +143,7 @@ export function TopBar({
       </nav>
 
       <div className="flex shrink-0 items-center gap-1">
+        <WorkspaceStatusChips />
         <OfflineIndicator />
         <SignedIn>
           {isLocalVaultFeatureEnabled() ? <VaultModeIndicator /> : null}

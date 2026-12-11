@@ -1,27 +1,13 @@
-import Link from "next/link";
 import { AgentPermissionsSettingsPanel } from "@/components/settings/AgentPermissionsSettingsPanel";
 import { AgentEditAuditPanel } from "@/components/settings/AgentEditAuditPanel";
+import { SettingsNav } from "@/components/settings/SettingsNav";
 
 export default function AgentPermissionsSettingsPage() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto w-full max-w-[var(--measure)] px-6 py-10 sm:px-10">
         <p className="eyebrow">Settings</p>
-        <nav className="mb-4 flex flex-wrap gap-3 text-[13px]">
-          <Link
-            href="/settings"
-            className="text-[var(--text-muted)] hover:text-[var(--text-strong)]"
-          >
-            Identity
-          </Link>
-          <Link
-            href="/settings/inference"
-            className="text-[var(--text-muted)] hover:text-[var(--text-strong)]"
-          >
-            Inference
-          </Link>
-          <span className="font-medium text-[var(--text-strong)]">Agent permissions</span>
-        </nav>
+        <SettingsNav />
         <h1 className="mt-2 font-serif text-3xl font-normal tracking-[-0.02em] text-[var(--text-strong)]">
           Agent permissions
         </h1>
