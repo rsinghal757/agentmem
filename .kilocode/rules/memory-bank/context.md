@@ -9,7 +9,7 @@
 
 ## Current State
 
-**0xMem PR 09** (`cursor/pr-09-relay-communication-outbox-e9e1`, #70): relay outbox + inbox; Codex round 11: IDB **v8** `note_heads` (applied head/tombstone per note id, independent of path rows); sync CAS + `getNoteHeadById` read from `note_heads`. **723** tests locally; IDB v7 per-relay publication ledger.
+**0xMem PR 10** (`cursor/pr-10-multi-device-sync-e6d4`): multi-device `runRelaySyncCycle`, IDB **v9** `sync_cursors`, `RelaySyncStatusPanel`, E2E harness `multi-device-sync.e2e.test.ts`. **0xMem PR 09** merged (#70): relay outbox + inbox; IDB v8 `note_heads`.
 
 **Project Status**: ✅ Core architecture implemented — Phases 1-5 complete
 
