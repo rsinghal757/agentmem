@@ -8,6 +8,7 @@ import {
   type RelaySyncRuntimeSnapshotV1,
 } from "@/lib/nostr/sync/sync-runtime-state";
 import { runClientRelaySyncNow } from "@/lib/vault/client/relay-sync-lifecycle";
+import { ConflictResolutionPanel } from "@/components/settings/ConflictResolutionPanel";
 import {
   readLocalRelaySettings,
   subscribeLocalRelaySettings,
@@ -103,13 +104,21 @@ export function RelaySyncStatusPanel({ settings: controlledSettings }: RelaySync
         </div>
         {snapshot.archivedBranchCount > 0 ? (
           <div className="sm:col-span-2">
-            <dt>Archived branches (PR 11)</dt>
-            <dd>
-              {snapshot.archivedBranchCount} across {snapshot.affectedNoteIds.length} note(s)
+            <dt>Archived branches</dt>
+            <dd data-testid="archived-branch-badge">
+              {snapshot.archivedBranchCount} across {snapshot.affectedNoteIds.length} note(s) —
+              resolve below
             </dd>
           </div>
         ) : null}
       </dl>
+      {snapshot.archivedBranchCount > 0 ? (
+        <ConflictResolutionPanel
+          onResolved={() => {
+            void runClientRelaySyncNow().catch(() => undefined);
+          }}
+        />
+      ) : null}
       {snapshot.lastError ? (
         <p className="text-xs text-destructive">{snapshot.lastError}</p>
       ) : null}

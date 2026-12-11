@@ -75,6 +75,7 @@ export function revisionParentIds(head: NoteHead | null): string[] {
 const REVISION_OPERATION_RANK: Record<RevisionOperation, number> = {
   create: 0,
   update: 1,
+  merge: 1,
   move: 2,
   delete: 3,
 };

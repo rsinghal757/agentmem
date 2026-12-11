@@ -1008,6 +1008,73 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     return headFromRecord(record);
   }
 
+  async commitMergeRevision(
+    userId: string,
+    commit: import("./revision-cas").MergeRevisionCommit,
+  ): Promise<NoteHead> {
+    const normalizedPath = normalizeVaultPath(commit.path);
+    const db = await this.openDatabase();
+    const now = Date.now();
+    const tx = db.transaction([...VAULT_CORE_MUTATION_STORES], "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const noteHeads = tx.objectStore(VAULT_IDB_NOTE_HEADS_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+    const revisionCtx = { notes, revisions };
+
+    const occupant = await this.getRecordFromStore(notes, userId, normalizedPath);
+    if (occupant && occupant.noteId !== commit.noteId && !occupant.deleted) {
+      abortIdbTransaction(tx, new Error(`merge_path_occupied:${normalizedPath}`));
+    }
+
+    const mergeEntry = createNoteRevision({
+      noteId: commit.noteId,
+      path: normalizedPath,
+      markdown: commit.revisionMarkdown,
+      operation: "merge",
+      parentRevisionIds: [...commit.parentRevisionIds],
+      meta: commit.meta,
+    });
+
+    const releasedPath = await this.releaseRetainedHeadAwayFromPath(
+      notes,
+      noteHeads,
+      userId,
+      commit.noteId,
+      normalizedPath,
+    );
+
+    const appliedRow = await getNoteHeadRowFromStore(noteHeads, userId, commit.noteId);
+    const record: VaultNoteRecord = {
+      key: vaultStorageKey(userId, normalizedPath),
+      userId,
+      path: normalizedPath,
+      content: commit.noteContent,
+      noteId: commit.noteId,
+      currentRevisionId: mergeEntry.revisionId,
+      createdAt: appliedRow?.createdAt ?? now,
+      updatedAt: now,
+      deleted: false,
+    };
+    notes.put(record);
+    syncNoteHeadRow(noteHeads, record);
+    await this.putRevision(userId, mergeEntry, revisionCtx);
+    await idbTransactionDone(tx);
+    if (releasedPath) {
+      await this.searchIndex.remove(userId, releasedPath);
+    }
+    const skipSearch = isEncryptedNoteEnvelope(commit.noteContent);
+    if (!skipSearch) {
+      await syncSearchAfterMutation(
+        this.searchIndex,
+        userId,
+        normalizedPath,
+        commit.noteContent,
+        now,
+      );
+    }
+    return headFromRecord(record);
+  }
+
   /** Raw revision rows for key rotation (ciphertext when encryption is enabled). */
   async listAllRevisionsForUser(userId: string): Promise<NoteRevision[]> {
     const db = await this.openDatabase();

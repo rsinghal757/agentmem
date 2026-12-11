@@ -28,6 +28,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { ConflictResolutionPanel } from "@/components/settings/ConflictResolutionPanel";
+import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
+import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
+import { useVaultMode } from "@/lib/vault/client/vault-mode-context";
 
 interface NoteDocumentProps {
   path: string;
@@ -67,6 +71,8 @@ export function NoteDocument({
     useVaultFile(path);
   const { files, refresh: refreshFiles } = useVaultFiles("", true);
   const { mode, vaultCacheKey, writeFile } = useVaultClient();
+  const { userId } = useVaultMode();
+  const [stableNoteId, setStableNoteId] = useState<string | null>(null);
 
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const [visualHtml, setVisualHtml] = useState("");
@@ -248,6 +254,18 @@ export function NoteDocument({
   ]);
 
   useEffect(() => {
+    if (!userId) {
+      setStableNoteId(null);
+      return;
+    }
+    const storage = getClientVaultStorage();
+    if (!isRevisionCapableStorage(storage)) return;
+    void storage.getNoteHead(userId, path).then((head) => {
+      setStableNoteId(head?.noteId ?? null);
+    });
+  }, [userId, path, content]);
+
+  useEffect(() => {
     if (editingPath !== path) {
       setVaultEditGuard(null);
       return;
@@ -306,6 +324,11 @@ export function NoteDocument({
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 border-b border-border bg-card">
         <div className="mx-auto w-full max-w-[calc(var(--measure)+2rem)] px-2">
+          {stableNoteId && mode === "local" ? (
+            <div className="pb-2 pt-2">
+              <ConflictResolutionPanel filterNoteId={stableNoteId} />
+            </div>
+          ) : null}
           {isEditing ? (
             <EditorRibbon
               onCommand={handleCommand}

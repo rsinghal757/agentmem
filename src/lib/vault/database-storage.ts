@@ -417,6 +417,10 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     throw new Error("hosted_store_orphan_revision_not_supported");
   }
 
+  async commitMergeRevision(_userId: string, _commit: import("./revision-cas").MergeRevisionCommit): Promise<NoteHead> {
+    throw new Error("hosted_commit_merge_revision_not_supported");
+  }
+
   async restoreRevision(userId: string, revisionId: string): Promise<NoteHead> {
     const db = await this.requireDb();
     let restoredHead: NoteHead | null = null;

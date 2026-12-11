@@ -295,6 +295,48 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     });
   }
 
+  async commitMergeRevision(
+    userId: string,
+    commit: import("@/lib/vault/revision-cas").MergeRevisionCommit,
+  ): Promise<NoteHead> {
+    const inner = this.revisionInner();
+    if (!this.access.encryptionEnabled()) {
+      return inner.commitMergeRevision(userId, commit);
+    }
+    return withEncryptWriteLifecycle(async () => {
+      const { epoch } = this.cryptoGuard.begin();
+      const path = normalizeVaultPath(commit.path);
+      const sealedContent = await this.sealPlaintextBlob({
+        userId,
+        path,
+        plaintext: commit.noteContent,
+        epoch,
+      });
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+      const sealedRevision = await this.sealPlaintextBlob({
+        userId,
+        path,
+        plaintext: commit.revisionMarkdown,
+        epoch,
+      });
+      const head = await inner.commitMergeRevision(userId, {
+        ...commit,
+        path,
+        noteContent: sealedContent,
+        revisionMarkdown: sealedRevision,
+      });
+      this.announceMutation(userId, [path]);
+      await syncVolatileEncryptedSearchDocument(
+        this.volatileSearchIndex,
+        this.inner,
+        userId,
+        path,
+        commit.noteContent,
+      );
+      return head;
+    });
+  }
+
   private async afterEncryptedInboundApply(
     userId: string,
     revision: NoteRevision,
