@@ -2,7 +2,7 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-11 (PR 09 Codex round 13: restore parent tombstone)
+**Last updated**: 2026-12-11 (PR 10 multi-device sync implemented)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
@@ -15,28 +15,28 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | 0 Research & architecture | **Done** | Merged #58 |
 | 1 Modular foundations | **In progress** | PR 02 (#59); PR 03 on `dev` (#61) |
 | 2 Local-first workspace | **In progress** | PR 04–06 on `dev`; PR 15 (#65) search index |
-| 3 Nostr sync | **In progress** | PR 07 (#63); PR 08 (#68) on `dev`; PR 09 (#70) relay outbox |
+| 3 Nostr sync | **In progress** | PR 07 (#63); PR 08 (#68); PR 09 (#70) merged; PR 10 multi-device sync on branch |
 | 4 Chutes inference | **In progress** | PR 12 (#62) |
 | 5 Local agent | **In progress** | PR 13 (#67); PR 14 (#69) permissions on `dev` |
 | 6 Product & migration | Not started | |
 
-## Baseline (2026-12-05, `dev` + PR 09 branch)
+## Baseline (2026-12-11, PR 10 branch)
 
 | Command | Result |
 |---------|--------|
-| `bun run typecheck` | See PR #70 CI |
-| `bun run lint` | See PR #70 CI |
-| `CI=true bun test` | **731 pass**, 0 fail (182 files) |
-| `bun run build` | See PR #70 CI |
-| `bunx drizzle-kit check` | See PR #70 CI |
+| `bun run typecheck` | See PR 10 CI |
+| `bun run lint` | See PR 10 CI |
+| `CI=true bun test` | See PR 10 CI |
+| `bun run build` | See PR 10 CI |
+| `bunx drizzle-kit check` | See PR 10 CI |
 
-**Migrations on `dev` + PR 09:** `0008_user_agent_settings` (PR 14); `0009_user_vault_encryption_settings` (PR 08); **`0010_user_nostr_relay_settings` (PR 09)**. IndexedDB **v5** on `dev`; **v6** sync outbox; **v7** per-relay `sync_published` ledger (+ legacy row migration); **v8** `note_heads` (applied head per note id, independent of path-keyed rows).
+**Migrations on `dev`:** `0010_user_nostr_relay_settings` (PR 09). IndexedDB **v9** adds **`sync_cursors`** (per-relay checkpoints); **v8** `note_heads`; **v7** per-relay publish ledger; **v6** outbox.
 
 ## Open PRs
 
 | PR | Branch | Title |
 |----|--------|-------|
-| #70 | `cursor/pr-09-relay-communication-outbox-e9e1` | 0xMem PR 09: Relay sync & outbox |
+| (pending) | `cursor/pr-10-multi-device-sync-e6d4` | 0xMem PR 10: Multi-device synchronisation |
 
 ## PR 09 — Codex follow-ups (2026-12-05)
 
@@ -93,10 +93,19 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 - Default sync **vault id** derived from signer pubkey (SHA-256 domain); one-time outbox rekey from legacy offline id; inbound filter uses derived id; no sync without signer.
 - Regression: move abort, relay A→B backfill, two-browser signer convergence (+ encrypted rekey).
 
+## PR 10 — multi-device sync (2026-12-11)
+
+- `runRelaySyncCycle`: outbox flush, per-relay cursor pull, divergence summary, runtime snapshot.
+- IDB **v9** `sync_cursors`; overlap `since`; vault rekey resets cursors.
+- `relay-sync-lifecycle`: Web Lock cycle, online + visibility + interval; manual sync API.
+- UI: `RelaySyncStatusPanel` + settings **Sync now**.
+- E2E: `multi-device-harness.ts` + `multi-device-sync.e2e.test.ts`.
+- Doc: `10-multi-device-sync.md`.
+
 ## Next actions
 
-1. Merge PR 09 (#70) after CI green.
-2. PR 10 — two-device sync harness.
+1. Review/merge PR 10 after CI green.
+2. PR 11 — conflict branch UI on divergence metadata.
 3. Coordinate PR 15 (#65) with IDB v6.
 
 ## Research notes

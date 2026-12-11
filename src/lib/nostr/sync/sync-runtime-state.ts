@@ -1,0 +1,70 @@
+export type RelaySyncRuntimePhase =
+  | "idle"
+  | "syncing"
+  | "offline"
+  | "error";
+
+export type RelaySyncRuntimeSnapshotV1 = {
+  phase: RelaySyncRuntimePhase;
+  lastSyncedAt: number | null;
+  lastError: string | null;
+  pendingOutboxCount: number;
+  archivedBranchCount: number;
+  affectedNoteIds: string[];
+};
+
+const OFFLINE_PHASE: RelaySyncRuntimeSnapshotV1 = {
+  phase: "offline",
+  lastSyncedAt: null,
+  lastError: null,
+  pendingOutboxCount: 0,
+  archivedBranchCount: 0,
+  affectedNoteIds: [],
+};
+
+let snapshot: RelaySyncRuntimeSnapshotV1 = { ...OFFLINE_PHASE, phase: "idle" };
+const listeners = new Set<(next: RelaySyncRuntimeSnapshotV1) => void>();
+
+export function readRelaySyncRuntimeSnapshot(): RelaySyncRuntimeSnapshotV1 {
+  return { ...snapshot, affectedNoteIds: [...snapshot.affectedNoteIds] };
+}
+
+export function subscribeRelaySyncRuntime(
+  listener: (next: RelaySyncRuntimeSnapshotV1) => void,
+): () => void {
+  listeners.add(listener);
+  listener(readRelaySyncRuntimeSnapshot());
+  return () => listeners.delete(listener);
+}
+
+export function resetRelaySyncRuntimeForTests(): void {
+  snapshot = { ...OFFLINE_PHASE, phase: "idle" };
+  listeners.clear();
+}
+
+function emit(): void {
+  const next = readRelaySyncRuntimeSnapshot();
+  for (const listener of listeners) {
+    listener(next);
+  }
+}
+
+export function patchRelaySyncRuntime(
+  patch: Partial<RelaySyncRuntimeSnapshotV1>,
+): RelaySyncRuntimeSnapshotV1 {
+  snapshot = {
+    ...snapshot,
+    ...patch,
+    affectedNoteIds: patch.affectedNoteIds
+      ? [...patch.affectedNoteIds]
+      : [...snapshot.affectedNoteIds],
+  };
+  emit();
+  return readRelaySyncRuntimeSnapshot();
+}
+
+export function markRelaySyncOffline(): void {
+  if (typeof globalThis.navigator !== "undefined" && globalThis.navigator.onLine === false) {
+    patchRelaySyncRuntime({ phase: "offline" });
+  }
+}

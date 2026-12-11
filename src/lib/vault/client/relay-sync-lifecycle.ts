@@ -1,56 +1,81 @@
 "use client";
 
-import {
-  ensureSyncOutboxAncestors,
-  pullRevisionsFromRelays,
-} from "@/lib/nostr/sync/sync-coordinator";
+import { runRelaySyncCycle, withRelaySyncCycleLock } from "@/lib/nostr/sync/multi-device-sync";
 import { ensurePersistedNostrSignerLoaded } from "@/lib/nostr/signer";
-import { cancelScheduledOutboxRetry, runOutboxFlushLocked } from "@/lib/nostr/sync/outbox-retry-scheduler";
+import { cancelScheduledOutboxRetry } from "@/lib/nostr/sync/outbox-retry-scheduler";
 import { revalidateVaultCachesForPaths } from "./revalidate-vault-swr";
 import { readOfflineVaultCacheKey } from "./vault-cache-key";
 import { resolveClientRelaySyncContext } from "./relay-sync-context";
+import { markRelaySyncOffline } from "@/lib/nostr/sync/sync-runtime-state";
 
 const RELAY_PULL_INTERVAL_MS = 60_000;
 
 let activeCleanup: (() => void) | null = null;
+let syncCycleInFlight: Promise<void> | null = null;
 
-async function runRelaySyncCycle(): Promise<void> {
-  await ensurePersistedNostrSignerLoaded();
-  const ctx = resolveClientRelaySyncContext();
-  if (!ctx || !ctx.settings.syncEnabled || ctx.settings.relayUrls.length === 0) return;
-
-  const { userId, signer, settings, storage } = ctx;
-
-  await ensureSyncOutboxAncestors({ userId, storage, settings, signer });
-  await runOutboxFlushLocked({ userId, storage });
-  const pull = await pullRevisionsFromRelays({ userId, signer, settings, storage });
-  const vaultCacheKey = readOfflineVaultCacheKey();
-  if (vaultCacheKey && pull.appliedPaths.length > 0) {
-    await revalidateVaultCachesForPaths(vaultCacheKey, pull.appliedPaths);
+async function runRelaySyncCycleOnce(): Promise<void> {
+  if (syncCycleInFlight) {
+    await syncCycleInFlight;
+    return;
   }
-  await runOutboxFlushLocked({ userId, storage });
+  syncCycleInFlight = (async () => {
+    await ensurePersistedNostrSignerLoaded();
+    if (typeof globalThis.navigator !== "undefined" && globalThis.navigator.onLine === false) {
+      markRelaySyncOffline();
+      return;
+    }
+    const ctx = resolveClientRelaySyncContext();
+    if (!ctx || !ctx.settings.syncEnabled || ctx.settings.relayUrls.length === 0) return;
+
+    await withRelaySyncCycleLock(async () => {
+      const result = await runRelaySyncCycle({
+        userId: ctx.userId,
+        signer: ctx.signer,
+        settings: ctx.settings,
+        storage: ctx.storage,
+      });
+      const vaultCacheKey = readOfflineVaultCacheKey();
+      if (vaultCacheKey && result.appliedPaths.length > 0) {
+        await revalidateVaultCachesForPaths(vaultCacheKey, result.appliedPaths);
+      }
+    });
+  })().finally(() => {
+    syncCycleInFlight = null;
+  });
+  await syncCycleInFlight;
 }
 
-/** Starts pull/flush on interval, when coming online, and once immediately. */
+/** Starts pull/flush on interval, when coming online / visible, and once immediately. */
 export function ensureClientRelaySyncLifecycle(): () => void {
   if (activeCleanup) return activeCleanup;
   if (typeof globalThis.window === "undefined") return () => {};
 
-  const onOnline = () => {
-    void runRelaySyncCycle();
+  const kick = () => {
+    void runRelaySyncCycleOnce();
   };
+
+  const onOnline = () => kick();
+  const onVisibility = () => {
+    if (globalThis.document.visibilityState === "visible") kick();
+  };
+
   globalThis.window.addEventListener("online", onOnline);
-  const interval = globalThis.setInterval(() => {
-    void runRelaySyncCycle();
-  }, RELAY_PULL_INTERVAL_MS);
-  void runRelaySyncCycle();
+  globalThis.document.addEventListener("visibilitychange", onVisibility);
+  const interval = globalThis.setInterval(kick, RELAY_PULL_INTERVAL_MS);
+  kick();
 
   const cleanup = () => {
     globalThis.window.removeEventListener("online", onOnline);
+    globalThis.document.removeEventListener("visibilitychange", onVisibility);
     globalThis.clearInterval(interval);
     cancelScheduledOutboxRetry();
     activeCleanup = null;
   };
   activeCleanup = cleanup;
   return cleanup;
+}
+
+/** Manual "Sync now" from settings — same cycle as lifecycle scheduler. */
+export function runClientRelaySyncNow(): Promise<void> {
+  return runRelaySyncCycleOnce();
 }

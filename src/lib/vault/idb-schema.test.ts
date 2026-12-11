@@ -145,6 +145,14 @@ describe("vault IndexedDB schema upgrade", () => {
     v7.close();
   });
 
+  test("v8 upgrade adds sync_cursors store", async () => {
+    const atV8 = await openDb(TEST_DB, 8, 0);
+    atV8.close();
+    const v9 = await openDb(TEST_DB, VAULT_IDB_VERSION, 8);
+    expect(v9.objectStoreNames.contains("sync_cursors")).toBe(true);
+    v9.close();
+  });
+
   test("v7 notes without note_heads backfill applied heads on v8 upgrade", async () => {
     const userId = "head-backfill";
     const noteId = "note-v8";
