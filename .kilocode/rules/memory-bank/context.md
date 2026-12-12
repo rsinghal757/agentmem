@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 1 / P0-2 — Agent audit encryption (2026-12-12)
+
+- Branch `cursor/agent-audit-encryption-0ae6`: agent audit IndexedDB (`agentmem-agent-audit`) no longer stores plaintext Markdown (`previousContent` / `nextContent`). New rows persist `beforeRevisionId` / `afterRevisionId` / `noteId` + non-sensitive metadata; UI/undo resolve through `EncryptedVaultStorage` / revision APIs and fail closed when locked. Legacy rows tolerated without crashing. No Drizzle schema changes.
+
 ## Wave 1 / P0-3 Agent routing (2026-12-12)
 
 - Branch `cursor/agent-routing-p0-3-7e89`: AI SDK chat remount on vault/user/thread change via composite `useChat` id + React key; live routing on transport body; abort superseded streams; `/api/chat` rejects mismatched vault/user targets. Tool callbacks stay live across Strict Mode effect replay; execution claims survive thread remounts. Nostr remount tests wait for async signer reload. **830+** tests.

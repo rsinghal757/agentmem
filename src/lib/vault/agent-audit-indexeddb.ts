@@ -1,4 +1,7 @@
-import type { AgentEditAuditEntry } from "@/lib/agent/agent-edit-audit";
+import {
+  sanitizeAgentEditAuditEntryForStorage,
+  type AgentEditAuditEntry,
+} from "@/lib/agent/agent-edit-audit";
 
 export const AGENT_AUDIT_IDB_NAME = "agentmem-agent-audit";
 export const AGENT_AUDIT_IDB_VERSION = 1;
@@ -60,7 +63,10 @@ export class AgentEditAuditIndexedDb {
   async append(entry: AgentEditAuditEntry): Promise<void> {
     const db = await this.openDatabase();
     const tx = db.transaction(AGENT_AUDIT_IDB_STORE, "readwrite");
-    tx.objectStore(AGENT_AUDIT_IDB_STORE).put(entry);
+    // Defense in depth: never persist plaintext Markdown bodies in the audit DB.
+    tx.objectStore(AGENT_AUDIT_IDB_STORE).put(
+      sanitizeAgentEditAuditEntryForStorage(entry),
+    );
     await idbTransactionDone(tx);
   }
 

@@ -1,4 +1,7 @@
-import type { AgentEditAuditEntry } from "./agent-edit-audit";
+import {
+  sanitizeAgentEditAuditEntryForStorage,
+  type AgentEditAuditEntry,
+} from "./agent-edit-audit";
 import {
   setAgentEditAuditStore,
   type AgentEditAuditIndexedDb,
@@ -17,12 +20,12 @@ export class MemoryAgentEditAuditStore implements Pick<
     this.appendImpl =
       options?.appendImpl ??
       (async (entry) => {
-        this.entries.push(entry);
+        this.entries.push(sanitizeAgentEditAuditEntryForStorage(entry));
       });
   }
 
   async append(entry: AgentEditAuditEntry): Promise<void> {
-    await this.appendImpl(entry);
+    await this.appendImpl(sanitizeAgentEditAuditEntryForStorage(entry));
   }
 
   async listForUser(
