@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 2 / P1-4 Encryption consistency (2026-12-12)
+
+- Branch `cursor/encryption-consistency-p1-4-2500` targeting `dev`: hosted encrypted writes reseal to **v2** envelopes after note/revision ids exist (`writeHostedEncryptedNote` / `resealHostedHeadToV2` + PUT returns `noteId`/`currentRevisionId`); merge/move paths reseal heads to v2; wrapped-key **import** (`VaultKeySession.importWrappedKey` + settings UI) for fresh-device recovery; permanent regressions in `encryption-consistency-p1-4.test.ts`.
+
 ## Wave 1 verification follow-up (2026-12-12)
 
 - Branch `cursor/wave1-verification-followup-0073` targeting `dev` (rebased onto `bd801b3` after P1-1 / P1-5 / P1-3 landed): fixes five Wave 1 verification findings. (1) Relay sync hook reads account-scoped relay settings so local edits enqueue to the outbox. (2) Inference consent starts fail-closed (`checking`/`unavailable`) and refreshes on focus/visibility/consent-changed after settings save. (3) Agent audit IndexedDB v2 migrates legacy plaintext `previousContent`/`nextContent` off disk. (4) Local chat IndexedDB encrypts `content`/`parts` when vault encryption is active and clears on account teardown. (5) Completed local tool outputs persist to the originating thread when the user switches away mid-execution. Permanent regression tests for all five.

@@ -10,6 +10,7 @@ import { vaultSearch } from "@/lib/vault/search";
 import {
   decryptHostedVaultBody,
   encryptHostedVaultBody,
+  resealHostedHeadToV2,
   requireUnlockedForEncryptedRead,
 } from "@/lib/crypto/hosted-vault-transport";
 import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
@@ -22,6 +23,7 @@ import {
   enrichHostedRecentNotes,
   type HostedRecentNoteWire,
 } from "./hosted-recent-notes";
+import { HostedCasVaultStorage } from "./hosted-cas-vault-storage";
 import { VaultFileNotFoundError } from "@/lib/vault/errors";
 import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
 
@@ -33,7 +35,12 @@ export type VaultFileReadResponse = {
   wikilinks: string[];
   wordCount: number;
 };
-export type VaultWriteResponse = { success: true; path: string };
+export type VaultWriteResponse = {
+  success: true;
+  path: string;
+  noteId?: string | null;
+  currentRevisionId?: string | null;
+};
 
 async function hostedList(
   directory: string,
@@ -68,7 +75,11 @@ async function hostedRead(
     }
     throw new Error(message);
   }
-  const payload = (await response.json()) as VaultFileReadResponse & { encrypted?: boolean };
+  const payload = (await response.json()) as VaultFileReadResponse & {
+    encrypted?: boolean;
+    noteId?: string | null;
+    currentRevisionId?: string | null;
+  };
   const session = getVaultKeySession().getUnlocked();
   requireUnlockedForEncryptedRead(payload.content, session);
   const content =
@@ -78,6 +89,10 @@ async function hostedRead(
           userId,
           path: payload.path,
           content: payload.content,
+          ...(payload.noteId ? { noteId: payload.noteId } : {}),
+          ...(payload.currentRevisionId
+            ? { revisionId: payload.currentRevisionId }
+            : {}),
         })
       : payload.content;
   return {
@@ -142,11 +157,12 @@ export async function vaultClientWriteFile(
   if (mode === "hosted") {
     const session = getVaultKeySession();
     let outbound = content;
+    let unlocked = session.getUnlocked();
     if (session.isEncryptionEnabled()) {
-      const unlocked = session.getUnlocked();
       if (!unlocked) {
         throw new Error("Vault encryption is locked");
       }
+      // Placeholder seal (v1) until the server assigns note/revision ids.
       outbound = await encryptHostedVaultBody({
         session: unlocked,
         userId,
@@ -163,7 +179,26 @@ export async function vaultClientWriteFile(
       const data = await response.json().catch(() => ({}));
       throw new Error((data as { error?: string }).error || "Failed to write vault file");
     }
-    return response.json();
+    const result = (await response.json()) as VaultWriteResponse;
+    if (
+      session.isEncryptionEnabled() &&
+      unlocked &&
+      result.noteId &&
+      result.currentRevisionId
+    ) {
+      const cas = new HostedCasVaultStorage(userId);
+      await resealHostedHeadToV2({
+        storage: cas,
+        session: unlocked,
+        userId,
+        path: normalizedPath,
+        plaintext: content,
+        noteId: result.noteId,
+        revisionId: result.currentRevisionId,
+        expectedPlaceholder: outbound,
+      });
+    }
+    return result;
   }
   await getClientVaultStorage().write(userId, normalizedPath, content);
   return { success: true, path: normalizedPath };

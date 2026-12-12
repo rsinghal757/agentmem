@@ -28,6 +28,8 @@ describe("hosted vault transport", () => {
       userId: "u1",
       path: "note.md",
       plaintext: "# Title\n\nSecret paragraph",
+      noteId: "note-1",
+      revisionId: "rev-1",
     });
     expect(outbound.includes("Secret")).toBe(false);
     expect(() =>

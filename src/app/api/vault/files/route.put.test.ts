@@ -31,4 +31,25 @@ describe("PUT /api/vault/files", () => {
     expect(response.status).toBe(200);
     expect(await vault.read(userId, "empty.md")).toBe("");
   });
+
+  test("returns noteId and currentRevisionId for post-write v2 reseal", async () => {
+    const response = await PUT(
+      new Request("http://localhost/api/vault/files", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: "sealed.md", content: "# body" }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      success: boolean;
+      path: string;
+      noteId: string | null;
+      currentRevisionId: string | null;
+    };
+    expect(payload.success).toBe(true);
+    expect(payload.path).toBe("sealed.md");
+    expect(typeof payload.noteId).toBe("string");
+    expect(typeof payload.currentRevisionId).toBe("string");
+  });
 });

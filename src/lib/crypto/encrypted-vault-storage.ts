@@ -196,16 +196,30 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       return revision;
     }
     const { epoch, session } = this.cryptoGuard.begin();
-    const markdown = await decryptNoteContentWithKeyRing({
-      keyRing: session.decryptKeyRing,
-      userId,
-      path: revision.path,
-      envelope: revision.markdown,
-      noteId: revision.noteId,
-      revisionId: revision.revisionId,
-    });
-    this.cryptoGuard.assertEpochUnchanged(epoch);
-    return { ...revision, markdown };
+    try {
+      const markdown = await decryptNoteContentWithKeyRing({
+        keyRing: session.decryptKeyRing,
+        userId,
+        path: revision.path,
+        envelope: revision.markdown,
+        noteId: revision.noteId,
+        revisionId: revision.revisionId,
+      });
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+      return { ...revision, markdown };
+    } catch {
+      // Delete/move copies can temporarily carry a prior head's v2 seal. Decrypt
+      // with the envelope's embedded binding so history remains readable.
+      const markdown = await decryptNoteContentWithKeyRing({
+        keyRing: session.decryptKeyRing,
+        userId,
+        path: revision.path,
+        envelope: revision.markdown,
+        noteId: revision.noteId,
+      });
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+      return { ...revision, markdown };
+    }
   }
 
   /** Decrypt with old path AAD and re-encrypt with new path AAD (note head or revision row). */
@@ -428,18 +442,69 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
         epoch,
       });
       this.cryptoGuard.assertEpochUnchanged(epoch);
-      const sealedRevision = await this.sealPlaintextBlob({
-        userId,
-        path,
-        plaintext: commit.revisionMarkdown,
-        epoch,
-      });
+      // Same plaintext → same placeholder so post-commit v2 reseal CAS matches both rows.
+      const sealedRevision =
+        commit.revisionMarkdown === commit.noteContent
+          ? sealedContent
+          : await this.sealPlaintextBlob({
+              userId,
+              path,
+              plaintext: commit.revisionMarkdown,
+              epoch,
+            });
       const head = await inner.commitMergeRevision(userId, {
         ...commit,
         path,
         noteContent: sealedContent,
         revisionMarkdown: sealedRevision,
       });
+      if (head.currentRevisionId) {
+        if (sealedRevision === sealedContent) {
+          await this.resealCommittedHeadEnvelopeV2({
+            userId,
+            path: head.path,
+            plaintext: commit.noteContent,
+            noteId: head.noteId,
+            expectedRevisionId: head.currentRevisionId,
+            expectedCommittedContent: sealedContent,
+            epoch,
+          });
+        } else {
+          const session = this.cryptoGuard.assertEpochUnchanged(epoch);
+          const noteV2 = await encryptNoteContent({
+            vaultKey: session.vaultKey,
+            keyId: session.keyId,
+            userId,
+            path: head.path,
+            plaintext: commit.noteContent,
+            noteId: head.noteId,
+            revisionId: head.currentRevisionId,
+          });
+          const revisionV2 = await encryptNoteContent({
+            vaultKey: session.vaultKey,
+            keyId: session.keyId,
+            userId,
+            path: head.path,
+            plaintext: commit.revisionMarkdown,
+            noteId: head.noteId,
+            revisionId: head.currentRevisionId,
+          });
+          await compareAndSetRawRevisionMarkdown(
+            this.inner,
+            userId,
+            head.currentRevisionId,
+            sealedRevision,
+            revisionV2,
+          );
+          await compareAndSetRawVaultBlob(
+            this.inner,
+            userId,
+            head.path,
+            sealedContent,
+            noteV2,
+          );
+        }
+      }
       this.announceMutation(userId, [path]);
       await syncVolatileEncryptedSearchDocument(
         this.volatileSearchIndex,
@@ -513,11 +578,64 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
 
   async delete(userId: string, filePath: string): Promise<void> {
     const normalized = normalizeVaultPath(filePath);
-    await this.inner.delete(userId, normalized);
-    if (this.access.encryptionEnabled()) {
-      await removeEncryptedSearchArtifacts(this.volatileSearchIndex, this.inner, userId, normalized);
-      this.announceMutation(userId, [normalized]);
+    if (!this.access.encryptionEnabled()) {
+      await this.inner.delete(userId, normalized);
+      return;
     }
+
+    await withEncryptWriteLifecycle(async () => {
+      const { epoch, session } = this.cryptoGuard.begin();
+      const rawBefore = await this.inner.read(userId, normalized);
+      const headBefore = await this.revisionInner().getNoteHead(userId, normalized);
+      await this.inner.delete(userId, normalized);
+
+      if (
+        rawBefore &&
+        isEncryptedNoteEnvelope(rawBefore) &&
+        headBefore?.noteId
+      ) {
+        const deletedHead = await this.revisionInner().getNoteHeadById(
+          userId,
+          headBefore.noteId,
+        );
+        const deleteRevisionId = deletedHead?.currentRevisionId;
+        if (deleteRevisionId) {
+          const plaintext = await decryptNoteContentWithKeyRing({
+            keyRing: session.decryptKeyRing,
+            userId,
+            path: normalized,
+            envelope: rawBefore,
+            noteId: headBefore.noteId,
+          });
+          this.cryptoGuard.assertEpochUnchanged(epoch);
+          const envelopeV2 = await encryptNoteContent({
+            vaultKey: session.vaultKey,
+            keyId: session.keyId,
+            userId,
+            path: normalized,
+            plaintext,
+            noteId: headBefore.noteId,
+            revisionId: deleteRevisionId,
+          });
+          this.cryptoGuard.assertEpochUnchanged(epoch);
+          await compareAndSetRawRevisionMarkdown(
+            this.inner,
+            userId,
+            deleteRevisionId,
+            rawBefore,
+            envelopeV2,
+          );
+        }
+      }
+
+      await removeEncryptedSearchArtifacts(
+        this.volatileSearchIndex,
+        this.inner,
+        userId,
+        normalized,
+      );
+      this.announceMutation(userId, [normalized]);
+    });
   }
 
   async list(
@@ -622,7 +740,16 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       this.cryptoGuard.assertEpochUnchanged(epoch);
 
       const plaintext = await this.read(userId, to);
-      if (plaintext !== null) {
+      if (plaintext !== null && head.currentRevisionId) {
+        await this.resealCommittedHeadEnvelopeV2({
+          userId,
+          path: to,
+          plaintext,
+          noteId: head.noteId,
+          expectedRevisionId: head.currentRevisionId,
+          expectedCommittedContent: noteContent,
+          epoch,
+        });
         await syncVolatileEncryptedSearchDocument(
           this.volatileSearchIndex,
           this.inner,
