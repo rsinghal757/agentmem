@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUserId } from "@/lib/auth";
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import { getVaultStorage } from "@/lib/vault/storage";
 import { normalizeVaultPath } from "@/lib/vault/paths";
 
@@ -21,6 +22,10 @@ export async function PUT(request: Request) {
     typeof body.nextContent !== "string"
   ) {
     return NextResponse.json({ error: "invalid_body" }, { status: 400 });
+  }
+
+  if (!isEncryptedNoteEnvelope(body.nextContent)) {
+    return NextResponse.json({ error: "encrypted_envelope_required" }, { status: 400 });
   }
 
   const storage = getVaultStorage() as {

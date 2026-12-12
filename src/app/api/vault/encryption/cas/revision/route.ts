@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUserId } from "@/lib/auth";
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import { getVaultStorage } from "@/lib/vault/storage";
 
 /** PUT — atomic compare-and-set on hosted revision ciphertext. */
@@ -20,6 +21,10 @@ export async function PUT(request: Request) {
     typeof body.nextMarkdown !== "string"
   ) {
     return NextResponse.json({ error: "invalid_body" }, { status: 400 });
+  }
+
+  if (!isEncryptedNoteEnvelope(body.nextMarkdown)) {
+    return NextResponse.json({ error: "encrypted_envelope_required" }, { status: 400 });
   }
 
   const storage = getVaultStorage() as {
