@@ -22,6 +22,8 @@ export const ACCOUNT_ISOLATED_STORAGE_KEYS = [
   "0xmem.vault.encryption-enabled",
   "0xmem.vault.wrapped-key-pending",
   "0xmem.vault.rotation-state",
+  "0xmem.inference.byok.v1",
+  "0xmem.inference.mode.v1",
 ] as const;
 
 export type AccountIsolatedStorageKey = (typeof ACCOUNT_ISOLATED_STORAGE_KEYS)[number];

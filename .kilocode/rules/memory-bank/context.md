@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 3 / P2-3 BYOK inference credentials (2026-12-12)
+
+- Branch `cursor/byok-inference-credentials-b28d` targeting `dev`: account-scoped encrypted BYOK credential store (`0xmem.inference.byok.v1` + mode key), Settings UI for OpenAI / Anthropic / OpenRouter / Chutes / OpenAI-compatible custom base URL, per-request pass-through headers on `/api/chat` (never persisted server-side), `InferenceConsentState` + `/api/inference/status` distinguish `hosted` vs `byok`, teardown clears in-memory session, permanent regressions in `src/lib/inference/credentials/byok.test.ts`.
+
 ## Wave 3 / P2-2 Offline full-text search & graph navigation (2026-12-12)
 
 - Branch `cursor/offline-search-graph-0acd` targeting `dev`: local FTS indexes path + headings (search index v2), ranked snippets, sidebar + ⌘K/Ctrl+K command palette wired to `useVaultSearch`; graph extracts markdown links + folder metadata, neighborhood focus/tag/folder/orphan filters, backlinks UI + `/api/vault/backlinks`, offline Connections via `/offline?view=graph`. Permanent regressions in `src/lib/vault/offline-search-graph.test.ts`.

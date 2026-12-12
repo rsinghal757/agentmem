@@ -7,13 +7,36 @@ import {
   hasProviderConsent,
   requiresExplicitConsent,
 } from "@/lib/inference/consent";
+import type { InferenceProvider } from "@/types/inference";
 
 const saveSchema = z.object({
   providerId: z.string().min(1),
   modelId: z.string().min(1),
   consent: z.boolean().optional(),
   localVaultMode: z.boolean().optional(),
+  /** When true, allow selecting providers that are only available via BYOK. */
+  byokMode: z.boolean().optional(),
 });
+
+function syntheticByokProvider(providerId: string, modelId: string): InferenceProvider {
+  return {
+    id: providerId,
+    displayName: providerId,
+    privacyClass: "remote-standard",
+    capabilities: { tools: true, streaming: true },
+    isAvailable: () => true,
+    getProviderPrivacy: () => ({
+      noteContentLeavesDevice: true,
+      retention: "unknown",
+      transportSummary: "User-configured remote inference endpoint (BYOK).",
+    }),
+    getDefaultModelId: () => modelId,
+    listModels: async () => [],
+    createLanguageModel: (): never => {
+      throw new Error("n/a");
+    },
+  };
+}
 
 export async function GET() {
   const userId = await requireUserId();
@@ -27,11 +50,18 @@ export async function GET() {
   const defaultProvider = registry.getProvider(registry.getDefaultProviderId());
 
   const providerId = stored?.providerId ?? registry.getDefaultProviderId();
-  const provider = registry.getProvider(providerId);
-  const modelId =
+  let modelId =
     stored?.modelId && stored.modelId.length > 0
       ? stored.modelId
-      : provider.getDefaultModelId();
+      : defaultProvider.getDefaultModelId();
+  try {
+    const provider = registry.getProvider(providerId);
+    if (!(stored?.modelId && stored.modelId.length > 0)) {
+      modelId = provider.getDefaultModelId();
+    }
+  } catch {
+    // BYOK-only provider ids are fine — keep stored modelId.
+  }
 
   return NextResponse.json({
     providerId,
@@ -53,11 +83,26 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
 
-  const { providerId, modelId, consent, localVaultMode } = body.data;
+  const { providerId, modelId, consent, localVaultMode, byokMode } = body.data;
   const registry = getInferenceRegistry();
-  const provider = registry.getProvider(providerId);
 
-  if (!provider.isAvailable()) {
+  let provider: InferenceProvider;
+  try {
+    provider = registry.getProvider(providerId);
+  } catch {
+    if (!byokMode) {
+      return NextResponse.json(
+        {
+          error: "UNKNOWN_PROVIDER",
+          message: `Unknown provider "${providerId}".`,
+        },
+        { status: 400 },
+      );
+    }
+    provider = syntheticByokProvider(providerId, modelId);
+  }
+
+  if (!byokMode && !provider.isAvailable()) {
     return NextResponse.json(
       {
         error: "PROVIDER_UNAVAILABLE",
@@ -75,6 +120,7 @@ export async function PUT(request: Request) {
     defaultProviderId: registry.getDefaultProviderId(),
     providerId,
     localVaultMode: localVaultMode === true,
+    inferenceMode: byokMode ? "byok" : "hosted",
   });
   if (needsConsent) {
     if (consent === true) {

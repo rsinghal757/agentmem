@@ -17,6 +17,7 @@
     "db:migrate": "bun run src/db/migrate.ts"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "3.0.148",
     "@ai-sdk/openai": "^3.0.33",
     "@ai-sdk/react": "^3.0.101",
     "@clerk/nextjs": "^6.24.0",

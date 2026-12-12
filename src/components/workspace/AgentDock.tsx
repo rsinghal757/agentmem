@@ -332,7 +332,27 @@ function AgentDockChat({
           getInferenceGate: () => inferenceGateRef.current,
           fetchImpl: (async (url, init) => {
             const routingAtStart = { ...mountedRoutingRef.current };
-            const response = await fetch(url, init);
+            let nextInit = init;
+            if (
+              typeof url === "string"
+                ? url.includes("/api/chat")
+                : url instanceof URL
+                  ? url.pathname.includes("/api/chat")
+                  : String((url as Request).url ?? "").includes("/api/chat")
+            ) {
+              const { buildClientByokChatHeaders } = await import(
+                "@/lib/inference/credentials/client"
+              );
+              const byokHeaders = await buildClientByokChatHeaders(
+                routingAtStart.userId,
+              );
+              const headers = new Headers(init?.headers);
+              for (const [key, value] of Object.entries(byokHeaders)) {
+                headers.set(key, value);
+              }
+              nextInit = { ...init, headers };
+            }
+            const response = await fetch(url, nextInit);
             if (
               !shouldApplyMountedChatCallback({
                 sessionActive: sessionActiveRef.current,
@@ -350,7 +370,15 @@ function AgentDockChat({
               setInferenceConsentRef.current({ status: "blocked", gate });
             } else if (response.ok) {
               inferenceGateRef.current = null;
-              setInferenceConsentRef.current({ status: "allowed" });
+              {
+                const { getClientInferenceMode } = await import(
+                  "@/lib/inference/credentials/client"
+                );
+                setInferenceConsentRef.current({
+                  status: "allowed",
+                  inferenceMode: getClientInferenceMode(routingAtStart.userId),
+                });
+              }
             }
             return response;
           }) as typeof fetch,
@@ -784,22 +812,34 @@ function AgentDockChat({
   );
 
   const refreshInferenceConsent = useCallback(async () => {
-    const state = await fetchInferenceConsentState(vaultMode, async (input, init) => {
-      const res = await fetch(input, init);
-      applyMaxAgentStepsFromResponse(res);
-      try {
-        const data = (await res.clone().json()) as {
-          maxAgentStepsPerTurn?: number;
-        };
-        applyMaxAgentStepsFromPayload(data);
-      } catch {
-        // ignore malformed step payload
-      }
-      return res;
-    });
+    const { getClientInferenceMode, clientHasByokConfigured, getClientByokStatus } =
+      await import("@/lib/inference/credentials/client");
+    const inferenceMode = getClientInferenceMode(userId);
+    const byokStatus = getClientByokStatus(userId);
+    const state = await fetchInferenceConsentState(
+      vaultMode,
+      async (input, init) => {
+        const res = await fetch(input, init);
+        applyMaxAgentStepsFromResponse(res);
+        try {
+          const data = (await res.clone().json()) as {
+            maxAgentStepsPerTurn?: number;
+          };
+          applyMaxAgentStepsFromPayload(data);
+        } catch {
+          // ignore malformed step payload
+        }
+        return res;
+      },
+      {
+        inferenceMode,
+        byokConfigured: clientHasByokConfigured(userId),
+        providerId: byokStatus?.providerId,
+      },
+    );
     setInferenceConsent(state);
     inferenceGateRef.current = outboundGateFromConsentState(state);
-  }, [vaultMode]);
+  }, [vaultMode, userId]);
 
   useEffect(() => {
     void refreshInferenceConsent();

@@ -15,6 +15,7 @@ import { stopClientRelaySyncLifecycle } from "@/lib/vault/client/relay-sync-life
 import { invalidateClientVaultStorageForAccountTeardown } from "@/lib/vault/client/local-storage";
 import { chatPersistenceScopeId } from "@/lib/chat/chat-persistence-scope";
 import { getIndexedDbChatStorage } from "@/lib/chat/indexeddb-storage";
+import { clearByokCredentialSessionForAccountTeardown } from "@/lib/inference/credentials/session";
 
 let registered = false;
 
@@ -29,6 +30,7 @@ export function ensureAccountRuntimeTeardownRegistered(): void {
     resetRelaySyncRuntime();
     resetRelayDecryptQuarantine();
     clearNostrSignerForAccountTeardown();
+    clearByokCredentialSessionForAccountTeardown();
     lockVaultKeySessionForAccountTeardown();
     invalidateClientVaultStorageForAccountTeardown();
     const leaving = details.previousUserId;

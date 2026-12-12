@@ -14,6 +14,7 @@ mock.module("@/lib/inference/resolve", () => ({
   resolveInferenceForUser: async () => ({
     providerId: "test",
     modelId: "test-model",
+    inferenceMode: "hosted" as const,
   }),
 }));
 

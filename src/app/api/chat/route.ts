@@ -22,6 +22,11 @@ import { resolveAgentSettingsForChat } from "@/lib/agent/resolve-agent-settings"
 import { getAgentSettingsStorage } from "@/lib/agent/permissions/database-storage";
 import { resolveCoreContextForAgent } from "@/lib/agent/context-disclosure";
 import { validateChatRequestRouting } from "@/lib/agent/agent-chat-routing";
+import {
+  parseByokPassThroughHeaders,
+  parseInferenceModeHeader,
+  redactByokSecretsFromValue,
+} from "@/lib/inference/credentials/headers";
 
 export async function POST(request: Request) {
   const {
@@ -62,6 +67,10 @@ export async function POST(request: Request) {
   }
 
   const localVaultMode = routing.vaultMode === "local";
+  const byokCredentials = parseByokPassThroughHeaders(request.headers);
+  const headerMode = parseInferenceModeHeader(request.headers);
+  const inferenceMode =
+    headerMode === "byok" || byokCredentials != null ? "byok" : "hosted";
 
   const parsedPriorSteps = resolveEffectivePriorAgentSteps(
     messages,
@@ -88,7 +97,12 @@ export async function POST(request: Request) {
       userId,
       getInferenceRegistry(),
       getInferencePreferencesStorage(),
-      { localVaultMode },
+      {
+        localVaultMode,
+        inferenceMode,
+        byokConfigured: byokCredentials != null,
+        byokCredentials,
+      },
     );
 
     const agentSettingsResolved = await resolveAgentSettingsForChat(
@@ -116,23 +130,29 @@ export async function POST(request: Request) {
         permissionPolicy: agentSettingsResolved.policy,
         contextDisclosure: agentSettingsResolved.contextDisclosure,
         localEmbeddingsEnabled: Boolean(localEmbeddingsEnabled),
+        byokCredentials: resolved.byokCredentials ?? null,
       }),
       uiMessages: messages,
       headers: agentMaxStepsResponseHeaders(),
     });
   } catch (error) {
     if (error instanceof InferenceResolveError) {
+      const payload = redactByokSecretsFromValue({
+        error: error.code,
+        message: error.message,
+        providerId: error.providerId,
+        inferenceMode: error.inferenceMode ?? inferenceMode,
+        settingsUrl: "/settings/inference",
+        ...agentMaxStepsResponseFields(),
+      });
       return withAgentMaxStepsHeaders(
-        NextResponse.json(
-          {
-            error: error.code,
-            message: error.message,
-            providerId: error.providerId,
-            settingsUrl: "/settings/inference",
-            ...agentMaxStepsResponseFields(),
-          },
-          { status: error.code === "CONSENT_REQUIRED" ? 403 : 503 },
-        ),
+        NextResponse.json(payload, {
+          status:
+            error.code === "CONSENT_REQUIRED" ||
+            error.code === "BYOK_CREDENTIALS_REQUIRED"
+              ? 403
+              : 503,
+        }),
       );
     }
     throw error;
