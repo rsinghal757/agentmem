@@ -2,6 +2,7 @@ import {
   EncryptedVaultStorage,
   type VaultCryptoAccess,
 } from "@/lib/crypto/encrypted-vault-storage";
+import { accountHasLocalEncryptionBinding } from "@/lib/crypto/offline-encryption-binding";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import type { VaultStorage } from "@/types/vault";
@@ -20,6 +21,8 @@ function liveVaultCryptoAccess(): VaultCryptoAccess {
     encryptionEnabled: () => getVaultKeySession().isEncryptionEnabled(),
     getUnlockedSession: () => getVaultKeySession().getUnlocked(),
     getCryptoEpoch: () => getVaultKeySession().getCryptoEpoch(),
+    accountEncryptionBound: (userId: string) =>
+      accountHasLocalEncryptionBinding(userId),
   };
 }
 

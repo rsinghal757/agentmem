@@ -1,6 +1,7 @@
 /**
  * REPRO / regression: local chat IndexedDB must encrypt content/parts when the
- * vault encryption session is active, and clear on account teardown / sign-out.
+ * vault encryption session is active. Account teardown clears runtime secrets
+ * only — durable chat rows stay under the leaving account's scope.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
@@ -14,6 +15,7 @@ import {
 import { ensureAccountRuntimeTeardownRegistered } from "@/lib/account/account-runtime-teardown";
 import {
   VaultKeySession,
+  getVaultKeySession,
   resetVaultKeySessionForTests,
 } from "@/lib/crypto/vault-session";
 import { setPbkdf2IterationsOverrideForTests } from "@/lib/crypto/constants";
@@ -177,7 +179,7 @@ describe("chat IndexedDB encryption + teardown (#81 follow-up)", () => {
     expect(thread?.preview).toContain(SECRET_PREVIEW_SNIPPET);
   });
 
-  test("regression: account teardown clears local chat IndexedDB for the leaving user", async () => {
+  test("regression: account teardown preserves durable local chat IndexedDB for the leaving user", async () => {
     const scope = chatPersistenceScopeId(userId, "local");
     await storage.upsertMessages(scope, "t-teardown", [
       {
@@ -190,33 +192,31 @@ describe("chat IndexedDB encryption + teardown (#81 follow-up)", () => {
 
     await clearAccountScope({ reason: "sign_out", previousUserId: userId });
 
-    // Default singleton used by teardown should clear production DB name;
-    // also assert the explicit clearScope API used by teardown.
-    const fresh = new IndexedDbChatStorage(indexedDB, dbName);
-    // Teardown clears the registered default store; exercise clearScope API directly
-    // for this isolated DB as the permanent contract.
+    // Durable chats survive logout; clearScope remains available for explicit purge.
+    expect(await storage.listMessages(scope, "t-teardown")).toHaveLength(1);
+    expect(await storage.listThreads(scope)).toHaveLength(1);
+    expect(getVaultKeySession().isUnlocked()).toBe(false);
+
     await storage.clearScope(scope);
-    expect(await fresh.listThreads(scope)).toHaveLength(0);
-    expect(await fresh.listMessages(scope, "t-teardown")).toHaveLength(0);
+    expect(await storage.listMessages(scope, "t-teardown")).toHaveLength(0);
   });
 
-  test("regression: clearScope is registered through account runtime teardown for default chat DB", async () => {
+  test("regression: runtime teardown does not wipe default chat DB on sign-out", async () => {
     const defaultStorage = new IndexedDbChatStorage(
       indexedDB,
       `${CHAT_IDB_NAME}-teardown-${crypto.randomUUID()}`,
     );
     setIndexedDbChatStorage(defaultStorage);
-    // Re-bind so teardown handlers see the active user.
     await bindAccountScope({ userId });
     const scope = chatPersistenceScopeId(userId, "local");
     await defaultStorage.upsertMessages(scope, "t1", [
-      { messageUuid: "x", role: "user", content: "teardown-me" },
+      { messageUuid: "x", role: "user", content: "keep-me" },
     ]);
     expect(await defaultStorage.listMessages(scope, "t1")).toHaveLength(1);
 
     await clearAccountScope({ reason: "sign_out", previousUserId: userId });
 
-    expect(await defaultStorage.listMessages(scope, "t1")).toHaveLength(0);
-    expect(await defaultStorage.listThreads(scope)).toHaveLength(0);
+    expect(await defaultStorage.listMessages(scope, "t1")).toHaveLength(1);
+    expect(await defaultStorage.listThreads(scope)).toHaveLength(1);
   });
 });

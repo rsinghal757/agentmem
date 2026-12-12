@@ -1,6 +1,9 @@
 /**
  * Registers production teardown handlers that clear in-memory account secrets
  * and stop sync when the active account changes or signs out.
+ *
+ * Durable local chats stay on disk under each account's chat persistence scope.
+ * Logout / account switch must clear runtime secrets only — never delete chats.
  */
 
 import { registerAccountTeardown } from "./account-scope";
@@ -13,8 +16,6 @@ import { resetRelayDecryptQuarantine } from "@/lib/nostr/sync/relay-decrypt-quar
 import { cancelScheduledOutboxRetry } from "@/lib/nostr/sync/outbox-retry-scheduler";
 import { stopClientRelaySyncLifecycle } from "@/lib/vault/client/relay-sync-lifecycle";
 import { invalidateClientVaultStorageForAccountTeardown } from "@/lib/vault/client/local-storage";
-import { chatPersistenceScopeId } from "@/lib/chat/chat-persistence-scope";
-import { getIndexedDbChatStorage } from "@/lib/chat/indexeddb-storage";
 import { clearByokCredentialSessionForAccountTeardown } from "@/lib/inference/credentials/session";
 
 let registered = false;
@@ -22,7 +23,7 @@ let registered = false;
 export function ensureAccountRuntimeTeardownRegistered(): void {
   if (registered) return;
   registered = true;
-  registerAccountTeardown(async (details) => {
+  registerAccountTeardown(async () => {
     stopClientRelaySyncLifecycle();
     cancelScheduledOutboxRetry();
     destroyRelayPublishersForAccountTeardown();
@@ -33,15 +34,7 @@ export function ensureAccountRuntimeTeardownRegistered(): void {
     clearByokCredentialSessionForAccountTeardown();
     lockVaultKeySessionForAccountTeardown();
     invalidateClientVaultStorageForAccountTeardown();
-    const leaving = details.previousUserId;
-    if (leaving && typeof globalThis.indexedDB !== "undefined") {
-      try {
-        const chat = getIndexedDbChatStorage();
-        await chat.clearScope(chatPersistenceScopeId(leaving, "local"));
-        await chat.clearScope(chatPersistenceScopeId(leaving, "hosted"));
-      } catch {
-        // Best-effort privacy cleanup; IndexedDB may be unavailable in some tests.
-      }
-    }
+    // Intentionally do NOT clear IndexedDB chat scopes: durable local chats are
+    // account-isolated and must survive logout / account switch.
   });
 }
