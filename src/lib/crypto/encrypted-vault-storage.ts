@@ -69,6 +69,12 @@ export type VaultCryptoAccess = {
   encryptionEnabled: () => boolean;
   getUnlockedSession: () => UnlockedVaultSession | null;
   getCryptoEpoch: () => number;
+  /**
+   * Optional: true when `userId` has a persisted account-scoped encryption
+   * binding (wrap + enabled). Used to fail closed on cold-start / unbound
+   * sessions instead of treating the vault as plaintext.
+   */
+  accountEncryptionBound?: (userId: string) => boolean;
 };
 
 export function buildVaultCryptoAccess(session: VaultKeySession): VaultCryptoAccess {
@@ -325,11 +331,42 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     });
   }
 
+  private assertEncryptionBindingOrUnlocked(userId: string): void {
+    if (this.access.encryptionEnabled() && this.access.getUnlockedSession()) {
+      return;
+    }
+    if (this.access.accountEncryptionBound?.(userId)) {
+      throw new VaultLockedError(
+        "Vault encryption binding is not ready — unlock before vault access",
+      );
+    }
+  }
+
+  /** Fail closed when encryption appears off but the account still has a wrap. */
+  private assertPlaintextFallbackAllowed(userId: string): void {
+    if (this.access.accountEncryptionBound?.(userId)) {
+      throw new VaultLockedError(
+        "Vault encryption binding is not ready — unlock before vault access",
+      );
+    }
+  }
+
   async read(userId: string, filePath: string): Promise<string | null> {
     const raw = await this.inner.read(userId, filePath);
     if (raw == null) return null;
     if (!isEncryptedNoteEnvelope(raw)) {
+      // Prefer fail-closed when an account wrap is bound but the live session
+      // is unbound/locked (cold start). Plaintext accounts stay readable.
+      this.assertEncryptionBindingOrUnlocked(userId);
       return raw;
+    }
+    // Ciphertext always requires an unlocked key session (fail closed when locked
+    // or unbound). Preference may be off after disableEncryption — unlock still
+    // decrypts existing envelopes.
+    if (!this.access.getUnlockedSession()) {
+      throw new VaultLockedError(
+        "Vault encryption binding is not ready — unlock before reading ciphertext",
+      );
     }
     const { epoch, session } = this.cryptoGuard.begin();
     const binding = await this.envelopeBindingForPath(userId, filePath);
@@ -347,6 +384,13 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
 
   async write(userId: string, filePath: string, content: string): Promise<void> {
     if (!this.access.encryptionEnabled()) {
+      this.assertPlaintextFallbackAllowed(userId);
+      const existing = await this.inner.read(userId, filePath);
+      if (existing != null && isEncryptedNoteEnvelope(existing)) {
+        throw new VaultLockedError(
+          "Cannot write plaintext over an encrypted note while unbound/locked",
+        );
+      }
       await this.inner.write(userId, filePath, content);
       return;
     }
@@ -402,6 +446,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       throw new Error("underlying_storage_no_expected_revision_write");
     }
     if (!this.access.encryptionEnabled()) {
+      this.assertPlaintextFallbackAllowed(userId);
       return inner.writeWithExpectedRevision(
         userId,
         filePath,
@@ -467,6 +512,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       throw new Error("underlying_storage_no_expected_revision_delete");
     }
     if (!this.access.encryptionEnabled()) {
+      this.assertPlaintextFallbackAllowed(userId);
       return inner.deleteWithExpectedRevision(
         userId,
         filePath,
@@ -728,6 +774,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
   async delete(userId: string, filePath: string): Promise<void> {
     const normalized = normalizeVaultPath(filePath);
     if (!this.access.encryptionEnabled()) {
+      this.assertPlaintextFallbackAllowed(userId);
       await this.inner.delete(userId, normalized);
       return;
     }
@@ -816,6 +863,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     const to = normalizeVaultPath(toPath);
 
     if (!this.access.encryptionEnabled()) {
+      this.assertPlaintextFallbackAllowed(userId);
       const head = await this.revisionInner().moveNote(userId, from, to);
       return head;
     }
@@ -939,6 +987,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     }
 
     if (!this.access.encryptionEnabled()) {
+      this.assertPlaintextFallbackAllowed(userId);
       const decrypted = await this.decryptRevisionBody(userId, raw);
       if (typeof inner.restoreRevisionSnapshot !== "function") {
         throw new Error("underlying_storage_no_restore_snapshot");

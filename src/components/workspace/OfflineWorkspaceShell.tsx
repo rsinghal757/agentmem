@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { ArrowLeft, CloudOff, Menu } from "lucide-react";
 import { NoteRail } from "@/components/workspace/NoteRail";
 import { OfflineVaultModeProvider } from "@/components/workspace/OfflineVaultModeProvider";
+import { KeylessAccountScopeHost } from "@/components/workspace/KeylessAccountScopeHost";
 import { RelaySyncLifecycleHost } from "@/components/workspace/RelaySyncLifecycleHost";
 import { NoteDocument } from "@/components/vault/NoteDocument";
 import { OfflineGraphView } from "@/components/vault/GraphView";
@@ -19,8 +20,13 @@ import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
 import { useVaultMode } from "@/lib/vault/client/vault-mode-context";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
 import { startAccountlessLocalWorkspace } from "@/lib/account/local-guest-identity";
+import { getActiveAccountUserId } from "@/lib/account/account-scope";
 import { cn } from "@/lib/utils";
 import { VaultUnlockPanel } from "@/components/vault/VaultUnlockPanel";
+import {
+  accountHasLocalEncryptionBinding,
+  resolveOfflineVaultAccessGate,
+} from "@/lib/crypto/offline-encryption-binding";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { useVaultSessionUnlocked } from "@/lib/vault/client/use-vault-session-unlocked";
 import { Button } from "@/components/ui/button";
@@ -51,7 +57,8 @@ function OfflineWorkspaceBody() {
     );
   }
 
-  if (!userId || !readOfflineVaultUserId()) {
+  const rememberedUserId = readOfflineVaultUserId();
+  if (!userId || !rememberedUserId) {
     return (
       <OfflineMessage>
         <span className="mb-3 block">
@@ -73,7 +80,25 @@ function OfflineWorkspaceBody() {
     );
   }
 
-  if (session.isEncryptionEnabled() && !vaultUnlocked) {
+  const encryptionBound = accountHasLocalEncryptionBinding(rememberedUserId);
+  const accessGate = resolveOfflineVaultAccessGate({
+    rememberedUserId,
+    activeUserId: getActiveAccountUserId(),
+    encryptionEnabledOnActiveSession: session.isEncryptionEnabled(),
+    vaultUnlocked,
+    rememberedUserHasEncryptionBinding: encryptionBound,
+  });
+
+  if (accessGate.status === "bind_required") {
+    return (
+      <OfflineMessage>
+        Encrypted local vault is locked until account encryption binding is ready.
+        Re-open the offline workspace once the local scope has rebound.
+      </OfflineMessage>
+    );
+  }
+
+  if (accessGate.status === "unlock_required" || (session.isEncryptionEnabled() && !vaultUnlocked)) {
     return (
       <div className="flex h-full flex-col items-center justify-center px-6 py-10">
         <VaultUnlockPanel
@@ -206,6 +231,8 @@ function OfflineMessage({ children }: { children: React.ReactNode }) {
 export function OfflineWorkspaceShell() {
   return (
     <OfflineVaultModeProvider>
+      {/* Bind remembered offline / guest scope before vault IO (cold start / SW cache). */}
+      <KeylessAccountScopeHost />
       <RelaySyncLifecycleHost />
       <div className="flex h-full w-full flex-col overflow-hidden">
         <header className="flex h-[var(--topbar-height)] shrink-0 items-center gap-2 border-b border-border bg-card px-3">

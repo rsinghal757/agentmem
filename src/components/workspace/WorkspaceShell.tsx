@@ -17,16 +17,21 @@ import { OnboardingHost } from "@/components/onboarding/OnboardingHost";
 import { cn } from "@/lib/utils";
 import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
+import { isLocalGuestUserId } from "@/lib/account/local-guest-identity";
 import { KeylessAccountScopeHost } from "@/components/workspace/KeylessAccountScopeHost";
 
 function ClerkSessionRemember() {
   const { userId, isSignedIn } = useAuth();
   useEffect(() => {
     // Only Clerk sessions overwrite the remembered id. Local guests keep theirs
-    // (AccountScopeHost adopts guest → Clerk on a later sign-in).
-    if (isSignedIn === true && userId) {
-      rememberVaultUserId(userId);
+    // until AccountScopeHost finishes plaintext adopt or consented encrypted adopt.
+    if (isSignedIn !== true || !userId) return;
+    const remembered = readOfflineVaultUserId();
+    if (remembered && remembered !== userId && isLocalGuestUserId(remembered)) {
+      // Defer remember until AccountScopeHost completes (or skips) adoption.
+      return;
     }
+    rememberVaultUserId(userId);
   }, [isSignedIn, userId]);
   return null;
 }
