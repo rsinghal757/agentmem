@@ -159,10 +159,9 @@ export async function pullRevisionEventsFromRelay(
         return { status: "complete", events: collected };
       }
 
-      if (sorted.length < limit) {
-        drainBoundaryAt = null;
-        return { status: "complete", events: collected };
-      }
+      // Do NOT treat sorted.length < limit as complete: relays may hard-cap
+      // responses below the requested page size. Keep paginating with `until`
+      // until a page returns empty (or stall/overflow handling fires).
 
       if (newInPage === 0) {
         if (drainBoundaryAt != null) {

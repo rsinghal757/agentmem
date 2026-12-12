@@ -18,7 +18,12 @@ import {
 import { isPathExcludedByPrefixes } from "./permissions/path-scope";
 import { scrubUntrustedNoteExcerpt } from "./permissions/prompt-injection";
 import type { VaultToolName } from "@/lib/vault/vault-tool-names";
-import { vaultDeleteInputSchema, vaultWriteInputSchema } from "@/lib/vault/vault-tool-schemas";
+import {
+  vaultDeleteInputSchema,
+  vaultLinkInputSchema,
+  vaultWriteInputSchema,
+} from "@/lib/vault/vault-tool-schemas";
+import type { VaultToolExecutorContext } from "@/lib/vault/vault-tool-context";
 
 export class AgentPermissionDeniedError extends Error {
   readonly code = "AGENT_PERMISSION_DENIED" as const;
@@ -38,7 +43,19 @@ export async function runVaultToolWithPermissions(options: {
   disclosure: AgentContextDisclosure;
   approved?: boolean;
   embeddingsEnabled?: boolean;
+  /** Session revision tracking from vault_read (shared across tool calls). */
+  toolContext?: VaultToolExecutorContext;
 }): Promise<unknown> {
+  const toolContext: VaultToolExecutorContext = options.toolContext ?? {
+    embeddingsEnabled: options.embeddingsEnabled === true,
+  };
+  if (options.embeddingsEnabled !== undefined) {
+    toolContext.embeddingsEnabled = options.embeddingsEnabled;
+  }
+  if (!toolContext.knownRevisions) {
+    toolContext.knownRevisions = new Map();
+  }
+
   const existingContent =
     options.toolName === "vault_write"
       ? await readExistingForWrite(options.userId, options.storage, options.input)
@@ -64,11 +81,17 @@ export async function runVaultToolWithPermissions(options: {
         options.userId,
         options.storage,
         (options.input as { path: string }).path,
+        toolContext,
       );
       return sanitizeReadOutput(output, options.disclosure);
     }
     case "vault_write":
-      return executeVaultWrite(options.userId, options.storage, vaultWriteInputSchema.parse(options.input));
+      return executeVaultWrite(
+        options.userId,
+        options.storage,
+        vaultWriteInputSchema.parse(options.input),
+        toolContext,
+      );
     case "vault_search": {
       const searchInput = options.input as {
         query: string;
@@ -87,7 +110,7 @@ export async function runVaultToolWithPermissions(options: {
           ...searchInput,
           limit: overfetchLimit,
         },
-        { embeddingsEnabled: options.embeddingsEnabled === true },
+        toolContext,
       );
       return sanitizeSearchOutput(
         raw,
@@ -108,13 +131,15 @@ export async function runVaultToolWithPermissions(options: {
       return executeVaultLink(
         options.userId,
         options.storage,
-        options.input as { fromPath: string; toPath: string; context: string },
+        vaultLinkInputSchema.parse(options.input),
+        toolContext,
       );
     case "vault_delete":
       return executeVaultDelete(
         options.userId,
         options.storage,
         vaultDeleteInputSchema.parse(options.input),
+        toolContext,
       );
     default: {
       const _exhaustive: never = options.toolName;

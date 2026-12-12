@@ -351,6 +351,197 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     });
   }
 
+  async writeWithExpectedRevision(
+    userId: string,
+    filePath: string,
+    content: string,
+    expectedRevisionId: string | null,
+  ): Promise<"written" | "conflict"> {
+    const db = await this.requireDb();
+    const normalizedPath = normalizeVaultPath(filePath);
+    const now = Date.now();
+    let outcome: "written" | "conflict" = "conflict";
+
+    await db.transaction(async (tx) => {
+      const peek = await peekVaultNoteRows(tx, userId, { paths: [normalizedPath] });
+      if (peek.noteIds.length > 0) {
+        const { byPath } = await acquireVaultMutationLocks(tx, userId, {
+          paths: [normalizedPath],
+        });
+        const existing = byPath.get(normalizedPath);
+        if (existing) {
+          const head = rowToHead(existing);
+          if (head.currentRevisionId !== expectedRevisionId) {
+            outcome = "conflict";
+            return;
+          }
+          const revision = createNoteRevision({
+            noteId: head.noteId,
+            path: normalizedPath,
+            markdown: content,
+            operation: "update",
+            parentRevisionIds: revisionParentIds(head),
+          });
+          const derived = this.searchDerivedColumns(content);
+          const updated = await tx
+            .update(vaultNotes)
+            .set({
+              content,
+              currentRevisionId: revision.revisionId,
+              updatedAt: new Date(),
+              title: derived.title,
+              tags: derived.tags,
+              noteType: derived.noteType,
+              wikilinks: derived.wikilinks,
+              wordCount: derived.wordCount,
+              searchBody: derived.searchBody,
+              embeddingJson: derived.embeddingJson,
+            })
+            .where(eq(vaultNotes.id, existing.id))
+            .returning();
+          if (updated.length > 0) {
+            await this.insertRevisionInTx(tx, userId, revision);
+            outcome = "written";
+          }
+          return;
+        }
+      }
+
+      // Create path: expectedRevisionId must be null (no live head).
+      if (expectedRevisionId !== null) {
+        outcome = "conflict";
+        return;
+      }
+
+      const proposedNoteId = newNoteId();
+      await acquireVaultMutationAdvisoryLocks(tx, userId, {
+        paths: [normalizedPath],
+        noteIds: [proposedNoteId],
+      });
+      await lockVaultNoteRowsForUpdate(tx, userId, {
+        paths: [normalizedPath],
+        noteIds: [proposedNoteId],
+      });
+
+      // Re-check after lock — another writer may have created the note.
+      const locked = await peekVaultNoteRows(tx, userId, { paths: [normalizedPath] });
+      if (locked.noteIds.length > 0) {
+        outcome = "conflict";
+        return;
+      }
+
+      const createDerived = this.searchDerivedColumns(content);
+      const upserted = await tx
+        .insert(vaultNotes)
+        .values({
+          userId,
+          noteId: proposedNoteId,
+          currentRevisionId: null,
+          path: normalizedPath,
+          content,
+          title: createDerived.title,
+          tags: createDerived.tags,
+          noteType: createDerived.noteType,
+          wikilinks: createDerived.wikilinks,
+          wordCount: createDerived.wordCount,
+          searchBody: createDerived.searchBody,
+          embeddingJson: createDerived.embeddingJson,
+          createdAt: new Date(now),
+          updatedAt: new Date(now),
+        })
+        .onConflictDoUpdate({
+          target: [vaultNotes.userId, vaultNotes.path],
+          set: {
+            content,
+            title: createDerived.title,
+            tags: createDerived.tags,
+            noteType: createDerived.noteType,
+            wikilinks: createDerived.wikilinks,
+            wordCount: createDerived.wordCount,
+            searchBody: createDerived.searchBody,
+            embeddingJson: createDerived.embeddingJson,
+            updatedAt: new Date(now),
+          },
+        })
+        .returning();
+
+      const row = upserted[0]!;
+      if (row.currentRevisionId != null && row.currentRevisionId !== expectedRevisionId) {
+        outcome = "conflict";
+        return;
+      }
+      if (row.noteId !== proposedNoteId) {
+        await acquireVaultMutationAdvisoryLocks(tx, userId, { noteIds: [row.noteId] });
+      }
+
+      const revision = revisionAfterPathUpsert({
+        proposedNoteId,
+        winningNoteId: row.noteId,
+        winningCurrentRevisionId: row.currentRevisionId,
+        path: normalizedPath,
+        markdown: content,
+      });
+
+      const headUpdated = await tx
+        .update(vaultNotes)
+        .set({ currentRevisionId: revision.revisionId })
+        .where(
+          and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)),
+        )
+        .returning();
+      if (headUpdated.length > 0) {
+        await this.insertRevisionInTx(tx, userId, revision);
+        outcome = "written";
+      }
+    });
+
+    return outcome;
+  }
+
+  async deleteWithExpectedRevision(
+    userId: string,
+    filePath: string,
+    expectedRevisionId: string | null,
+  ): Promise<"deleted" | "conflict"> {
+    const db = await this.requireDb();
+    const normalizedPath = normalizeVaultPath(filePath);
+    let outcome: "deleted" | "conflict" = "conflict";
+
+    await db.transaction(async (tx) => {
+      const { byPath } = await acquireVaultMutationLocks(tx, userId, {
+        paths: [normalizedPath],
+      });
+      const existing = byPath.get(normalizedPath);
+      if (!existing) {
+        outcome = expectedRevisionId === null ? "deleted" : "conflict";
+        return;
+      }
+      const head = rowToHead(existing);
+      if (head.currentRevisionId !== expectedRevisionId) {
+        outcome = "conflict";
+        return;
+      }
+
+      const revision = createNoteRevision({
+        noteId: head.noteId,
+        path: normalizedPath,
+        markdown: existing.content,
+        operation: "delete",
+        parentRevisionIds: revisionParentIds(head),
+      });
+      const removed = await tx
+        .delete(vaultNotes)
+        .where(eq(vaultNotes.id, existing.id))
+        .returning();
+      if (removed.length > 0) {
+        await this.insertRevisionInTx(tx, userId, revision);
+        outcome = "deleted";
+      }
+    });
+
+    return outcome;
+  }
+
   async moveNote(
     userId: string,
     fromPath: string,

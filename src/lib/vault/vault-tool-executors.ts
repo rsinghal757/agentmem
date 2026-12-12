@@ -46,6 +46,63 @@ function conflictToolResult(
   };
 }
 
+/**
+ * Resolve expectedRevisionId for a mutation against an existing note.
+ * - Explicit input wins
+ * - Else session-tracked revision from vault_read
+ * - Else reject (never silently overwrite / delete)
+ * Creates (no live head) use null.
+ */
+async function resolveExpectedRevisionForMutation(
+  storage: VaultStorage,
+  userId: string,
+  path: string,
+  inputExpected: string | null | undefined,
+  context: VaultToolExecutorContext,
+  options?: { requireExisting?: boolean },
+): Promise<
+  | { ok: true; expectedRevisionId: string | null }
+  | { ok: false; error: string; actualRevisionId: string | null }
+> {
+  if (!isRevisionCapableStorage(storage)) {
+    return { ok: true, expectedRevisionId: inputExpected ?? null };
+  }
+
+  const head = await storage.getNoteHead(userId, path);
+  const noteExists = Boolean(head && !head.deleted);
+  const liveRevisionId = noteExists ? head!.currentRevisionId : null;
+
+  if (inputExpected !== undefined) {
+    return { ok: true, expectedRevisionId: inputExpected };
+  }
+
+  if (!noteExists && !options?.requireExisting) {
+    // Brand-new note create.
+    return { ok: true, expectedRevisionId: null };
+  }
+
+  const tracked = context.knownRevisions?.get(path);
+  if (tracked !== undefined) {
+    return { ok: true, expectedRevisionId: tracked };
+  }
+
+  return {
+    ok: false,
+    error:
+      "expectedRevisionId is required to mutate an existing note (read the note first, or pass the revision id from vault_read)",
+    actualRevisionId: liveRevisionId,
+  };
+}
+
+function rememberRevision(
+  context: VaultToolExecutorContext,
+  path: string,
+  revisionId: string | null,
+): void {
+  if (!context.knownRevisions) return;
+  context.knownRevisions.set(path, revisionId);
+}
+
 export type VaultToolOutput = Awaited<ReturnType<typeof executeVaultTool>>;
 
 export async function executeVaultTool(
@@ -62,11 +119,11 @@ export async function executeVaultTool(
   switch (toolName) {
     case "vault_read": {
       const { path } = vaultReadInputSchema.parse(rawInput);
-      return executeVaultRead(userId, storage, path);
+      return executeVaultRead(userId, storage, path, context);
     }
     case "vault_write": {
       const input = vaultWriteInputSchema.parse(rawInput);
-      return executeVaultWrite(userId, storage, input);
+      return executeVaultWrite(userId, storage, input, context);
     }
     case "vault_search": {
       const input = vaultSearchInputSchema.parse(rawInput);
@@ -78,11 +135,11 @@ export async function executeVaultTool(
     }
     case "vault_link": {
       const input = vaultLinkInputSchema.parse(rawInput);
-      return executeVaultLink(userId, storage, input);
+      return executeVaultLink(userId, storage, input, context);
     }
     case "vault_delete": {
       const input = vaultDeleteInputSchema.parse(rawInput);
-      return executeVaultDelete(userId, storage, input);
+      return executeVaultDelete(userId, storage, input, context);
     }
     default: {
       const _exhaustive: never = toolName;
@@ -105,11 +162,13 @@ export async function executeVaultRead(
   userId: string,
   storage: VaultStorage,
   path: string,
+  context: VaultToolExecutorContext = {},
 ) {
   const normalizedPath = normalizeVaultPath(path);
   try {
     const content = await storage.read(userId, normalizedPath);
     if (isVaultNoteContentMissing(content)) {
+      rememberRevision(context, normalizedPath, null);
       return { found: false as const, path: normalizedPath };
     }
     const metadata = parseFrontmatter(content);
@@ -117,6 +176,8 @@ export async function executeVaultRead(
     const head = isRevisionCapableStorage(storage)
       ? await storage.getNoteHead(userId, normalizedPath)
       : null;
+    const currentRevisionId = head?.currentRevisionId ?? null;
+    rememberRevision(context, normalizedPath, currentRevisionId);
     return {
       found: true as const,
       content,
@@ -124,7 +185,7 @@ export async function executeVaultRead(
       wikilinks,
       path: normalizedPath,
       noteId: head?.noteId ?? null,
-      currentRevisionId: head?.currentRevisionId ?? null,
+      currentRevisionId,
     };
   } catch (error) {
     if (error instanceof VaultServerEncryptedNoteError) {
@@ -147,26 +208,46 @@ export async function executeVaultWrite(
     reason: string;
     expectedRevisionId?: string | null;
   },
+  context: VaultToolExecutorContext = {},
 ) {
   const normalizedPath = normalizeVaultPath(input.path);
   try {
-    if (input.expectedRevisionId !== undefined) {
-      await writeNoteWithExpectedRevision(
-        storage,
-        userId,
-        normalizedPath,
-        input.content,
-        input.expectedRevisionId,
-      );
-    } else {
-      await storage.write(userId, normalizedPath, input.content);
+    const resolved = await resolveExpectedRevisionForMutation(
+      storage,
+      userId,
+      normalizedPath,
+      input.expectedRevisionId,
+      context,
+    );
+    if (!resolved.ok) {
+      return {
+        success: false as const,
+        conflict: true as const,
+        path: normalizedPath,
+        reason: input.reason,
+        persisted: false,
+        error: resolved.error,
+        expectedRevisionId: null,
+        actualRevisionId: resolved.actualRevisionId,
+      };
     }
+
+    await writeNoteWithExpectedRevision(
+      storage,
+      userId,
+      normalizedPath,
+      input.content,
+      resolved.expectedRevisionId,
+    );
+
     const metadata = parseFrontmatter(input.content);
     const wikilinks = extractWikilinks(input.content);
     const words = countWords(input.content);
     const headAfter = isRevisionCapableStorage(storage)
       ? await storage.getNoteHead(userId, normalizedPath)
       : null;
+
+    rememberRevision(context, normalizedPath, headAfter?.currentRevisionId ?? null);
 
     return {
       success: true,
@@ -234,6 +315,7 @@ export async function executeVaultLink(
     context: string;
     expectedRevisionId?: string | null;
   },
+  toolContext: VaultToolExecutorContext = {},
 ) {
   const normalizedFromPath = normalizeVaultPath(input.fromPath);
   const normalizedToPath = normalizeVaultPath(input.toPath);
@@ -254,17 +336,42 @@ export async function executeVaultLink(
       input.context,
     );
 
-    if (input.expectedRevisionId !== undefined) {
-      await writeNoteWithExpectedRevision(
-        storage,
-        userId,
-        normalizedFromPath,
-        updatedContent,
-        input.expectedRevisionId,
-      );
-    } else {
-      await storage.write(userId, normalizedFromPath, updatedContent);
+    const resolved = await resolveExpectedRevisionForMutation(
+      storage,
+      userId,
+      normalizedFromPath,
+      input.expectedRevisionId,
+      toolContext,
+      { requireExisting: true },
+    );
+    if (!resolved.ok) {
+      return {
+        success: false as const,
+        conflict: true as const,
+        fromPath: normalizedFromPath,
+        toPath: normalizedToPath,
+        error: resolved.error,
+        expectedRevisionId: null,
+        actualRevisionId: resolved.actualRevisionId,
+      };
     }
+
+    await writeNoteWithExpectedRevision(
+      storage,
+      userId,
+      normalizedFromPath,
+      updatedContent,
+      resolved.expectedRevisionId,
+    );
+
+    const headAfter = isRevisionCapableStorage(storage)
+      ? await storage.getNoteHead(userId, normalizedFromPath)
+      : null;
+    rememberRevision(
+      toolContext,
+      normalizedFromPath,
+      headAfter?.currentRevisionId ?? null,
+    );
 
     return {
       success: true,
@@ -297,6 +404,7 @@ export async function executeVaultDelete(
     reason: string;
     expectedRevisionId?: string | null;
   },
+  context: VaultToolExecutorContext = {},
 ) {
   const normalizedPath = normalizeVaultPath(input.path);
   const exists = await storage.exists(userId, normalizedPath);
@@ -305,16 +413,33 @@ export async function executeVaultDelete(
   }
 
   try {
-    if (input.expectedRevisionId !== undefined) {
-      await deleteNoteWithExpectedRevision(
-        storage,
-        userId,
-        normalizedPath,
-        input.expectedRevisionId,
-      );
-    } else {
-      await storage.delete(userId, normalizedPath);
+    const resolved = await resolveExpectedRevisionForMutation(
+      storage,
+      userId,
+      normalizedPath,
+      input.expectedRevisionId,
+      context,
+      { requireExisting: true },
+    );
+    if (!resolved.ok) {
+      return {
+        success: false as const,
+        conflict: true as const,
+        path: normalizedPath,
+        reason: input.reason,
+        error: resolved.error,
+        expectedRevisionId: null,
+        actualRevisionId: resolved.actualRevisionId,
+      };
     }
+
+    await deleteNoteWithExpectedRevision(
+      storage,
+      userId,
+      normalizedPath,
+      resolved.expectedRevisionId,
+    );
+    rememberRevision(context, normalizedPath, null);
     return { success: true, path: normalizedPath, reason: input.reason };
   } catch (error) {
     if (error instanceof VaultRevisionConflictError) {

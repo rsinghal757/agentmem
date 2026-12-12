@@ -88,6 +88,29 @@ describe("EncryptedVaultStorage", () => {
     expect(await storage.read(userId, "note.md")).toBe("rotate-me");
   });
 
+  test("Wave2 #86: swapping ciphertext between normal revisions fails decrypt (no broad fallback)", async () => {
+    await session.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
+    await storage.write(userId, "swap.md", "revision-one-body");
+    const head1 = await storage.getNoteHead(userId, "swap.md");
+    const rev1 = head1!.currentRevisionId!;
+    await storage.write(userId, "swap.md", "revision-two-body");
+    const head2 = await storage.getNoteHead(userId, "swap.md");
+    const rev2 = head2!.currentRevisionId!;
+    expect(rev1).not.toBe(rev2);
+
+    const raw1 = await inner.getRevision(userId, rev1);
+    const raw2 = await inner.getRevision(userId, rev2);
+    expect(raw1?.markdown.startsWith("0xmem:enc:")).toBe(true);
+    expect(raw2?.markdown.startsWith("0xmem:enc:")).toBe(true);
+
+    // Tampering server swaps ciphertext blobs between two content revisions.
+    await inner.patchRevisionMarkdown(userId, rev1, raw2!.markdown);
+    await inner.patchRevisionMarkdown(userId, rev2, raw1!.markdown);
+
+    await expect(storage.getRevision(userId, rev1)).rejects.toThrow(/note_decrypt_failed/);
+    await expect(storage.getRevision(userId, rev2)).rejects.toThrow(/note_decrypt_failed/);
+  });
+
   test("mid-rotation crash keeps notes readable and can finish rotation", async () => {
     await session.enableEncryption({ passphrase: "pw", acknowledgedLockout: true });
     await storage.write(userId, "note.md", "still-readable");

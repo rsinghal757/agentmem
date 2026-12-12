@@ -106,6 +106,7 @@ describe("agent audit encryption (P0-2)", () => {
 
   it("raw agent audit IDB contains zero plaintext note Markdown after mutation", async () => {
     await storage.write(userId, "secret.md", SECRET_BEFORE);
+    const head = await storage.getNoteHead(userId, "secret.md");
 
     await executeApprovedLocalVaultTool({
       userId,
@@ -117,6 +118,7 @@ describe("agent audit encryption (P0-2)", () => {
         path: "secret.md",
         content: SECRET_AFTER,
         reason: "encrypted-audit-regression",
+        expectedRevisionId: head?.currentRevisionId ?? null,
       },
       permissionPolicy: {
         ...DEFAULT_AGENT_SETTINGS.policy,
@@ -146,6 +148,7 @@ describe("agent audit encryption (P0-2)", () => {
 
   it("audit resolve + undo work through encrypted storage when unlocked", async () => {
     await storage.write(userId, "secret.md", SECRET_BEFORE);
+    const head = await storage.getNoteHead(userId, "secret.md");
 
     await executeApprovedLocalVaultTool({
       userId,
@@ -157,6 +160,7 @@ describe("agent audit encryption (P0-2)", () => {
         path: "secret.md",
         content: SECRET_AFTER,
         reason: "resolve-when-unlocked",
+        expectedRevisionId: head?.currentRevisionId ?? null,
       },
       permissionPolicy: {
         ...DEFAULT_AGENT_SETTINGS.policy,
@@ -184,6 +188,7 @@ describe("agent audit encryption (P0-2)", () => {
 
   it("audit resolution fails closed when the vault is locked", async () => {
     await storage.write(userId, "secret.md", SECRET_BEFORE);
+    const head = await storage.getNoteHead(userId, "secret.md");
 
     await executeApprovedLocalVaultTool({
       userId,
@@ -195,6 +200,7 @@ describe("agent audit encryption (P0-2)", () => {
         path: "secret.md",
         content: SECRET_AFTER,
         reason: "fail-closed-when-locked",
+        expectedRevisionId: head?.currentRevisionId ?? null,
       },
       permissionPolicy: {
         ...DEFAULT_AGENT_SETTINGS.policy,

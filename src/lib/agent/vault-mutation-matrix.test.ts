@@ -131,15 +131,32 @@ describe("vault mutation permission matrix", () => {
         await scenario.setup(storage);
       }
 
+      let input = scenario.input as Record<string, unknown>;
+      if (scenario.tool === "vault_write" || scenario.tool === "vault_delete") {
+        const pathName = String(input.path ?? "");
+        const head = await storage.getNoteHead(userId, pathName);
+        input = {
+          ...input,
+          expectedRevisionId: head?.currentRevisionId ?? null,
+        };
+      } else if (scenario.tool === "vault_link") {
+        const fromPath = String(input.fromPath ?? "");
+        const head = await storage.getNoteHead(userId, fromPath);
+        input = {
+          ...input,
+          expectedRevisionId: head?.currentRevisionId ?? null,
+        };
+      }
+
       let existing: string | null = null;
       if (scenario.tool === "vault_write") {
-        const path = (scenario.input as { path: string }).path;
+        const path = String(input.path ?? "");
         existing = await storage.read(userId, path);
       }
 
       const decision = evaluateVaultToolPermission(
         scenario.tool,
-        scenario.input,
+        input,
         scenario.policy,
         { approved: scenario.approved, existingContent: existing },
       );
@@ -151,7 +168,7 @@ describe("vault mutation permission matrix", () => {
             toolName: scenario.tool,
             userId,
             storage,
-            input: scenario.input,
+            input,
             policy: scenario.policy,
             disclosure,
             approved: scenario.approved,
@@ -163,14 +180,14 @@ describe("vault mutation permission matrix", () => {
       const pre = await capturePreMutationContent(
         userId,
         scenario.tool,
-        scenario.input,
+        input,
         storage,
       );
       const output = await runVaultToolWithPermissions({
         toolName: scenario.tool,
         userId,
         storage,
-        input: scenario.input,
+        input,
         policy: scenario.policy,
         disclosure,
         approved: scenario.approved,
@@ -178,7 +195,7 @@ describe("vault mutation permission matrix", () => {
       const post = await capturePostMutationContent(
         userId,
         scenario.tool,
-        scenario.input,
+        input,
         output,
         storage,
       );

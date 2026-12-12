@@ -5,6 +5,11 @@ import { getVaultKeySession } from "@/lib/crypto/vault-session";
 
 export const CHAT_ENVELOPE_PREFIX = "0xmem:chat-enc:v1:";
 
+/** Thread-level preview rows use a stable sentinel message uuid in AAD. */
+export const CHAT_THREAD_PREVIEW_MESSAGE_UUID = "thread-preview";
+
+export type ChatEnvelopeField = "content" | "parts" | "preview";
+
 type ChatEnvelopeJson = {
   v: 1;
   alg: "AES-GCM";
@@ -17,7 +22,7 @@ function chatAad(params: {
   scopeId: string;
   threadId: string;
   messageUuid: string;
-  field: "content" | "parts";
+  field: ChatEnvelopeField;
 }): Uint8Array {
   return new TextEncoder().encode(
     `${params.scopeId}\0chat\0${params.threadId}\0${params.messageUuid}\0${params.field}`,
@@ -70,7 +75,7 @@ export async function encryptChatField(params: {
   scopeId: string;
   threadId: string;
   messageUuid: string;
-  field: "content" | "parts";
+  field: ChatEnvelopeField;
 }): Promise<string> {
   const unlocked = getVaultKeySession().getUnlocked();
   if (!unlocked) {
@@ -100,7 +105,7 @@ export async function decryptChatField(params: {
   scopeId: string;
   threadId: string;
   messageUuid: string;
-  field: "content" | "parts";
+  field: ChatEnvelopeField;
 }): Promise<string> {
   const unlocked = getVaultKeySession().getUnlocked();
   if (!unlocked) {
@@ -136,7 +141,7 @@ export async function sealChatFieldForStorage(params: {
   scopeId: string;
   threadId: string;
   messageUuid: string;
-  field: "content" | "parts";
+  field: ChatEnvelopeField;
 }): Promise<string | null> {
   if (params.value == null) {
     return null;
@@ -168,7 +173,7 @@ export async function openChatFieldFromStorage(params: {
   scopeId: string;
   threadId: string;
   messageUuid: string;
-  field: "content" | "parts";
+  field: ChatEnvelopeField;
 }): Promise<string | null> {
   if (params.value == null) {
     return null;

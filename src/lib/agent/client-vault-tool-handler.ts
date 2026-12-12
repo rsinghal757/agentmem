@@ -342,6 +342,9 @@ export function createClientVaultToolOnToolCall({
   onPendingWriteApproval,
   onPendingLocalToolApproval,
 }: ClientVaultToolHandlerOptions): ChatOnToolCallCallback {
+  /** Tracks vault_read revision ids for CAS when the model omits expectedRevisionId. */
+  const knownRevisions = new Map<string, string | null>();
+
   return async ({ toolCall }) => {
     if (toolCall.dynamic) {
       return;
@@ -550,6 +553,7 @@ export function createClientVaultToolOnToolCall({
         disclosure: contextDisclosure,
         approved,
         embeddingsEnabled: retrieval.localEmbeddingsEnabled,
+        toolContext: { knownRevisions },
       });
 
       if (isVaultToolMutation(toolName)) {
@@ -701,6 +705,7 @@ export async function executeApprovedLocalVaultTool(options: {
       policy: options.permissionPolicy,
       disclosure: options.contextDisclosure,
       approved: true,
+      toolContext: { knownRevisions: new Map() },
     });
 
     if (isVaultToolMutation(options.toolName)) {
