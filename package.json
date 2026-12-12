@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "test:e2e:acceptance": "bun run e2e/scripts/run-acceptance.ts",
+    "test:e2e:hardening": "bun run e2e/scripts/run-hardening.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "bun run src/db/migrate.ts",
     "db:rollback:dev": "bun run src/db/rollback-dev.ts"

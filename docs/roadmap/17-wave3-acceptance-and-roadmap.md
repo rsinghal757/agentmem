@@ -1,6 +1,6 @@
 # Wave 3 — Final acceptance & roadmap honesty
 
-**Status:** Implemented + Verified on branch `cursor/wave3-verification-cleanup-a3be` (PR targets `dev`)  
+**Status:** Implemented + Verified — Hardening Pass Items 1–8 on branch targeting `dev`  
 **Date:** 2026-12-12  
 **Canonical 15-step scenario:** [`00-master-plan.md`](./00-master-plan.md) §8 “End-to-end MVP scenario” / checklist in [`09-product-requirements.md`](./09-product-requirements.md)
 
@@ -8,6 +8,11 @@
 
 - Repeatable two-profile, multi-relay Playwright acceptance suite under `e2e/`
   - `bun run test:e2e:acceptance` (starts ≥2 local NIP-01 WebSocket relays, builds/starts Next with `ACCEPTANCE_E2E`, runs `e2e/acceptance/mvp-15-step.e2e.ts`, tears down process groups)
+- Extended production-hardening Playwright suite (Item 8)
+  - `bun run test:e2e:hardening` → `e2e/scripts/run-hardening.ts` + `e2e/acceptance/production-hardening.e2e.ts`
+  - Ordinary `next build` / `next start` **without** `ACCEPTANCE_E2E` and **without** Clerk keys
+  - Real service workers (`serviceWorkers: "allow"`) + encrypted offline cold-start fail-closed / unlock
+  - Process-group teardown with zero orphan listeners on the hardening port
 - Keyless / local-guest path hardening; acceptance mode uses dedicated `acceptance:` user ids (never Clerk `user_*`)
 - Acceptance identity + MockLanguageModelV3 inference stub (`src/lib/acceptance/`)
 - Production guards: acceptance mode hard-disabled when `RAILWAY_ENVIRONMENT` / `RAILWAY_PUBLIC_DOMAIN` / `VERCEL_ENV=production` / real `CLERK_SECRET_KEY` is present
@@ -21,14 +26,52 @@
 - Folder-deny path canonicalization shared with exclusions / vault paths (backslash / `..` bypass closed)
 - Semantic retrieval: local hybrid BM25 + concept expansion offline; remote OpenAI-compatible embeddings when consented BYOK/embedding endpoint is configured (SSRF-validated), with graceful local fallback
 
-## What the E2E suite stubs (honest)
+## Hardening Pass (Items 1–8)
 
-| Surface | Stub / harness |
-|---------|----------------|
-| LLM | In-process `MockLanguageModelV3` via acceptance inference provider — no live OpenRouter/Chutes/OpenAI calls |
-| Relays | Local in-process NIP-01 WebSocket relays (`e2e/harness/start-relays.ts`) — not public relays / NIP-42 |
-| Auth | Keyless local mode + `x-acceptance-user-id: acceptance:…` header when `ACCEPTANCE_E2E=1` and `NEXT_PUBLIC_ACCEPTANCE_E2E=true` (Clerk skipped) |
-| BYOK validate | Settings UI save/persist is exercised; provider probe may be mocked / not hit real Chutes |
+| Item | Scope | Where verified |
+|------|--------|----------------|
+| **1** | Encrypted offline cold-start fail-closed binding | Unit: `offline-encryption-binding.test.ts`; E2E: `test:e2e:hardening` steps 6–7 |
+| **2** | Consent-based encrypted guest adoption | Unit: `encrypted-guest-adoption.test.ts` |
+| **3** | Durable local chats across logout / account switch | Unit: `durable-chat-account-lifecycle.test.ts` (confirmed by hardening step 8) |
+| **4** | Atomic note + revision reads | Unit: `atomic-note-snapshot.test.ts` |
+| **5** | Accountless production (no Clerk 500s) + guest BYOK/settings | Unit: `accountless-production.test.ts`; E2E hardening steps 1, 3, 4 (zero HTTP 500s) |
+| **6** | Relay sync never false-complete under caps | Unit: `relay-revision-query.test.ts`, `relay-sync-completeness.test.ts` |
+| **7** | Hosted V2 encryption dual-CAS atomicity | Unit: `hosted-v2-encryption-atomicity.test.ts`, `cas-routes.test.ts` |
+| **8** | Ordinary production build + real SW + encrypted offline cold-start E2E | `bun run test:e2e:hardening` (8/8) + re-verify `bun run test:e2e:acceptance` (15/15) |
+
+### What Item 8 genuinely exercises
+
+- Ordinary production bake: `NEXT_PUBLIC_ENABLE_LOCAL_VAULT=true`, **no** `ACCEPTANCE_E2E` / `NEXT_PUBLIC_ACCEPTANCE_E2E`, **no** Clerk publishable/secret keys → guest ids are `local-guest:…`
+- Real service worker registration & activation (`navigator.serviceWorker.ready` / active `sw.js`)
+- Guest agent folder permissions + note exclusions persist without Clerk
+- BYOK save + Validate click without app HTTP 500s (live Chutes probe may fail closed in UI; that is expected without real keys)
+- Local vault encryption enable → encrypted note write → lock / offline SW cold-start reload → plaintext **not** exposed → unlock offline → read/edit → reload still fail-closed
+- Clean process-group teardown (no orphan listeners on the hardening port)
+
+### Hardening commands
+
+```bash
+bun run typecheck
+bun run lint
+CI=true bun test
+bunx drizzle-kit check
+# generate must report no schema drift (do not commit empty migrations)
+bunx drizzle-kit generate
+bun run build
+bun run test:e2e:acceptance   # 15/15 + clean teardown
+bun run test:e2e:hardening    # 8/8 + clean teardown
+```
+
+## What the E2E suites stub (honest)
+
+| Surface | 15-step acceptance | Hardening Item 8 |
+|---------|--------------------|------------------|
+| LLM | In-process `MockLanguageModelV3` via acceptance inference | Not exercised (no agent turn) |
+| Relays | Local in-process NIP-01 WebSocket relays | Not started |
+| Auth | `ACCEPTANCE_E2E` + `acceptance:…` headers (Clerk skipped) | Ordinary accountless guest (`local-guest:…`); Clerk keys absent |
+| Service workers | **Blocked** (`serviceWorkers: "block"`) | **Allowed** (real SW register/activate + offline shell) |
+| BYOK validate | Settings save/persist; probe may be mocked | Save + Validate UI; probe hits network and may error without live keys |
+| Encryption / SW cold-start | Not covered | Covered end-to-end |
 
 ## Semantic retrieval — live vs deferred
 
@@ -42,14 +85,16 @@
 
 | Gate | Result | Evidence |
 |------|--------|----------|
-| `bun install --frozen-lockfile` | Pass | local install log under `artifacts/` when captured |
+| `bun install --frozen-lockfile` | Pass | local install |
 | Fresh-DB migrations | Pass | `bun run db:migrate` |
 | Non-destructive rollback + re-upgrade | Pass | `bun run db:rollback:dev` then `bun run db:migrate`; `bunx drizzle-kit check` |
 | `bun run typecheck` | Pass | terminal output for this branch |
 | `bun run lint` | Pass | terminal output for this branch |
-| `CI=true bun test` | Pass | terminal output for this branch (includes new Wave 3 verification regressions) |
+| `CI=true bun test` | Pass | terminal output for this branch |
+| `bunx drizzle-kit check` / `generate` | Pass / no schema drift | terminal output for this branch |
 | `bun run build` | Pass | terminal output for this branch |
 | 15-step two-profile multi-relay E2E | **15 / 15 PASS** | `artifacts/mvp-15-step-acceptance.log.md` + clean process teardown |
+| Production + real SW + encrypted offline cold-start | **8 / 8 PASS** | `artifacts/production-hardening-acceptance.log.md` + clean process teardown |
 
 ### 15-step E2E checklist
 
@@ -69,13 +114,25 @@
 14. Export Markdown ZIP — PASS  
 15. Continue with AI + network offline; read/edit still works — PASS  
 
-## Outstanding
+### Hardening Item 8 checklist
 
-- Merge this PR into `dev`, then a deliberate `main` merge / release cut (not done here)
-- Production deployment / live external relays / Clerk / Stripe smoke (out of scope; not run)
-- Hosted Postgres “upgrade from production `main` dump” was **not** exercised; local additive rollback + re-upgrade and fresh migrate were
+1. Ordinary production load + local vault (no `ACCEPTANCE_E2E`, no Clerk) — PASS  
+2. Real service worker registers and activates — PASS  
+3. Guest settings: agent folder permissions + exclusions (zero 500s) — PASS  
+4. BYOK configuration + validate click (zero HTTP 500s) — PASS  
+5. Enable local vault encryption + save encrypted note — PASS  
+6. Encrypted offline cold-start fail-closed before unlock — PASS  
+7. Unlock offline and read/edit encrypted note — PASS  
+8. Durable chats across logout/account switch covered by PR #96 permanent regressions — PASS  
+
+## Outstanding / remaining limitations (honest)
+
+- **No `main` merge** and **no production deployment** from this hardening pass
+- **No live Clerk / Stripe / public-relay** smoke
+- Hosted Postgres “upgrade from production `main` dump” was **not** exercised
 - Long-lived external relay / NIP-42 auth against public relays remains a follow-up ops concern
-- In-browser neural embedding weights remain deferred (see table above)
+- In-browser neural / WebGPU embedding model weights remain deferred (see table above)
+- Hardening BYOK “Validate key” may fail against the real provider without live credentials; the gate asserts **no app HTTP 500s** and a handled UI outcome
 
 ## Bugs fixed in Wave 3 verification cleanup
 

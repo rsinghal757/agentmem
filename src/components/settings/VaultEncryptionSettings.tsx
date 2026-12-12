@@ -286,7 +286,11 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
               onChange={(e) => setConfirmPassphrase(e.target.value)}
               autoComplete="new-password"
             />
-            <Button disabled={busy} onClick={() => void handleEnable()}>
+            <Button
+              disabled={busy}
+              onClick={() => void handleEnable()}
+              data-testid="enable-vault-encryption"
+            >
               Enable encryption
             </Button>
             <div className="rounded-md border p-3 space-y-2">
@@ -332,7 +336,11 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
               />
             ) : (
               <>
-                <Button variant="outline" onClick={handleLock}>
+                <Button
+                  variant="outline"
+                  onClick={handleLock}
+                  data-testid="lock-vault-session"
+                >
                   Lock session
                 </Button>
                 <div className="rounded-md border p-3 space-y-2">

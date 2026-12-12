@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Hardening PR C / Item 8 (2026-12-12)
+
+- Branch `cursor/production-hardening-acceptance-a334` targeting `dev` (from `d8d6e4c` with #96+#97): extended Playwright suite `e2e/acceptance/production-hardening.e2e.ts` + `bun run test:e2e:hardening` runs ordinary production build/start **without** `ACCEPTANCE_E2E`/Clerk, allows real service workers, asserts guest settings + BYOK with zero HTTP 500s, encrypted offline cold-start fail-closed then unlock/edit offline, confirms durable-chat coverage from #96, clean port teardown. Roadmap `docs/roadmap/17-wave3-acceptance-and-roadmap.md` records Items 1–8 + honest remaining limitations. Minimal `data-testid`s on vault unlock/enable/lock + offline bind-required.
+
 ## Hardening: atomic reads, accountless prod, sync caps, V2 enc (2026-12-12)
 
 - Branch `cursor/hardening-atomic-reads-accountless-sync-enc-6fa9` targeting `dev` (from `cd71b5a`, rebased onto #96): (4) `readNoteSnapshot` / `readVaultNoteSnapshot` — IndexedDB single readonly txn + Postgres single SELECT; wired through files POST, vault client, agent `executeVaultRead`, decorators. (5) Accountless production without Clerk keys — `AccountlessIdentityProvider`, guarded Clerk `auth()`, guest header + BYOK local consent synthesis; regressions in `accountless-production.test.ts`. (6) Relay sync never reports complete under REQ hard-caps / same-ts / max-pages — explicit `truncated` on page outcomes + `seenTruncatedPage` drain; incompleteness surfaced. (7) Hosted V2 encryption dual CAS (`compareAndSetNoteAndRevision` + `/api/vault/encryption/cas/head`) with validated conditional updates / typed conflict; `hosted-v2-encryption-atomicity.test.ts`.
