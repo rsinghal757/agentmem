@@ -22,6 +22,8 @@ import {
   enrichHostedRecentNotes,
   type HostedRecentNoteWire,
 } from "./hosted-recent-notes";
+import { VaultFileNotFoundError } from "@/lib/vault/errors";
+import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
 
 export type VaultFileListResponse = { files: string[]; count: number };
 export type VaultFileReadResponse = {
@@ -60,7 +62,11 @@ async function hostedRead(
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error((data as { error?: string }).error || "Failed to read vault file");
+    const message = (data as { error?: string }).error || "Failed to read vault file";
+    if (response.status === 404) {
+      throw new VaultFileNotFoundError(normalizeVaultPath(path));
+    }
+    throw new Error(message);
   }
   const payload = (await response.json()) as VaultFileReadResponse & { encrypted?: boolean };
   const session = getVaultKeySession().getUnlocked();
@@ -90,8 +96,8 @@ async function localRead(
   const normalizedPath = normalizeVaultPath(path);
   const storage = getClientVaultStorage();
   const content = await storage.read(userId, normalizedPath);
-  if (!content) {
-    throw new Error("File not found");
+  if (isVaultNoteContentMissing(content)) {
+    throw new VaultFileNotFoundError(normalizedPath);
   }
   return {
     path: normalizedPath,

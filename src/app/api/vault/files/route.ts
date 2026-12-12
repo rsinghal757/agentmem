@@ -4,6 +4,7 @@ import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import { hostedVaultReadMetadata } from "@/lib/vault/server/encryption-policy";
 import { requireUserId } from "@/lib/auth";
 import { normalizeVaultPath } from "@/lib/vault/paths";
+import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
 
 /** GET /api/vault/files?path=&recursive=false — List vault files */
 export async function GET(request: Request) {
@@ -45,7 +46,7 @@ export async function POST(request: Request) {
 
   try {
     const content = await getVaultStorage().read(userId, normalizedPath);
-    if (!content) {
+    if (isVaultNoteContentMissing(content)) {
       return NextResponse.json({ error: "File not found" }, { status: 404 });
     }
 

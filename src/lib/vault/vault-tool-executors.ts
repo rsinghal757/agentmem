@@ -21,6 +21,7 @@ import {
   type VaultToolName,
 } from "./vault-tool-names";
 import type { VaultToolExecutorContext } from "./vault-tool-context";
+import { isVaultNoteContentMissing } from "./retrieval/vault-note-content";
 
 export type VaultToolOutput = Awaited<ReturnType<typeof executeVaultTool>>;
 
@@ -85,7 +86,7 @@ export async function executeVaultRead(
   const normalizedPath = normalizeVaultPath(path);
   try {
     const content = await storage.read(userId, normalizedPath);
-    if (!content) {
+    if (isVaultNoteContentMissing(content)) {
       return { found: false as const, path: normalizedPath };
     }
     const metadata = parseFrontmatter(content);
@@ -179,7 +180,7 @@ export async function executeVaultLink(
   const normalizedToPath = normalizeVaultPath(input.toPath);
   try {
     const content = await storage.read(userId, normalizedFromPath);
-    if (!content) {
+    if (isVaultNoteContentMissing(content)) {
       return {
         success: false,
         error: `Note not found: ${normalizedFromPath}`,

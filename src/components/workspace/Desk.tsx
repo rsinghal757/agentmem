@@ -10,6 +10,7 @@ import { useVaultClient } from "@/hooks/useVaultClient";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getTodayDate } from "@/lib/utils";
+import { VaultFileNotFoundError } from "@/lib/vault/errors";
 
 function relativeTime(value: string | null) {
   if (!value) return "just now";
@@ -56,7 +57,13 @@ export function Desk() {
     try {
       try {
         await readFile(journalPath);
-      } catch {
+      } catch (error) {
+        // Only seed a template when the journal is missing — an existing empty
+        // note ("") must not be overwritten, and transient read errors must not
+        // clobber content.
+        if (!(error instanceof VaultFileNotFoundError)) {
+          throw error;
+        }
         await writeFile(
           journalPath,
           `---\ntitle: ${today}\ntype: daily\ntags: []\n---\n\n# ${readableDate}\n\n`,

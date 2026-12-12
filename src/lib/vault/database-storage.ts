@@ -834,7 +834,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
 
     let plaintextRevisions = 0;
     for (const row of revisionRows) {
-      if (row.content && !isEncryptedNoteEnvelope(row.content)) {
+      if (!isEncryptedNoteEnvelope(row.content)) {
         plaintextRevisions += 1;
       }
     }

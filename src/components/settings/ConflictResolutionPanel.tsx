@@ -154,7 +154,7 @@ export function ConflictResolutionPanel({ filterNoteId, onResolved }: ConflictRe
               <Button
                 type="button"
                 size="sm"
-                disabled={busy || locked || !(mergeDraft[key] ?? "").trim()}
+                disabled={busy || locked || mergeDraft[key] === undefined}
                 onClick={() => {
                   setBusy(true);
                   void resolveClientBranchConflict({

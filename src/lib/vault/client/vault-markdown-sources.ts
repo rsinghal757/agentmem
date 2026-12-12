@@ -1,5 +1,6 @@
 import type { VaultStorage } from "@/types/vault";
 import { VaultLockedError } from "@/lib/crypto/vault-session";
+import { VaultFileNotFoundError } from "@/lib/vault/errors";
 import type { VaultMarkdownSource } from "./vault-markdown-source";
 import { vaultClientReadFile } from "./vault-client";
 import { getClientVaultStorage } from "./local-storage";
@@ -38,7 +39,7 @@ export function createHostedVaultMarkdownSource(userId: string): VaultMarkdownSo
         if (error instanceof VaultLockedError) {
           throw new Error("Unlock vault encryption to export or import hosted notes");
         }
-        if (error instanceof Error && error.message === "File not found") {
+        if (error instanceof VaultFileNotFoundError) {
           return null;
         }
         throw error;

@@ -566,7 +566,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       const { epoch } = this.cryptoGuard.begin();
       const rawAtSource = await inner.read(userId, from);
       this.cryptoGuard.assertEpochUnchanged(epoch);
-      if (!rawAtSource) {
+      if (rawAtSource == null) {
         throw new Error(`Cannot move missing note: ${from}`);
       }
 
@@ -622,7 +622,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       this.cryptoGuard.assertEpochUnchanged(epoch);
 
       const plaintext = await this.read(userId, to);
-      if (plaintext) {
+      if (plaintext !== null) {
         await syncVolatileEncryptedSearchDocument(
           this.volatileSearchIndex,
           this.inner,

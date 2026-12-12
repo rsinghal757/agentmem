@@ -87,7 +87,7 @@ async function fulltextSearch(
       if (error instanceof VaultServerEncryptedNoteError) continue;
       throw error;
     }
-    if (!content || isEncryptedNoteEnvelope(content)) continue;
+    if (content === null || isEncryptedNoteEnvelope(content)) continue;
 
     const frontmatter = parseFrontmatter(content);
     const body = extractBody(content);
