@@ -85,6 +85,7 @@ describe("vault_list at vault root filters to permitted folders", () => {
         requireApprovalForWriteOnExisting: true,
         substantialNoteWordThreshold: 5,
         requireApprovalForLink: true,
+        folderPermissions: [],
       },
       disclosure: DEFAULT_AGENT_CONTEXT_DISCLOSURE,
       approved: false,

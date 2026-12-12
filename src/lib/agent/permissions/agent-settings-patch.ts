@@ -18,6 +18,11 @@ const agentReadScopePatchSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+const agentFolderPermissionRulePatchSchema = z.object({
+  path: z.string().min(1).max(512),
+  level: z.enum(["read-write", "read-only", "ask", "deny"]),
+});
+
 export const agentPermissionPolicyPatchSchema = z.object({
   readScope: agentReadScopePatchSchema.optional(),
   allowCreate: z.boolean().optional(),
@@ -28,6 +33,7 @@ export const agentPermissionPolicyPatchSchema = z.object({
   requireApprovalForWriteOnExisting: z.boolean().optional(),
   substantialNoteWordThreshold: z.number().int().min(1).max(10_000).optional(),
   requireApprovalForLink: z.boolean().optional(),
+  folderPermissions: z.array(agentFolderPermissionRulePatchSchema).max(128).optional(),
 });
 
 export const agentContextDisclosurePatchSchema = z.object({

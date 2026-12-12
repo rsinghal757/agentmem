@@ -23,6 +23,7 @@ const scopedPolicy: AgentPermissionPolicy = {
   requireApprovalForWriteOnExisting: false,
   substantialNoteWordThreshold: 80,
   requireApprovalForLink: false,
+  folderPermissions: [],
 };
 
 const disclosure = {

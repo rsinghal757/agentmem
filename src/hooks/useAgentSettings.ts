@@ -65,7 +65,10 @@ export function useAgentSettings(userId: string | null) {
     };
 
     const onStorage = (event: StorageEvent) => {
-      if (event.key?.startsWith("agentmem:agent-settings:")) {
+      if (
+        event.key?.startsWith("agentmem:agent-settings:") ||
+        event.key?.startsWith("0xmem.agent.settings.v1")
+      ) {
         refresh();
       }
     };

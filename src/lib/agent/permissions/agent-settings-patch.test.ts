@@ -17,6 +17,7 @@ const restrictiveSettings: AgentSettings = {
     requireApprovalForWriteOnExisting: true,
     substantialNoteWordThreshold: 120,
     requireApprovalForLink: true,
+    folderPermissions: [],
   },
   contextDisclosure: {
     includeCoreMemory: false,

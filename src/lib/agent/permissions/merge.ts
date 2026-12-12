@@ -13,6 +13,7 @@ import {
   DEFAULT_AGENT_PERMISSION_POLICY,
   DEFAULT_AGENT_SETTINGS,
 } from "./defaults";
+import { mergeFolderPermissionRules } from "./folder-permissions";
 import {
   canonicalFolderPrefix,
   foldersHierarchicallyOverlap,
@@ -76,6 +77,10 @@ export function mergeAuthoritativeAgentPolicy(
     ),
     requireApprovalForLink:
       authoritative.requireApprovalForLink || proposed.requireApprovalForLink,
+    folderPermissions: mergeFolderPermissionRules(
+      authoritative.folderPermissions ?? [],
+      proposed.folderPermissions ?? [],
+    ),
   };
 }
 

@@ -1,45 +1,42 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
+  bindAccountScope,
+  resetAccountScopeForTests,
+  setAccountScopeStorageForTests,
+} from "@/lib/account/account-scope";
+import { ensureAccountRuntimeTeardownRegistered } from "@/lib/account/account-runtime-teardown";
+import {
   readClientAgentSettings,
   writeClientAgentSettings,
 } from "./client-storage";
 import { resolveLiveAgentSettings } from "./agent-settings-live";
 import { DEFAULT_AGENT_SETTINGS } from "./defaults";
 
+function memoryStorage() {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => void map.set(k, v),
+    removeItem: (k: string) => void map.delete(k),
+  };
+}
+
 describe("resolveLiveAgentSettings", () => {
-  const originalWindow = globalThis.window;
-
-  beforeEach(() => {
-    const store = new Map<string, string>();
-    const mockStorage = {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        store.set(key, value);
-      },
-      removeItem: (key: string) => {
-        store.delete(key);
-      },
-      clear: () => store.clear(),
-    };
-    Object.defineProperty(globalThis, "window", {
-      configurable: true,
-      value: {
-        localStorage: mockStorage,
-        dispatchEvent: () => true,
-      },
-    });
-    mockStorage.clear();
+  beforeEach(async () => {
+    ensureAccountRuntimeTeardownRegistered();
+    await resetAccountScopeForTests();
+    setAccountScopeStorageForTests(memoryStorage());
   });
 
-  afterEach(() => {
-    Object.defineProperty(globalThis, "window", {
-      configurable: true,
-      value: originalWindow,
-    });
+  afterEach(async () => {
+    await resetAccountScopeForTests();
+    setAccountScopeStorageForTests(null);
   });
 
-  it("reads local storage on each call in local mode", () => {
+  it("reads local storage on each call in local mode", async () => {
     const userId = "live-settings-user";
+    await bindAccountScope({ userId });
+
     writeClientAgentSettings(userId, {
       ...DEFAULT_AGENT_SETTINGS,
       policy: {

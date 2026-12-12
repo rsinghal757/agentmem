@@ -1,4 +1,8 @@
-import type { AgentContextDisclosure, AgentPermissionPolicy } from "@/types/agent-permissions";
+import type {
+  AgentContextDisclosure,
+  AgentPermissionDenialCode,
+  AgentPermissionPolicy,
+} from "@/types/agent-permissions";
 import type { VaultStorage } from "@/types/vault";
 import {
   executeVaultDelete,
@@ -27,10 +31,15 @@ import type { VaultToolExecutorContext } from "@/lib/vault/vault-tool-context";
 
 export class AgentPermissionDeniedError extends Error {
   readonly code = "AGENT_PERMISSION_DENIED" as const;
+  readonly denialCode: AgentPermissionDenialCode;
 
-  constructor(message: string) {
+  constructor(
+    message: string,
+    denialCode: AgentPermissionDenialCode = "UNKNOWN",
+  ) {
     super(message);
     this.name = "AgentPermissionDeniedError";
+    this.denialCode = denialCode;
   }
 }
 
@@ -65,14 +74,21 @@ export async function runVaultToolWithPermissions(options: {
     options.toolName,
     options.input,
     options.policy,
-    { existingContent, approved: options.approved === true },
+    {
+      existingContent,
+      approved: options.approved === true,
+      disclosure: options.disclosure,
+    },
   );
 
   if (decision.action === "deny") {
-    throw new AgentPermissionDeniedError(decision.reason);
+    throw new AgentPermissionDeniedError(decision.reason, decision.denialCode);
   }
   if (decision.action === "require_approval" && options.approved !== true) {
-    throw new AgentPermissionDeniedError(decision.reason);
+    throw new AgentPermissionDeniedError(
+      decision.reason,
+      decision.denialCode,
+    );
   }
 
   switch (options.toolName) {

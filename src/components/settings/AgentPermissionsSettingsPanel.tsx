@@ -1,14 +1,33 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { AgentSettings } from "@/types/agent-permissions";
+import type {
+  AgentFolderPermissionLevel,
+  AgentFolderPermissionRule,
+  AgentSettings,
+} from "@/types/agent-permissions";
 import { DEFAULT_AGENT_SETTINGS } from "@/lib/agent/permissions/defaults";
-import { readClientAgentSettings, writeClientAgentSettings } from "@/lib/agent/permissions/client-storage";
+import {
+  readClientAgentSettings,
+  writeClientAgentSettings,
+} from "@/lib/agent/permissions/client-storage";
 import { notifyAgentSettingsChanged } from "@/lib/agent/permissions/agent-settings-events";
 import { agentSettingsSwrKey } from "@/hooks/useAgentSettings";
 import { mutate } from "swr";
 import { useVaultMode } from "@/components/workspace/VaultModeProvider";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+
+const FOLDER_LEVELS: { value: AgentFolderPermissionLevel; label: string }[] = [
+  { value: "read-write", label: "Read & write" },
+  { value: "read-only", label: "Read only" },
+  { value: "ask", label: "Ask before changes" },
+  { value: "deny", label: "No access" },
+];
+
+function normalizeRulePath(path: string): string {
+  return path.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+}
 
 export function AgentPermissionsSettingsPanel() {
   const { mode: vaultMode, userId } = useVaultMode();
@@ -18,6 +37,10 @@ export function AgentPermissionsSettingsPanel() {
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">(
     "idle",
   );
+  const [folderPathDraft, setFolderPathDraft] = useState("");
+  const [folderLevelDraft, setFolderLevelDraft] =
+    useState<AgentFolderPermissionLevel>("read-only");
+  const [exclusionDraft, setExclusionDraft] = useState("");
 
   const load = useCallback(async () => {
     if (userId && vaultMode === "local") {
@@ -64,6 +87,65 @@ export function AgentPermissionsSettingsPanel() {
   }
 
   const { policy, contextDisclosure } = settings;
+  const folderPermissions = policy.folderPermissions ?? [];
+  const exclusions = contextDisclosure.excludedPathPrefixes ?? [];
+
+  function upsertFolderRule(rule: AgentFolderPermissionRule) {
+    const path = normalizeRulePath(rule.path);
+    if (!path) return;
+    const nextRules = [
+      ...folderPermissions.filter(
+        (existing) => normalizeRulePath(existing.path) !== path,
+      ),
+      { path, level: rule.level },
+    ].sort((a, b) => a.path.localeCompare(b.path));
+    void save({
+      ...settings,
+      policy: { ...policy, folderPermissions: nextRules },
+    });
+    setFolderPathDraft("");
+    setFolderLevelDraft("read-only");
+  }
+
+  function removeFolderRule(path: string) {
+    const normalized = normalizeRulePath(path);
+    void save({
+      ...settings,
+      policy: {
+        ...policy,
+        folderPermissions: folderPermissions.filter(
+          (rule) => normalizeRulePath(rule.path) !== normalized,
+        ),
+      },
+    });
+  }
+
+  function addExclusion(raw: string) {
+    const path = raw.trim().replace(/^\/+/, "");
+    if (!path) return;
+    if (exclusions.includes(path)) {
+      setExclusionDraft("");
+      return;
+    }
+    void save({
+      ...settings,
+      contextDisclosure: {
+        ...contextDisclosure,
+        excludedPathPrefixes: [...exclusions, path],
+      },
+    });
+    setExclusionDraft("");
+  }
+
+  function removeExclusion(path: string) {
+    void save({
+      ...settings,
+      contextDisclosure: {
+        ...contextDisclosure,
+        excludedPathPrefixes: exclusions.filter((entry) => entry !== path),
+      },
+    });
+  }
 
   return (
     <div className="space-y-6 text-[13px]">
@@ -143,6 +225,170 @@ export function AgentPermissionsSettingsPanel() {
           Require approval before overwriting substantial notes (
           {policy.substantialNoteWordThreshold}+ words)
         </label>
+      </section>
+
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-[15px] font-medium text-[var(--text-strong)]">
+            Folder permissions
+          </h2>
+          <p className="mt-1 text-[12px] text-[var(--text-faint)]">
+            Most-specific folder path wins. Use this to keep private areas
+            read-only, approval-gated, or fully blocked for the agent.
+          </p>
+        </div>
+
+        {folderPermissions.length === 0 ? (
+          <p className="text-[12px] text-[var(--text-faint)]">
+            No folder rules yet. The agent follows the global vault access
+            settings above.
+          </p>
+        ) : (
+          <ul className="space-y-2">
+            {folderPermissions.map((rule) => (
+              <li
+                key={rule.path}
+                className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] pb-2"
+              >
+                <code className="min-w-[10rem] flex-1 text-[12px]">{rule.path}</code>
+                <select
+                  className="rounded border border-[var(--border-subtle)] bg-transparent px-2 py-1 text-[12px]"
+                  value={rule.level}
+                  onChange={(e) =>
+                    upsertFolderRule({
+                      path: rule.path,
+                      level: e.target.value as AgentFolderPermissionLevel,
+                    })
+                  }
+                  aria-label={`Permission level for ${rule.path}`}
+                >
+                  {FOLDER_LEVELS.map((level) => (
+                    <option key={level.value} value={level.value}>
+                      {level.label}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => removeFolderRule(rule.path)}
+                >
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="min-w-[12rem] flex-1 space-y-1">
+            <span className="text-[12px] text-[var(--text-faint)]">Folder path</span>
+            <Input
+              value={folderPathDraft}
+              onChange={(e) => setFolderPathDraft(e.target.value)}
+              placeholder="e.g. private/hr"
+              aria-label="Folder path for agent permission"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[12px] text-[var(--text-faint)]">Level</span>
+            <select
+              className="block rounded border border-[var(--border-subtle)] bg-transparent px-2 py-2 text-[12px]"
+              value={folderLevelDraft}
+              onChange={(e) =>
+                setFolderLevelDraft(e.target.value as AgentFolderPermissionLevel)
+              }
+              aria-label="Folder permission level"
+            >
+              {FOLDER_LEVELS.map((level) => (
+                <option key={level.value} value={level.value}>
+                  {level.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() =>
+              upsertFolderRule({
+                path: folderPathDraft,
+                level: folderLevelDraft,
+              })
+            }
+            disabled={normalizeRulePath(folderPathDraft).length === 0}
+          >
+            Add folder rule
+          </Button>
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-[15px] font-medium text-[var(--text-strong)]">
+            Note exclusions
+          </h2>
+          <p className="mt-1 text-[12px] text-[var(--text-faint)]">
+            Excluded notes and folders are never read, searched, listed, indexed
+            into agent context, or changed. Paths, folder prefixes, and simple
+            globs like <code className="text-[11px]">**/private/**</code> are
+            supported.
+          </p>
+        </div>
+
+        {exclusions.length === 0 ? (
+          <p className="text-[12px] text-[var(--text-faint)]">
+            No exclusions configured.
+          </p>
+        ) : (
+          <ul className="space-y-2">
+            {exclusions.map((path) => (
+              <li
+                key={path}
+                className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-2"
+              >
+                <code className="flex-1 text-[12px]">{path}</code>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => removeExclusion(path)}
+                >
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="min-w-[12rem] flex-1 space-y-1">
+            <span className="text-[12px] text-[var(--text-faint)]">
+              Path or pattern
+            </span>
+            <Input
+              value={exclusionDraft}
+              onChange={(e) => setExclusionDraft(e.target.value)}
+              placeholder="e.g. secrets/ or **/private/**"
+              aria-label="Excluded note path or pattern"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addExclusion(exclusionDraft);
+                }
+              }}
+            />
+          </label>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => addExclusion(exclusionDraft)}
+            disabled={exclusionDraft.trim().length === 0}
+          >
+            Add exclusion
+          </Button>
+        </div>
       </section>
 
       <section className="space-y-3">

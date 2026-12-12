@@ -216,9 +216,15 @@ function permissionErrorResult(error: unknown): {
   success: false;
   error: string;
   code?: string;
+  denialCode?: string;
 } {
   if (error instanceof AgentPermissionDeniedError) {
-    return { success: false, error: error.message, code: error.code };
+    return {
+      success: false,
+      error: error.message,
+      code: error.code,
+      denialCode: error.denialCode,
+    };
   }
   return {
     success: false,

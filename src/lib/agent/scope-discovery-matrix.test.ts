@@ -30,6 +30,7 @@ function policyForScope(readScope: AgentReadScope): AgentPermissionPolicy {
     requireApprovalForWriteOnExisting: false,
     substantialNoteWordThreshold: 5,
     requireApprovalForLink: false,
+    folderPermissions: [],
   };
 }
 

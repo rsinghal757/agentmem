@@ -10,10 +10,15 @@ export {
   DEFAULT_AGENT_SETTINGS,
 } from "./defaults";
 export {
+  isPathExcluded,
   isPathExcludedByPrefixes,
   isPathWithinReadScope,
   listDirectoryWithinReadScope,
 } from "./path-scope";
+export {
+  mergeFolderPermissionRules,
+  resolveFolderPermissionLevel,
+} from "./folder-permissions";
 export {
   mergeAuthoritativeAgentPolicy,
   mergeAuthoritativeContextDisclosure,
