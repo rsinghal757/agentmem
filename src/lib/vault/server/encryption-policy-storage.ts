@@ -139,6 +139,29 @@ export class EncryptionPolicyVaultStorage implements VaultStorage {
     return revision;
   }
 
+  async listAllRevisionsForUser(userId: string): Promise<NoteRevision[]> {
+    this.assertUser(userId);
+    return this.revisionInner().listAllRevisionsForUser(userId);
+  }
+
+  async patchRevisionMarkdown(
+    userId: string,
+    revisionId: string,
+    markdown: string,
+  ): Promise<void> {
+    this.assertUser(userId);
+    if ((await this.ciphertextRequired()) && !isEncryptedNoteEnvelope(markdown)) {
+      throw new HostedPlaintextVaultWriteError();
+    }
+    const inner = this.revisionInner() as {
+      patchRevisionMarkdown?: (uid: string, rid: string, md: string) => Promise<void>;
+    };
+    if (typeof inner.patchRevisionMarkdown !== "function") {
+      throw new Error("underlying_storage_no_revision_patch");
+    }
+    await inner.patchRevisionMarkdown(userId, revisionId, markdown);
+  }
+
   async restoreRevision(userId: string, revisionId: string): Promise<NoteHead> {
     this.assertUser(userId);
     const inner = this.revisionInner();

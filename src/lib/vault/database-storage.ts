@@ -706,4 +706,63 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
       .set({ content })
       .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)));
   }
+
+  async compareAndSetNoteContent(
+    userId: string,
+    path: string,
+    expectedContent: string,
+    nextContent: string,
+  ): Promise<"written" | "conflict" | "deleted" | "missing"> {
+    const existing = await this.read(userId, path);
+    if (existing === null) {
+      return "missing";
+    }
+    if (!(await this.exists(userId, path))) {
+      return "deleted";
+    }
+    if (existing !== expectedContent) {
+      return "conflict";
+    }
+    await this.patchNoteContentAtPath(userId, path, nextContent);
+    return "written";
+  }
+
+  async compareAndSetRevisionMarkdown(
+    userId: string,
+    revisionId: string,
+    expectedMarkdown: string,
+    nextMarkdown: string,
+  ): Promise<"written" | "conflict" | "deleted" | "missing"> {
+    const revision = await this.getRevision(userId, revisionId);
+    if (!revision) {
+      return "missing";
+    }
+    if (revision.markdown !== expectedMarkdown) {
+      return "conflict";
+    }
+    await this.patchRevisionMarkdown(userId, revisionId, nextMarkdown);
+    return "written";
+  }
+
+  async purgePlaintextRevisionsForUser(userId: string): Promise<number> {
+    const { isEncryptedNoteEnvelope } = await import("@/lib/crypto/note-envelope");
+    const db = await this.requireDb();
+    const revisions = await this.listAllRevisionsForUser(userId);
+    let purged = 0;
+    for (const revision of revisions) {
+      if (!revision.markdown || isEncryptedNoteEnvelope(revision.markdown)) {
+        continue;
+      }
+      await db
+        .delete(vaultNoteRevisions)
+        .where(
+          and(
+            eq(vaultNoteRevisions.userId, userId),
+            eq(vaultNoteRevisions.revisionId, revision.revisionId),
+          ),
+        );
+      purged += 1;
+    }
+    return purged;
+  }
 }

@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## 0xMem pre-main hardening PR B (2026-12-12)
+
+- Branch `cursor/vault-hardening-pr-b-9402`: envelope **v2** AEAD (`path` + `noteId` + `revisionId` + `keyId`); vault wrap **v2** with `vaultId`/`keyId` AAD; PBKDF2 default **600k** with unlock auto-upgrade from legacy v1/310k; resumable **encrypt existing plaintext** job + settings UI + hosted revision purge API; Nostr `nsec` wrapped (vault or IDB device key) with legacy migration. Tests: `bunfig.toml` preloads fast PBKDF2 + `fake-indexeddb`.
+
 ## 0xMem PR 16 (2026-12-11)
 
 - Branch `cursor/pr-16-onboarding-migration-mvp-a134`: onboarding modal + `onboarding-state`, unified Settings nav, `/settings/portability` (ZIP export/import, hosted→local wizard), `WorkspaceStatusChips`, docs `docs/roadmap/16-onboarding-migration-mvp.md`. Final roadmap PR (16/16) after PR 11 #73 on `dev`.

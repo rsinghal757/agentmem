@@ -1,5 +1,6 @@
 import type { NoteRevision, RevisionCapableVaultStorage, VaultStorage } from "@/types/vault";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
+import { normalizeVaultPath } from "@/lib/vault/paths";
 import {
   decryptNoteContent,
   decryptNoteContentWithKeyRing,
@@ -18,6 +19,21 @@ import { unwrapVaultStorageChain } from "@/lib/vault/vault-storage-unwrap";
 
 export function getUnderlyingVaultStorage(storage: VaultStorage): VaultStorage {
   return unwrapVaultStorageChain(storage);
+}
+
+async function resolveHeadBinding(
+  storage: VaultStorage,
+  userId: string,
+  path: string,
+): Promise<{ noteId: string; revisionId: string }> {
+  const inner = getUnderlyingVaultStorage(storage);
+  if (isRevisionCapableStorage(inner)) {
+    const head = await inner.getNoteHead(userId, path);
+    if (head) {
+      return { noteId: head.noteId, revisionId: head.currentRevisionId ?? "" };
+    }
+  }
+  return { noteId: "", revisionId: "" };
 }
 
 export async function readRawVaultBlob(
@@ -56,10 +72,20 @@ let afterMigrateDecryptHookForTests:
   | ((ctx: { path: string; revisionId?: string }) => void | Promise<void>)
   | null = null;
 
+let beforePlaintextHeadSealCasHookForTests:
+  | ((ctx: { path: string }) => void | Promise<void>)
+  | null = null;
+
 export function setAfterMigrateDecryptHookForTests(
   hook: ((ctx: { path: string; revisionId?: string }) => void | Promise<void>) | null,
 ): void {
   afterMigrateDecryptHookForTests = hook;
+}
+
+export function setBeforePlaintextHeadSealCasHookForTests(
+  hook: ((ctx: { path: string }) => void | Promise<void>) | null,
+): void {
+  beforePlaintextHeadSealCasHookForTests = hook;
 }
 
 type MigrateEnvelopeOutcome = "written" | "noop" | "retry";
@@ -81,6 +107,7 @@ async function migrateHeadEnvelopeForNewKey(params: {
     return "noop";
   }
   const snapshotBlob = raw;
+  const headBinding = await resolveHeadBinding(params.storage, params.userId, params.path);
   let plaintext: string;
   try {
     plaintext =
@@ -91,12 +118,16 @@ async function migrateHeadEnvelopeForNewKey(params: {
             userId: params.userId,
             path: params.path,
             envelope: raw,
+            noteId: headBinding.noteId,
+            revisionId: headBinding.revisionId,
           })
         : await decryptNoteContentWithKeyRing({
             keyRing: params.newSession.decryptKeyRing,
             userId: params.userId,
             path: params.path,
             envelope: raw,
+            noteId: headBinding.noteId,
+            revisionId: headBinding.revisionId,
           });
   } catch {
     return "noop";
@@ -104,12 +135,15 @@ async function migrateHeadEnvelopeForNewKey(params: {
   if (afterMigrateDecryptHookForTests) {
     await afterMigrateDecryptHookForTests({ path: params.path });
   }
+  const binding = await resolveHeadBinding(params.storage, params.userId, params.path);
   const envelope = await encryptNoteContent({
     vaultKey: params.newSession.vaultKey,
     keyId: params.newSession.keyId,
     userId: params.userId,
     path: params.path,
     plaintext,
+    noteId: binding.noteId,
+    revisionId: binding.revisionId,
   });
   const outcome = await compareAndSetRawVaultBlob(
     params.storage,
@@ -135,6 +169,7 @@ async function migrateRevisionEnvelopeForNewKey(params: {
   storage: VaultStorage;
   userId: string;
   revisionId: string;
+  noteId: string;
   path: string;
   markdown: string;
   oldVaultKey: Uint8Array;
@@ -156,12 +191,16 @@ async function migrateRevisionEnvelopeForNewKey(params: {
             userId: params.userId,
             path: params.path,
             envelope: params.markdown,
+            noteId: params.noteId,
+            revisionId: params.revisionId,
           })
         : await decryptNoteContentWithKeyRing({
             keyRing: params.newSession.decryptKeyRing,
             userId: params.userId,
             path: params.path,
             envelope: params.markdown,
+            noteId: params.noteId,
+            revisionId: params.revisionId,
           });
   } catch {
     return "noop";
@@ -178,6 +217,8 @@ async function migrateRevisionEnvelopeForNewKey(params: {
     userId: params.userId,
     path: params.path,
     plaintext,
+    noteId: params.noteId,
+    revisionId: params.revisionId,
   });
   const outcome = await compareAndSetRawRevisionMarkdown(
     params.storage,
@@ -256,6 +297,7 @@ export async function reencryptAllRevisionEnvelopesForNewKey(params: {
         storage: params.storage,
         userId: params.userId,
         revisionId,
+        noteId: revision.noteId,
         path,
         markdown,
         oldVaultKey: params.oldVaultKey,
@@ -326,6 +368,7 @@ export async function revertEnvelopesToPreviousKey(params: {
     if (!raw || !isEncryptedNoteEnvelope(raw)) continue;
     if (peekEnvelopeKeyId(raw) !== params.pendingKeyId) continue;
 
+    const headBinding = await resolveHeadBinding(params.storage, params.userId, path);
     const plaintext = await decryptNoteContentWithKeyRing({
       keyRing: [
         {
@@ -336,6 +379,8 @@ export async function revertEnvelopesToPreviousKey(params: {
       userId: params.userId,
       path,
       envelope: raw,
+      noteId: headBinding.noteId,
+      revisionId: headBinding.revisionId,
     });
     const envelope = await encryptNoteContent({
       vaultKey: params.previousVaultKey,
@@ -343,6 +388,8 @@ export async function revertEnvelopesToPreviousKey(params: {
       userId: params.userId,
       path,
       plaintext,
+      noteId: headBinding.noteId,
+      revisionId: headBinding.revisionId,
     });
     const snapshotBlob = raw;
     const outcome = await compareAndSetRawVaultBlob(
@@ -366,6 +413,8 @@ export async function revertEnvelopesToPreviousKey(params: {
       userId: params.userId,
       path,
       envelope: markdown,
+      noteId: revision.noteId,
+      revisionId,
     });
     const envelope = await encryptNoteContent({
       vaultKey: params.previousVaultKey,
@@ -373,6 +422,8 @@ export async function revertEnvelopesToPreviousKey(params: {
       userId: params.userId,
       path,
       plaintext,
+      noteId: revision.noteId,
+      revisionId,
     });
     const outcome = await compareAndSetRawRevisionMarkdown(
       params.storage,
@@ -461,4 +512,205 @@ export async function revertAllPendingKeyEnvelopes(params: {
     }
   }
   await assertNoEnvelopesReferenceKeyId(params.storage, params.userId, params.pendingKeyId);
+}
+
+export type UnencryptedAtRestCounts = {
+  heads: number;
+  revisions: number;
+  total: number;
+};
+
+export async function countUnencryptedAtRest(
+  storage: VaultStorage,
+  userId: string,
+): Promise<UnencryptedAtRestCounts> {
+  let heads = 0;
+  let revisions = 0;
+  const paths = await getUnderlyingVaultStorage(storage).list(userId, "", true);
+  for (const path of paths) {
+    const raw = await readRawVaultBlob(storage, userId, path);
+    if (raw && !isEncryptedNoteEnvelope(raw)) {
+      heads += 1;
+    }
+  }
+  const revisionRows = await listRawRevisionBlobs(storage, userId);
+  for (const revision of revisionRows) {
+    if (revision.markdown && !isEncryptedNoteEnvelope(revision.markdown)) {
+      revisions += 1;
+    }
+  }
+  return { heads, revisions, total: heads + revisions };
+}
+
+type SealPlaintextOutcome = "encrypted" | "skipped" | "conflict" | "error";
+
+async function sealPlaintextHead(params: {
+  storage: VaultStorage;
+  userId: string;
+  path: string;
+  session: UnlockedVaultSession;
+}): Promise<SealPlaintextOutcome> {
+  const raw = await readRawVaultBlob(params.storage, params.userId, params.path);
+  if (!raw) return "skipped";
+  if (isEncryptedNoteEnvelope(raw)) return "skipped";
+  const snapshot = raw;
+  const binding = await resolveHeadBinding(params.storage, params.userId, params.path);
+  try {
+    if (beforePlaintextHeadSealCasHookForTests) {
+      await beforePlaintextHeadSealCasHookForTests({ path: params.path });
+    }
+    const envelope = await encryptNoteContent({
+      vaultKey: params.session.vaultKey,
+      keyId: params.session.keyId,
+      userId: params.userId,
+      path: normalizeVaultPath(params.path),
+      plaintext: raw,
+      noteId: binding.noteId,
+      revisionId: binding.revisionId,
+    });
+    const outcome = await compareAndSetRawVaultBlob(
+      params.storage,
+      params.userId,
+      params.path,
+      snapshot,
+      envelope,
+    );
+    if (outcome === "written") return "encrypted";
+    if (outcome === "conflict") return "conflict";
+    return "skipped";
+  } catch {
+    return "error";
+  }
+}
+
+async function sealPlaintextRevision(params: {
+  storage: VaultStorage;
+  userId: string;
+  revision: NoteRevision;
+  session: UnlockedVaultSession;
+}): Promise<SealPlaintextOutcome> {
+  const { revisionId, path, markdown, noteId } = params.revision;
+  if (!markdown || isEncryptedNoteEnvelope(markdown)) return "skipped";
+  const snapshot = markdown;
+  try {
+    const envelope = await encryptNoteContent({
+      vaultKey: params.session.vaultKey,
+      keyId: params.session.keyId,
+      userId: params.userId,
+      path: normalizeVaultPath(path),
+      plaintext: markdown,
+      noteId,
+      revisionId,
+    });
+    const outcome = await compareAndSetRawRevisionMarkdown(
+      params.storage,
+      params.userId,
+      revisionId,
+      snapshot,
+      envelope,
+    );
+    if (outcome === "written") return "encrypted";
+    if (outcome === "conflict") return "conflict";
+    return "skipped";
+  } catch {
+    return "error";
+  }
+}
+
+export type EncryptExistingVaultProgress = {
+  encrypted: number;
+  skipped: number;
+  errors: number;
+  conflicts: number;
+  total: number;
+};
+
+export type EncryptExistingVaultAtRestParams = {
+  storage: VaultStorage;
+  userId: string;
+  session: UnlockedVaultSession;
+  onProgress?: (progress: EncryptExistingVaultProgress) => void;
+};
+
+/** Idempotent, resumable seal of legacy plaintext note heads and revision history. */
+export async function encryptExistingPlaintextAtRest(
+  params: EncryptExistingVaultAtRestParams,
+): Promise<EncryptExistingVaultProgress> {
+  const totals = await countUnencryptedAtRest(params.storage, params.userId);
+  const progress: EncryptExistingVaultProgress = {
+    encrypted: 0,
+    skipped: 0,
+    errors: 0,
+    conflicts: 0,
+    total: totals.total,
+  };
+  const report = () => params.onProgress?.({ ...progress });
+
+  return runVaultEnvelopeMigrationBarrier(() =>
+    withVaultKeyMutationLock(async () => {
+      const paths = await getUnderlyingVaultStorage(params.storage).list(
+        params.userId,
+        "",
+        true,
+      );
+      for (let round = 0; round < 12; round += 1) {
+        let retries = 0;
+        for (const path of paths) {
+          const outcome = await sealPlaintextHead({
+            storage: params.storage,
+            userId: params.userId,
+            path,
+            session: params.session,
+          });
+          if (outcome === "encrypted") progress.encrypted += 1;
+          else if (outcome === "conflict") {
+            progress.conflicts += 1;
+            retries += 1;
+          } else if (outcome === "error") progress.errors += 1;
+          report();
+        }
+        if (retries === 0) break;
+      }
+
+      for (let round = 0; round < 12; round += 1) {
+        const revisions = await listRawRevisionBlobs(params.storage, params.userId);
+        let retries = 0;
+        for (const revision of revisions) {
+          const outcome = await sealPlaintextRevision({
+            storage: params.storage,
+            userId: params.userId,
+            revision,
+            session: params.session,
+          });
+          if (outcome === "encrypted") progress.encrypted += 1;
+          else if (outcome === "conflict") {
+            progress.conflicts += 1;
+            retries += 1;
+          } else if (outcome === "error") progress.errors += 1;
+          report();
+        }
+        if (retries === 0) break;
+      }
+
+      const after = await countUnencryptedAtRest(params.storage, params.userId);
+      progress.skipped =
+        totals.total - progress.encrypted - progress.errors - after.total;
+      report();
+      return progress;
+    }),
+  );
+}
+
+/** Server DB helper: delete revision rows whose markdown is still plaintext (hosted purge). */
+export async function purgePlaintextRevisionsOnStorage(
+  storage: VaultStorage,
+  userId: string,
+): Promise<number> {
+  const inner = getUnderlyingVaultStorage(storage) as VaultStorage & {
+    purgePlaintextRevisionsForUser?: (userId: string) => Promise<number>;
+  };
+  if (typeof inner.purgePlaintextRevisionsForUser !== "function") {
+    return 0;
+  }
+  return inner.purgePlaintextRevisionsForUser(userId);
 }

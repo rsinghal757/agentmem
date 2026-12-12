@@ -1,4 +1,4 @@
-import { PBKDF2_ITERATIONS, PBKDF2_SALT_BYTES } from "./constants";
+import { PBKDF2_SALT_BYTES, getPbkdf2IterationsForWrap } from "./constants";
 
 /** Coerce to ArrayBuffer-backed bytes for strict DOM BufferSource typing. */
 function toBufferSource(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -24,7 +24,7 @@ export function randomBytes(length: number): Uint8Array {
 export async function deriveAesKeyFromPassphrase(
   passphrase: string,
   salt: Uint8Array,
-  iterations: number = PBKDF2_ITERATIONS,
+  iterations: number = getPbkdf2IterationsForWrap(),
 ): Promise<CryptoKey> {
   const subtle = getSubtle();
   const encoder = new TextEncoder();

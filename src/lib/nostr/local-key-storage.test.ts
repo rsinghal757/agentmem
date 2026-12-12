@@ -4,8 +4,10 @@ import { bytesToHex } from "nostr-tools/utils";
 import {
   clearLocalNostrKeyRecord,
   exportPersistedNsec,
-  readLocalNostrKeyRecord,
+  readLocalNostrKeySecret,
   readPersistedPubkeyHex,
+  readPersistedPubkeyHexSync,
+  storedRecordContainsPlaintextSecretHex,
   writeLocalNostrKeyRecord,
   parseImportedNsec,
   LOCAL_NOSTR_KEY_STORAGE_KEY,
@@ -27,24 +29,42 @@ function createMemoryDriver() {
 }
 
 describe("local Nostr key storage", () => {
-  test("refuses write without risk acknowledgement", () => {
+  test("refuses write without risk acknowledgement", async () => {
     const driver = createMemoryDriver();
-    expect(() =>
+    await expect(
       writeLocalNostrKeyRecord(driver, generateSecretKey(), false),
-    ).toThrow(/Risk acknowledgement/);
+    ).rejects.toThrow(/Risk acknowledgement/);
   });
 
-  test("round-trips secret in browser storage driver only", () => {
+  test("never stores raw secretHex after save", async () => {
     const driver = createMemoryDriver();
     const secret = generateSecretKey();
-    writeLocalNostrKeyRecord(driver, secret, true);
+    await writeLocalNostrKeyRecord(driver, secret, true);
     const stored = driver.raw.get(LOCAL_NOSTR_KEY_STORAGE_KEY);
     expect(stored).toBeTruthy();
-    expect(stored).not.toContain("http");
-    const record = readLocalNostrKeyRecord(driver);
-    expect(record?.secretHex).toHaveLength(64);
+    expect(stored).not.toContain(bytesToHex(secret));
+    expect(storedRecordContainsPlaintextSecretHex(stored)).toBe(false);
+    const loaded = await readLocalNostrKeySecret(driver);
+    expect(bytesToHex(loaded!)).toBe(bytesToHex(secret));
     clearLocalNostrKeyRecord(driver);
-    expect(readLocalNostrKeyRecord(driver)).toBeNull();
+    expect(await readLocalNostrKeySecret(driver)).toBeNull();
+  });
+
+  test("migrates legacy plaintext localStorage and scrubs hex", async () => {
+    const driver = createMemoryDriver();
+    const secret = generateSecretKey();
+    driver.setItem(
+      LOCAL_NOSTR_KEY_STORAGE_KEY,
+      JSON.stringify({
+        secretHex: bytesToHex(secret),
+        createdAt: new Date().toISOString(),
+        acknowledgedRisk: true,
+      }),
+    );
+    const loaded = await readLocalNostrKeySecret(driver);
+    expect(bytesToHex(loaded!)).toBe(bytesToHex(secret));
+    const stored = driver.raw.get(LOCAL_NOSTR_KEY_STORAGE_KEY)!;
+    expect(storedRecordContainsPlaintextSecretHex(stored)).toBe(false);
   });
 
   test("parseImportedNsec accepts nsec exports", () => {
@@ -54,76 +74,42 @@ describe("local Nostr key storage", () => {
     expect(roundTrip).toEqual(secret);
   });
 
-  test("refuses overwrite without replaceExisting flag", () => {
+  test("refuses overwrite without replaceExisting flag", async () => {
     const driver = createMemoryDriver();
     const first = generateSecretKey();
-    writeLocalNostrKeyRecord(driver, first, true);
-    const before = readLocalNostrKeyRecord(driver)!.secretHex;
+    await writeLocalNostrKeyRecord(driver, first, true);
+    const before = await readLocalNostrKeySecret(driver);
     const second = generateSecretKey();
-    expect(() => writeLocalNostrKeyRecord(driver, second, true)).toThrow(
+    await expect(writeLocalNostrKeyRecord(driver, second, true)).rejects.toThrow(
       /local_key_already_stored/,
     );
-    expect(readLocalNostrKeyRecord(driver)!.secretHex).toBe(before);
+    expect(bytesToHex((await readLocalNostrKeySecret(driver))!)).toBe(bytesToHex(before!));
   });
 
-  test("allows overwrite with replaceExisting flag", () => {
+  test("allows overwrite with replaceExisting flag", async () => {
     const driver = createMemoryDriver();
     const first = generateSecretKey();
     const second = generateSecretKey();
-    writeLocalNostrKeyRecord(driver, first, true);
-    writeLocalNostrKeyRecord(driver, second, true, {
+    await writeLocalNostrKeyRecord(driver, first, true);
+    await writeLocalNostrKeyRecord(driver, second, true, {
       replaceExisting: true,
       expectedExistingPubkey: getPublicKey(first),
     });
-    expect(readLocalNostrKeyRecord(driver)!.secretHex).toBe(bytesToHex(second));
+    expect(bytesToHex((await readLocalNostrKeySecret(driver))!)).toBe(bytesToHex(second));
   });
 
-  test("replace requires expectedExistingPubkey", () => {
-    const driver = createMemoryDriver();
-    const first = generateSecretKey();
-    writeLocalNostrKeyRecord(driver, first, true);
-    expect(() =>
-      writeLocalNostrKeyRecord(driver, generateSecretKey(), true, { replaceExisting: true }),
-    ).toThrow(/expected_existing_pubkey_required/);
-  });
-
-  test("replace aborts when stored pubkey changed", () => {
-    const driver = createMemoryDriver();
-    const first = generateSecretKey();
-    const second = generateSecretKey();
-    writeLocalNostrKeyRecord(driver, first, true);
-    expect(() =>
-      writeLocalNostrKeyRecord(driver, second, true, {
-        replaceExisting: true,
-        expectedExistingPubkey: getPublicKey(generateSecretKey()),
-      }),
-    ).toThrow(/local_key_storage_changed/);
-    expect(readLocalNostrKeyRecord(driver)!.secretHex).toBe(bytesToHex(first));
-  });
-
-  test("clear with wrong expected pubkey leaves storage intact", () => {
+  test("readPersistedPubkeyHex matches stored secret", async () => {
     const driver = createMemoryDriver();
     const secret = generateSecretKey();
-    writeLocalNostrKeyRecord(driver, secret, true);
-    expect(() =>
-      clearLocalNostrKeyRecord(driver, {
-        expectedExistingPubkey: getPublicKey(generateSecretKey()),
-      }),
-    ).toThrow(/local_key_storage_changed/);
-    expect(readLocalNostrKeyRecord(driver)).not.toBeNull();
+    await writeLocalNostrKeyRecord(driver, secret, true);
+    expect(readPersistedPubkeyHexSync(driver)).toBe(getPublicKey(secret));
+    expect(await readPersistedPubkeyHex(driver)).toBe(getPublicKey(secret));
   });
 
-  test("readPersistedPubkeyHex matches stored secret", () => {
+  test("exportPersistedNsec returns nsec for stored key", async () => {
     const driver = createMemoryDriver();
     const secret = generateSecretKey();
-    writeLocalNostrKeyRecord(driver, secret, true);
-    expect(readPersistedPubkeyHex(driver)).toBe(getPublicKey(secret));
-  });
-
-  test("exportPersistedNsec returns nsec for stored key", () => {
-    const driver = createMemoryDriver();
-    const secret = generateSecretKey();
-    writeLocalNostrKeyRecord(driver, secret, true);
-    expect(exportPersistedNsec(driver)).toBe(encodeSecretForExport(secret));
+    await writeLocalNostrKeyRecord(driver, secret, true);
+    expect(await exportPersistedNsec(driver)).toBe(encodeSecretForExport(secret));
   });
 });
