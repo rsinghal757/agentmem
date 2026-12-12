@@ -4,12 +4,14 @@
  * complete-sync watermark) when same-timestamp ties are cut by the cap.
  */
 import { describe, expect, test } from "bun:test";
+import { indexedDB } from "fake-indexeddb";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import type { Event } from "nostr-tools";
 import { MemoryNostrSigner } from "@/lib/nostr/signers/memory-signer";
 import { MockNostrRelay } from "@/lib/nostr/test/mock-relay";
 import { buildSignedRevisionEvent } from "@/lib/nostr/relay/event-builder";
 import { createNoteRevision } from "@/lib/vault/note-revision-engine";
+import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import {
   createSimplePoolPublisher,
 } from "./relay-publisher";
@@ -17,6 +19,8 @@ import {
   PAGINATION_RELAY_HARD_CAP,
   pullRevisionEventsFromRelay,
 } from "./relay-revision-query";
+import { pullRevisionsFromRelaysWithCursors } from "./multi-device-sync";
+import { createTestSyncCursorStorage } from "./sync-cursor-storage";
 
 async function seedEvents(input: {
   signer: MemoryNostrSigner;
@@ -229,4 +233,99 @@ describe("Item 6 real queryEventsPage hard-cap (local WebSocket)", () => {
       relay.stop();
     }
   }, 30_000);
+
+  test("uncapped relay: 2 same-second events complete on initial + incremental since pull", async () => {
+    const relay = new MockNostrRelay();
+    relay.start();
+    const secret = generateSecretKey();
+    const signer = new MemoryNostrSigner(secret);
+    const pubkey = getPublicKey(secret);
+    const vaultId = `hardcap-uncapped-tie-${crypto.randomUUID()}`;
+    const userId = `uncapped-tie-${crypto.randomUUID()}`;
+    try {
+      const events = await seedEvents({
+        signer,
+        pubkey,
+        vaultId,
+        rows: [
+          { createdAt: 1_000, path: "old.md" },
+          { createdAt: 5_000, path: "same-a.md" },
+          { createdAt: 5_000, path: "same-b.md" },
+        ],
+      });
+      relay.events.push(...events);
+
+      const publisher = createSimplePoolPublisher({
+        relayUrls: [relay.url],
+        signer,
+      });
+      const cursors = createTestSyncCursorStorage(
+        indexedDB,
+        `uncapped-tie-cursor-${crypto.randomUUID()}`,
+      );
+      const storage = new IndexedDbVaultStorage(
+        indexedDB,
+        `uncapped-tie-vault-${crypto.randomUUID()}`,
+      );
+      try {
+        const initial = await pullRevisionEventsFromRelay(
+          publisher,
+          relay.url,
+          { authors: [pubkey], vaultId },
+          { pageSize: 200, pageTimeoutMs: 3_000 },
+        );
+        expect(initial.status).toBe("complete");
+        expect(initial.events).toHaveLength(3);
+
+        const incremental = await pullRevisionEventsFromRelay(
+          publisher,
+          relay.url,
+          { authors: [pubkey], vaultId, since: 4_999 },
+          { pageSize: 200, pageTimeoutMs: 3_000 },
+        );
+        expect(incremental.status).toBe("complete");
+        expect(incremental.events).toHaveLength(2);
+        expect(
+          incremental.events.every((event) => event.created_at === 5_000),
+        ).toBe(true);
+
+        const synced = await pullRevisionsFromRelaysWithCursors({
+          userId,
+          signer,
+          settings: { version: 1, syncEnabled: true, relayUrls: [relay.url] },
+          storage,
+          vaultId,
+          publisher,
+          cursors,
+          forceFullHistory: true,
+          relayQueryPageSize: 200,
+          relayPageTimeoutMs: 3_000,
+        });
+        expect(synced.complete).toBe(true);
+        const cursor = await cursors.getCursor(userId, vaultId, relay.url);
+        expect(cursor?.hydrated).toBe(true);
+        expect(cursor?.lastSeenCreatedAt).toBe(5_000);
+
+        const incrementalSync = await pullRevisionsFromRelaysWithCursors({
+          userId,
+          signer,
+          settings: { version: 1, syncEnabled: true, relayUrls: [relay.url] },
+          storage,
+          vaultId,
+          publisher,
+          cursors,
+          relayQueryPageSize: 200,
+          relayPageTimeoutMs: 3_000,
+        });
+        expect(incrementalSync.complete).toBe(true);
+        const cursorAfter = await cursors.getCursor(userId, vaultId, relay.url);
+        expect(cursorAfter?.hydrated).toBe(true);
+        expect(cursorAfter?.lastSeenCreatedAt).toBe(5_000);
+      } finally {
+        publisher.destroy();
+      }
+    } finally {
+      relay.stop();
+    }
+  }, 20_000);
 });

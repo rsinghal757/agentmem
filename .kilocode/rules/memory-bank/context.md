@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## PR #99 re-verification cleanup (2026-12-12)
+
+- Branch `cursor/relay-hardcap-scope-cleanup-0f2b` targeting `dev` @ `2cdcc3d`: surgical fixes from independent re-verification — (P1) stop false `pagination_relay_hard_cap` on uncapped same-second edits (require real truncation/NOTICE/consecutive silent-cap signal); (P2) `syncAccountScopeFromAuth` takes `isCancelled` and guards commits; (P3) restore `onnotice` after each page query; (P3) roadmap header `x-agentmem-local-user-id`. Regressions: uncapped 2-same-second initial+incremental complete + cursor advance; cancelled mid-flight sync does not overwrite account B.
+
 ## Hardening audit follow-up (2026-12-12)
 
 - Branch `cursor/hardening-audit-followup-f245` targeting `dev` @ `0c287b3`: fixes independent hardening verification P1/P2 findings with permanent regressions. (P1-6) Real `queryEventsPage` NOTICE/`truncated` + same-timestamp silent-cap drain (`relay-revision-query-hard-cap.e2e.test.ts` Scenarios A/B/C). (P1-5) BYOK consent: no pre-tick on settings failure, no swallow of `CONSENT_REQUIRED`, no server auto-mint; explicit client consent headers + `0xmem.inference.provider-consents.v1`. (P2) Adoption rollback restores destination wrap/encryption-on; consent-gate clear commits clerk id before clear; dual-CAS missing note aborts txn; hardening E2E steps 4/8 + roadmap `local-guest:` trust boundary. BYOK validate probe now aborts after 15s; step 4 asserts real outcome text (incl. Chutes rejected), never the idle Validate button. Verified: typecheck/lint/1115 tests/drizzle/build/acceptance 15/15/hardening 8/8.

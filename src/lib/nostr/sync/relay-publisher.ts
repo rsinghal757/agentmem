@@ -120,8 +120,26 @@ function querySingleRelayPage(
   let settled = false;
   let sawClose = false;
   let sawCapNotice = false;
+  let noticeAttachment:
+    | {
+        relay: { onnotice?: ((msg: string) => void) | null };
+        previous: ((msg: string) => void) | null | undefined;
+        wrapper: (msg: string) => void;
+      }
+    | null = null;
 
   return new Promise<RelayPageQueryOutcome>((resolve) => {
+    const restoreOnnotice = () => {
+      const attached = noticeAttachment;
+      if (!attached) return;
+      noticeAttachment = null;
+      // Only restore if our wrapper is still installed (avoid clobbering a
+      // newer page's listener on the shared relay connection).
+      if (attached.relay.onnotice === attached.wrapper) {
+        attached.relay.onnotice = attached.previous ?? null;
+      }
+    };
+
     const finish = (outcome: RelayPageQueryOutcome) => {
       if (settled) return;
       settled = true;
@@ -131,11 +149,18 @@ function querySingleRelayPage(
       } catch {
         /* ignore */
       }
+      try {
+        restoreOnnotice();
+      } catch {
+        /* ignore */
+      }
       resolve(outcome);
     };
 
     // Attach NOTICE listener on the concrete relay so silent/hard REQ caps
     // advertised by the relay are visible to pagination (not only test doubles).
+    // Always restore the previous handler when the page settles so the wrapper
+    // chain does not leak/grow across pages.
     void pool
       .ensureRelay(normalizeURL(relayUrl), {
         connectionTimeout: Math.min(params.pageTimeoutMs, 5_000),
@@ -143,12 +168,14 @@ function querySingleRelayPage(
       .then((relay) => {
         if (settled) return;
         const previous = relay.onnotice;
-        relay.onnotice = (message: string) => {
+        const wrapper = (message: string) => {
           if (looksLikeRelayCapNotice(message)) {
             sawCapNotice = true;
           }
           previous?.(message);
         };
+        noticeAttachment = { relay, previous, wrapper };
+        relay.onnotice = wrapper;
       })
       .catch(() => {
         /* subscribe path reports connection failures via onclose */
