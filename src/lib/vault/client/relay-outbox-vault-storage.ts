@@ -104,6 +104,25 @@ export class RelayOutboxVaultStorage implements RevisionCapableVaultStorage {
     return outcome;
   }
 
+  async writeCreateOnly(
+    userId: string,
+    path: string,
+    content: string,
+  ): Promise<"created" | "already_exists"> {
+    if (typeof this.revisionInner.writeCreateOnly !== "function") {
+      throw new Error("relay_outbox_underlying_missing_create_only_write");
+    }
+    const outcome = await this.revisionInner.writeCreateOnly(
+      userId,
+      path,
+      content,
+    );
+    if (outcome === "created") {
+      await this.notifyLatestRevision(userId, path);
+    }
+    return outcome;
+  }
+
   async delete(userId: string, path: string): Promise<void> {
     const head = await this.revisionInner.getNoteHead(userId, path);
     const parentRevisionId = head?.currentRevisionId ?? null;

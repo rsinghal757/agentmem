@@ -52,4 +52,46 @@ describe("PUT /api/vault/files", () => {
     expect(typeof payload.noteId).toBe("string");
     expect(typeof payload.currentRevisionId).toBe("string");
   });
+
+  test("createOnly returns 409 NOTE_ALREADY_EXISTS and leaves existing note untouched", async () => {
+    await vault.write(userId, "taken.md", "EXISTING_HOSTED_BODY");
+
+    const response = await PUT(
+      new Request("http://localhost/api/vault/files", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          path: "taken.md",
+          content: "SHOULD_NOT_LAND",
+          createOnly: true,
+        }),
+      }),
+    );
+    expect(response.status).toBe(409);
+    const payload = (await response.json()) as {
+      code?: string;
+      already_exists?: boolean;
+      path?: string;
+    };
+    expect(payload.code).toBe("NOTE_ALREADY_EXISTS");
+    expect(payload.already_exists).toBe(true);
+    expect(payload.path).toBe("taken.md");
+    expect(await vault.read(userId, "taken.md")).toBe("EXISTING_HOSTED_BODY");
+  });
+
+  test("createOnly creates when path is free", async () => {
+    const response = await PUT(
+      new Request("http://localhost/api/vault/files", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          path: "new-note.md",
+          content: "# hello",
+          createOnly: true,
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(await vault.read(userId, "new-note.md")).toBe("# hello");
+  });
 });

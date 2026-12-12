@@ -407,6 +407,90 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     });
   }
 
+  /**
+   * Atomic create-only insert. Never overwrites an existing live note path.
+   * Uses a transaction + row lock and a conditional insert (no upsert).
+   */
+  async writeCreateOnly(
+    userId: string,
+    filePath: string,
+    content: string,
+  ): Promise<"created" | "already_exists"> {
+    const db = await this.requireDb();
+    const normalizedPath = normalizeVaultPath(filePath);
+    const now = Date.now();
+    let outcome: "created" | "already_exists" = "already_exists";
+
+    await db.transaction(async (tx) => {
+      const proposedNoteId = newNoteId();
+      await acquireVaultMutationAdvisoryLocks(tx, userId, {
+        paths: [normalizedPath],
+        noteIds: [proposedNoteId],
+      });
+      await lockVaultNoteRowsForUpdate(tx, userId, {
+        paths: [normalizedPath],
+        noteIds: [proposedNoteId],
+      });
+
+      const locked = await peekVaultNoteRows(tx, userId, { paths: [normalizedPath] });
+      if (locked.noteIds.length > 0) {
+        outcome = "already_exists";
+        return;
+      }
+
+      const createDerived = this.searchDerivedColumns(content, false, normalizedPath);
+      const revision = createNoteRevision({
+        noteId: proposedNoteId,
+        path: normalizedPath,
+        markdown: content,
+        operation: "create",
+        parentRevisionIds: [],
+      });
+
+      try {
+        const inserted = await tx
+          .insert(vaultNotes)
+          .values({
+            userId,
+            noteId: proposedNoteId,
+            currentRevisionId: revision.revisionId,
+            path: normalizedPath,
+            content,
+            title: createDerived.title,
+            tags: createDerived.tags,
+            noteType: createDerived.noteType,
+            wikilinks: createDerived.wikilinks,
+            wordCount: createDerived.wordCount,
+            searchBody: createDerived.searchBody,
+            embeddingJson: createDerived.embeddingJson,
+            createdAt: new Date(now),
+            updatedAt: new Date(now),
+          })
+          .returning();
+        if (inserted.length === 0) {
+          outcome = "already_exists";
+          return;
+        }
+        await this.insertRevisionInTx(tx, userId, revision);
+        outcome = "created";
+      } catch (error) {
+        // Unique (user_id, path) race — treat as already exists, never overwrite.
+        const message = error instanceof Error ? error.message : String(error);
+        if (
+          /vault_notes_user_path_unique|duplicate key|unique constraint/i.test(
+            message,
+          )
+        ) {
+          outcome = "already_exists";
+          return;
+        }
+        throw error;
+      }
+    });
+
+    return outcome;
+  }
+
   async writeWithExpectedRevision(
     userId: string,
     filePath: string,

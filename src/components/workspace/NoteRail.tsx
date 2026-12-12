@@ -27,7 +27,15 @@ export function NoteRail({
     : undefined;
   const offlineGraphActive = offlineMode && searchParams.get("view") === "graph";
   const { files, isLoading } = useVaultFiles("", true);
-  const { create, isCreating, error: createError, clearError } = useCreateNote({ offlineMode });
+  const {
+    create,
+    isCreating,
+    error: createError,
+    collision,
+    openExisting,
+    chooseAnotherName,
+    clearError,
+  } = useCreateNote({ offlineMode });
 
   const [query, setQuery] = useState("");
   const [isComposing, setIsComposing] = useState(false);
@@ -114,7 +122,47 @@ export function NoteRail({
                 )}
               </Button>
             </div>
-            {createError ? (
+            {collision ? (
+              <div
+                className="space-y-1.5 rounded-md border border-border bg-[var(--surface-sunken)] p-2"
+                role="alertdialog"
+                aria-label="Note already exists"
+                data-testid="note-create-collision"
+              >
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  A note already exists at{" "}
+                  <span className="font-mono text-[var(--text-strong)]">
+                    {collision.path}
+                  </span>
+                  .
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    data-testid="note-create-open-existing"
+                    onClick={() => {
+                      openExisting(collision.path);
+                      setIsComposing(false);
+                      setNewNotePath("");
+                      onNavigate?.();
+                    }}
+                  >
+                    Open existing note
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="note-create-choose-another"
+                    onClick={() => chooseAnotherName()}
+                  >
+                    Choose another name
+                  </Button>
+                </div>
+              </div>
+            ) : createError ? (
               <p className="text-[11px] text-destructive">{createError}</p>
             ) : (
               <p className="text-[11px] text-[var(--text-faint)]">

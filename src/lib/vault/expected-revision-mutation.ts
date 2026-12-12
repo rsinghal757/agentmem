@@ -10,7 +10,10 @@
  */
 import type { NoteHead, NoteRevision, RevisionCapableVaultStorage, VaultStorage } from "@/types/vault";
 import { guaranteedUniqueConflictCopyPath } from "@/lib/vault/client/import-conflict-path";
-import { VaultRevisionConflictError } from "@/lib/vault/errors";
+import {
+  VaultNoteAlreadyExistsError,
+  VaultRevisionConflictError,
+} from "@/lib/vault/errors";
 import {
   createNoteRevision,
   isRevisionCapableStorage,
@@ -51,6 +54,63 @@ function hasAtomicWrite(
   >;
 } {
   return typeof storage.writeWithExpectedRevision === "function";
+}
+
+function hasAtomicCreateOnly(
+  storage: RevisionCapableVaultStorage,
+): storage is RevisionCapableVaultStorage & {
+  writeCreateOnly: NonNullable<RevisionCapableVaultStorage["writeCreateOnly"]>;
+} {
+  return typeof storage.writeCreateOnly === "function";
+}
+
+/**
+ * Atomic create-only write. Never overwrites an existing live note.
+ * Throws {@link VaultNoteAlreadyExistsError} on collision.
+ */
+export async function writeNoteCreateOnly(
+  storage: VaultStorage,
+  userId: string,
+  path: string,
+  content: string,
+): Promise<void> {
+  const normalizedPath = normalizeVaultPath(path);
+
+  if (!isRevisionCapableStorage(storage)) {
+    if (await storage.exists(userId, normalizedPath)) {
+      throw new VaultNoteAlreadyExistsError(normalizedPath);
+    }
+    await storage.write(userId, normalizedPath, content);
+    return;
+  }
+
+  if (hasAtomicCreateOnly(storage)) {
+    const outcome = await storage.writeCreateOnly(
+      userId,
+      normalizedPath,
+      content,
+    );
+    if (outcome === "created") return;
+    throw new VaultNoteAlreadyExistsError(normalizedPath);
+  }
+
+  // Fallback: create-only via expectedRevisionId: null CAS.
+  if (hasAtomicWrite(storage)) {
+    const outcome = await storage.writeWithExpectedRevision(
+      userId,
+      normalizedPath,
+      content,
+      null,
+    );
+    if (outcome === "written") return;
+    throw new VaultNoteAlreadyExistsError(normalizedPath);
+  }
+
+  const head = await storage.getNoteHead(userId, normalizedPath);
+  if (head && !head.deleted) {
+    throw new VaultNoteAlreadyExistsError(normalizedPath);
+  }
+  await storage.write(userId, normalizedPath, content);
 }
 
 function hasAtomicDelete(

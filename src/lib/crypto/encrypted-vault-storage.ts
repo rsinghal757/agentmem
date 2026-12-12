@@ -459,6 +459,62 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     });
   }
 
+  async writeCreateOnly(
+    userId: string,
+    filePath: string,
+    content: string,
+  ): Promise<"created" | "already_exists"> {
+    const inner = this.revisionInner();
+    if (typeof inner.writeCreateOnly !== "function") {
+      throw new Error("underlying_storage_no_create_only_write");
+    }
+    if (!this.access.encryptionEnabled()) {
+      this.assertPlaintextFallbackAllowed(userId);
+      return inner.writeCreateOnly(userId, filePath, content);
+    }
+    return withEncryptWriteLifecycle(async () => {
+      const { epoch, session } = this.cryptoGuard.begin();
+      const path = normalizeVaultPath(filePath);
+      const placeholder = await encryptNoteContent({
+        vaultKey: session.vaultKey,
+        keyId: session.keyId,
+        userId,
+        path,
+        plaintext: content,
+      });
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+      const outcome = await inner.writeCreateOnly!(userId, path, placeholder);
+      if (outcome !== "created") {
+        return outcome;
+      }
+      this.cryptoGuard.assertEpochUnchanged(epoch);
+      const head = await inner.getNoteHead(userId, path);
+      if (head?.currentRevisionId) {
+        if (beforeEncryptedV2ResealHookForTests) {
+          await beforeEncryptedV2ResealHookForTests();
+        }
+        await this.resealCommittedHeadEnvelopeV2({
+          userId,
+          path,
+          plaintext: content,
+          noteId: head.noteId,
+          expectedRevisionId: head.currentRevisionId,
+          expectedCommittedContent: placeholder,
+          epoch,
+        });
+      }
+      await syncVolatileEncryptedSearchDocument(
+        this.volatileSearchIndex,
+        this.inner,
+        userId,
+        path,
+        content,
+      );
+      this.announceMutation(userId, [path]);
+      return "created";
+    });
+  }
+
   async writeWithExpectedRevision(
     userId: string,
     filePath: string,
