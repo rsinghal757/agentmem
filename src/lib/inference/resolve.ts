@@ -5,7 +5,6 @@ import type {
   InferenceCredentialMode,
 } from "@/types/inference-credentials";
 import type { InferenceProvider, InferenceProviderRegistry } from "@/types/inference";
-import { isClerkConfigured } from "@/lib/clerk/is-clerk-configured";
 import {
   assertInferenceConsent,
   InferenceConsentRequiredError,
@@ -62,6 +61,11 @@ export type ResolveInferenceOptions = {
   byokProviderId?: string;
   byokProviderKind?: ByokProviderKind;
   byokModelId?: string;
+  /**
+   * Explicit client-recorded provider consents (e.g. from BYOK consent headers).
+   * Never auto-minted server-side — only applied when the client supplies them.
+   */
+  explicitProviderConsents?: Record<string, string> | null;
 };
 
 function isRegistryProvider(
@@ -129,7 +133,11 @@ export async function resolveInferenceForUser(
   const inferenceMode: InferenceCredentialMode =
     options?.inferenceMode === "byok" ? "byok" : "hosted";
   const stored = await preferencesStorage.getPreferences(userId);
-  const consents = stored?.providerConsents ?? {};
+  const explicit = options?.explicitProviderConsents ?? null;
+  const consents = {
+    ...(stored?.providerConsents ?? {}),
+    ...(explicit ?? {}),
+  };
 
   if (inferenceMode === "byok") {
     const byok = options?.byokCredentials ?? null;
@@ -172,26 +180,11 @@ export async function resolveInferenceForUser(
       ? registry.getProvider(providerId)
       : syntheticRemoteProvider(providerId, modelId);
 
-    // Accountless production (no Clerk): guest BYOK consent is collected in the
-    // client settings UI. When pass-through credentials are present for local
-    // vault mode, synthesize consent so chat does not 403/500 without a hosted
-    // preferences row.
-    let effectiveConsents = consents;
-    if (
-      !isClerkConfigured() &&
-      options?.localVaultMode === true &&
-      byok != null &&
-      !consents[provider.id]
-    ) {
-      effectiveConsents = {
-        ...consents,
-        [provider.id]: new Date().toISOString(),
-      };
-    }
-
+    // Never auto-mint consent for local/accountless BYOK. Consent must come from
+    // stored preferences and/or explicit client-supplied consent headers.
     assertConsentOrThrow(
       provider,
-      effectiveConsents,
+      consents,
       {
         defaultProviderId: registry.getDefaultProviderId(),
         providerId: provider.id,

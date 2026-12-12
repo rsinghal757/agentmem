@@ -1,6 +1,6 @@
 # Wave 3 — Final acceptance & roadmap honesty
 
-**Status:** Implemented + Verified — Hardening Pass Items 1–8 on branch targeting `dev`  
+**Status:** Implemented + Verified — Hardening Pass Items 1–8 follow-up on branch targeting `dev`  
 **Date:** 2026-12-12  
 **Canonical 15-step scenario:** [`00-master-plan.md`](./00-master-plan.md) §8 “End-to-end MVP scenario” / checklist in [`09-product-requirements.md`](./09-product-requirements.md)
 
@@ -31,12 +31,12 @@
 | Item | Scope | Where verified |
 |------|--------|----------------|
 | **1** | Encrypted offline cold-start fail-closed binding | Unit: `offline-encryption-binding.test.ts`; E2E: `test:e2e:hardening` steps 6–7 |
-| **2** | Consent-based encrypted guest adoption | Unit: `encrypted-guest-adoption.test.ts` |
-| **3** | Durable local chats across logout / account switch | Unit: `durable-chat-account-lifecycle.test.ts` (confirmed by hardening step 8) |
+| **2** | Consent-based encrypted guest adoption + full destination rollback (wrap + encryption-on flag) + consent-gate clear without stale guest re-bind | Unit: `encrypted-guest-adoption.test.ts`, `account-scope-host-sync.test.ts` |
+| **3** | Durable local chats across logout / account switch | Unit: `durable-chat-account-lifecycle.test.ts`; E2E hardening step 8 (browser IndexedDB persistence across reload + runtime secret teardown in keyless builds) |
 | **4** | Atomic note + revision reads | Unit: `atomic-note-snapshot.test.ts` |
-| **5** | Accountless production (no Clerk 500s) + guest BYOK/settings | Unit: `accountless-production.test.ts`; E2E hardening steps 1, 3, 4 (zero HTTP 500s) |
-| **6** | Relay sync never false-complete under caps | Unit: `relay-revision-query.test.ts`, `relay-sync-completeness.test.ts` |
-| **7** | Hosted V2 encryption dual-CAS atomicity | Unit: `hosted-v2-encryption-atomicity.test.ts`, `cas-routes.test.ts` |
+| **5** | Accountless production (no Clerk 500s) + guest BYOK/settings with **explicit** consent (no auto-mint, no swallow of `CONSENT_REQUIRED`) | Unit: `accountless-production.test.ts`, `byok-local-consent.test.ts`, `InferenceSettingsPanel.test.tsx`, `resolve.test.ts`; E2E hardening steps 1, 3, 4 |
+| **6** | Relay sync never false-complete under silent/hard REQ caps (real `queryEventsPage` + local WebSocket) | Unit/E2E-style: `relay-revision-query.test.ts`, `relay-revision-query-hard-cap.e2e.test.ts`, `relay-sync-completeness.test.ts` |
+| **7** | Hosted V2 encryption dual-CAS atomicity (missing note rolls back revision write) | Unit: `hosted-v2-encryption-atomicity.test.ts`, `cas-routes.test.ts` |
 | **8** | Ordinary production build + real SW + encrypted offline cold-start E2E | `bun run test:e2e:hardening` (8/8) + re-verify `bun run test:e2e:acceptance` (15/15) |
 
 ### What Item 8 genuinely exercises
@@ -44,9 +44,21 @@
 - Ordinary production bake: `NEXT_PUBLIC_ENABLE_LOCAL_VAULT=true`, **no** `ACCEPTANCE_E2E` / `NEXT_PUBLIC_ACCEPTANCE_E2E`, **no** Clerk publishable/secret keys → guest ids are `local-guest:…`
 - Real service worker registration & activation (`navigator.serviceWorker.ready` / active `sw.js`)
 - Guest agent folder permissions + note exclusions persist without Clerk
-- BYOK save + Validate click without app HTTP 500s (live Chutes probe may fail closed in UI; that is expected without real keys)
+- BYOK save **with explicit consent checkbox** + Validate click asserting the real validation result/status (not the idle “Validate key” button label); zero app HTTP 500s (live provider probe may fail closed in UI without real keys)
 - Local vault encryption enable → encrypted note write → lock / offline SW cold-start reload → plaintext **not** exposed → unlock offline → read/edit → reload still fail-closed
+- Step 8: durable local chat thread seeded into IndexedDB survives reload + vault-session lock (keyless builds have no Clerk multi-account switch UI; this is the browser-level durability check)
 - Clean process-group teardown (no orphan listeners on the hardening port)
+
+### Accountless `local-guest:` header trust boundary
+
+In accountless mode (no Clerk keys), any anonymous client can supply an `x-agentmem-accountless-user-id: local-guest:…` header. That id is **not** a cryptographic identity — it is a client-claimed storage partition key.
+
+Operators of **public** accountless deployments should:
+
+- Prefer **BYOK-only** inference (no shared operator provider keys), and/or
+- Apply request rate limits / abuse controls if operator-hosted inference keys are configured
+
+Explicit BYOK provider consent is still required before note/chat context may leave the device; the server never auto-mints consent for local/accountless BYOK.
 
 ### Hardening commands
 
@@ -70,8 +82,9 @@ bun run test:e2e:hardening    # 8/8 + clean teardown
 | Relays | Local in-process NIP-01 WebSocket relays | Not started |
 | Auth | `ACCEPTANCE_E2E` + `acceptance:…` headers (Clerk skipped) | Ordinary accountless guest (`local-guest:…`); Clerk keys absent |
 | Service workers | **Blocked** (`serviceWorkers: "block"`) | **Allowed** (real SW register/activate + offline shell) |
-| BYOK validate | Settings save/persist; probe may be mocked | Save + Validate UI; probe hits network and may error without live keys |
+| BYOK validate | Settings save/persist; probe may be mocked | Save with explicit consent + Validate UI result message; probe hits network and may error without live keys |
 | Encryption / SW cold-start | Not covered | Covered end-to-end |
+| Durable chats | Not covered | Step 8: real-browser IndexedDB persistence across reload (not a unit-test source read) |
 
 ## Semantic retrieval — live vs deferred
 
@@ -119,11 +132,11 @@ bun run test:e2e:hardening    # 8/8 + clean teardown
 1. Ordinary production load + local vault (no `ACCEPTANCE_E2E`, no Clerk) — PASS  
 2. Real service worker registers and activates — PASS  
 3. Guest settings: agent folder permissions + exclusions (zero 500s) — PASS  
-4. BYOK configuration + validate click (zero HTTP 500s) — PASS  
+4. BYOK configuration with explicit consent + validate result message (zero HTTP 500s) — PASS  
 5. Enable local vault encryption + save encrypted note — PASS  
 6. Encrypted offline cold-start fail-closed before unlock — PASS  
 7. Unlock offline and read/edit encrypted note — PASS  
-8. Durable chats across logout/account switch covered by PR #96 permanent regressions — PASS  
+8. Durable local chat IndexedDB persistence across reload + runtime secret teardown (keyless; no Clerk multi-account UI) — PASS  
 
 ## Outstanding / remaining limitations (honest)
 
@@ -132,7 +145,8 @@ bun run test:e2e:hardening    # 8/8 + clean teardown
 - Hosted Postgres “upgrade from production `main` dump” was **not** exercised
 - Long-lived external relay / NIP-42 auth against public relays remains a follow-up ops concern
 - In-browser neural / WebGPU embedding model weights remain deferred (see table above)
-- Hardening BYOK “Validate key” may fail against the real provider without live credentials; the gate asserts **no app HTTP 500s** and a handled UI outcome
+- Hardening BYOK “Validate key” may fail against the real provider without live credentials; the gate asserts **no app HTTP 500s** and a handled UI validation **result** (not the button label)
+- Keyless hardening step 8 does **not** exercise a Clerk account A→B switch UI (that UI is absent without Clerk); it proves IndexedDB durability across reload/lock instead. Multi-account switch durability remains covered by unit tests in `durable-chat-account-lifecycle.test.ts`
 
 ## Bugs fixed in Wave 3 verification cleanup
 
@@ -144,3 +158,12 @@ bun run test:e2e:hardening    # 8/8 + clean teardown
 6. Roadmap doc referenced non-existent `/opt/cursor/artifacts/…` paths → removed; stubs documented  
 7. Remote embeddings module unused → wired into semantic/hybrid search with local fallback  
 8. `KeylessAccountScopeHost` leaked window listeners; BYOK wrap AAD unbound to userId; rollback default soft  
+
+## Follow-up hardening audit fixes (this PR)
+
+1. Real relay `queryEventsPage` + drain logic detects silent/hard REQ caps (NOTICE + same-timestamp heuristics); never false-completes Scenarios A/B  
+2. BYOK consent: no pre-tick on settings failure; no swallow of `CONSENT_REQUIRED`; no server-side auto-mint in local/accountless `resolve.ts`  
+3. Encrypted guest adoption rollback restores destination wrap + encryption-on flag  
+4. Consent gate clear commits clerk remembered id before clear so subscribers do not re-bind the stale guest  
+5. Dual CAS missing-note path aborts the transaction (revision write rolled back)  
+6. Hardening E2E step 4/8 + roadmap honesty (including `local-guest:` trust boundary)

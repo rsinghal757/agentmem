@@ -175,15 +175,36 @@ export class MockNostrRelay {
         .filter((entry): entry is NostrFilter => entry != null && typeof entry === "object");
 
       let matched = this.events;
+      let requestedLimit = Number.POSITIVE_INFINITY;
       for (const filter of filters) {
         matched = matched.filter((event) => matchesNostrFilter(event, filter));
+        if (typeof filter.limit === "number" && filter.limit > 0) {
+          requestedLimit = Math.min(requestedLimit, filter.limit);
+        }
       }
       matched = sortNostrEventsNewestFirst(matched);
-      const cap =
+      const hardCap =
         Number.isFinite(this.reqEventCap) && this.reqEventCap > 0
           ? this.reqEventCap
-          : matched.length;
-      const limited = matched.slice(0, Math.min(matched.length, cap));
+          : Number.POSITIVE_INFINITY;
+      const pageCap = Math.min(matched.length, requestedLimit, hardCap);
+      const limited = matched.slice(0, pageCap);
+      // Realistic silent/hard REQ caps: surface a NOTICE when the relay cuts
+      // below the client-requested limit while more matching events exist.
+      const silentlyCapped =
+        Number.isFinite(hardCap) &&
+        Number.isFinite(requestedLimit) &&
+        hardCap < requestedLimit &&
+        limited.length === hardCap &&
+        matched.length > hardCap;
+      if (silentlyCapped) {
+        ws.send(
+          JSON.stringify([
+            "NOTICE",
+            `error: REQ result truncated by relay event cap (${hardCap})`,
+          ]),
+        );
+      }
 
       for (const event of limited) {
         ws.send(JSON.stringify(["EVENT", subId, event]));

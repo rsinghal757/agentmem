@@ -9,6 +9,10 @@ export const BYOK_HEADER_PROVIDER_ID = "x-agentmem-byok-provider-id";
 export const BYOK_HEADER_MODEL_ID = "x-agentmem-byok-model-id";
 export const BYOK_HEADER_BASE_URL = "x-agentmem-byok-base-url";
 export const BYOK_HEADER_MODE = "x-agentmem-inference-mode";
+/** Provider id the user explicitly consented to (client-recorded). */
+export const BYOK_HEADER_CONSENT_PROVIDER = "x-agentmem-byok-consent-provider";
+/** ISO timestamp of that explicit consent. */
+export const BYOK_HEADER_CONSENT_AT = "x-agentmem-byok-consent-at";
 
 const BYOK_PROVIDER_KINDS = new Set<ByokProviderKind>([
   "openrouter",
@@ -85,6 +89,31 @@ export function parseInferenceModeHeader(
   const mode = headerValue(headers, BYOK_HEADER_MODE);
   if (mode === "byok" || mode === "hosted") return mode;
   return undefined;
+}
+
+/**
+ * Explicit client-recorded provider consent (never inferred server-side).
+ * Returns a single-entry consents map when both consent headers are present.
+ */
+export function parseExplicitProviderConsentHeaders(
+  headers: Headers | Record<string, string | undefined> | null | undefined,
+): Record<string, string> | null {
+  const providerId = headerValue(headers, BYOK_HEADER_CONSENT_PROVIDER);
+  const consentedAt = headerValue(headers, BYOK_HEADER_CONSENT_AT);
+  if (!providerId || !consentedAt) {
+    return null;
+  }
+  return { [providerId]: consentedAt };
+}
+
+export function buildExplicitProviderConsentHeaders(
+  providerId: string,
+  consentedAt: string,
+): Record<string, string> {
+  return {
+    [BYOK_HEADER_CONSENT_PROVIDER]: providerId,
+    [BYOK_HEADER_CONSENT_AT]: consentedAt,
+  };
 }
 
 /**

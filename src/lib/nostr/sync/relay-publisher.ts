@@ -37,6 +37,13 @@ export type RelayPublisher = {
 
 export const DEFAULT_RELAY_PAGE_TIMEOUT_MS = 10_000;
 
+/** True when a relay NOTICE indicates a REQ/result cap or truncation. */
+export function looksLikeRelayCapNotice(message: string): boolean {
+  return /truncat|hard.?cap|req\s*cap|event\s*cap|result\s*limit|rate.?limit|too many|limit exceeded|max events/i.test(
+    message,
+  );
+}
+
 export function createSimplePoolPublisher(input: {
   relayUrls: string[];
   signer: NostrSigner;
@@ -112,6 +119,7 @@ function querySingleRelayPage(
   const events: Event[] = [];
   let settled = false;
   let sawClose = false;
+  let sawCapNotice = false;
 
   return new Promise<RelayPageQueryOutcome>((resolve) => {
     const finish = (outcome: RelayPageQueryOutcome) => {
@@ -125,6 +133,26 @@ function querySingleRelayPage(
       }
       resolve(outcome);
     };
+
+    // Attach NOTICE listener on the concrete relay so silent/hard REQ caps
+    // advertised by the relay are visible to pagination (not only test doubles).
+    void pool
+      .ensureRelay(normalizeURL(relayUrl), {
+        connectionTimeout: Math.min(params.pageTimeoutMs, 5_000),
+      })
+      .then((relay) => {
+        if (settled) return;
+        const previous = relay.onnotice;
+        relay.onnotice = (message: string) => {
+          if (looksLikeRelayCapNotice(message)) {
+            sawCapNotice = true;
+          }
+          previous?.(message);
+        };
+      })
+      .catch(() => {
+        /* subscribe path reports connection failures via onclose */
+      });
 
     const sub = pool.subscribe([relayUrl], filter, {
       // Keep pool-synthesized EOSE well after our authoritative page timeout.
@@ -143,7 +171,13 @@ function querySingleRelayPage(
             });
             return;
           }
-          finish({ status: "complete", events });
+          // Only NOTICE (or an explicit adapter) proves a relay-side cap.
+          // Hitting the client-requested `limit` is normal pagination, not truncation.
+          finish({
+            status: "complete",
+            events,
+            ...(sawCapNotice ? { truncated: true } : {}),
+          });
         });
       },
       onclose() {

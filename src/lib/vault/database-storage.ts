@@ -93,6 +93,14 @@ class DualCasNoteConflictError extends Error {
   }
 }
 
+/** Internal: abort dual-CAS txn when the note row is missing after revision wrote. */
+class DualCasNoteMissingError extends Error {
+  constructor() {
+    super("dual_cas_note_missing");
+    this.name = "DualCasNoteMissingError";
+  }
+}
+
 /** PostgreSQL-backed vault storage with stable note ids and revision history. */
 export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
   private readonly searchIndex = new PostgresVaultSearchIndex();
@@ -1134,7 +1142,8 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
           .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)))
           .limit(1);
         if (noteRow.length === 0) {
-          return { status: "missing" as const };
+          // Returning here would commit the revision update — abort instead.
+          throw new DualCasNoteMissingError();
         }
         // Roll back revision write by aborting the transaction.
         throw new DualCasNoteConflictError();
@@ -1144,6 +1153,9 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     }).catch((error) => {
       if (error instanceof DualCasNoteConflictError) {
         return { status: "conflict" as const, note: "conflict" as const };
+      }
+      if (error instanceof DualCasNoteMissingError) {
+        return { status: "missing" as const };
       }
       throw error;
     });

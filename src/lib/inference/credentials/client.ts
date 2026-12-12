@@ -14,7 +14,10 @@ import type {
   ByokCredentials,
   InferenceCredentialMode,
 } from "@/types/inference-credentials";
-import { buildByokPassThroughHeaders } from "./headers";
+import {
+  buildByokPassThroughHeaders,
+  buildExplicitProviderConsentHeaders,
+} from "./headers";
 import {
   clearByokCredentials,
   getByokCredentialStatus,
@@ -31,6 +34,8 @@ import {
   readInferenceCredentialMode,
   writeInferenceCredentialMode,
 } from "./mode";
+import { getClientProviderConsents } from "./client-consents";
+import { resolveByokProviderId } from "./create-model";
 
 function resolveDriver(userId?: string | null) {
   if (userId) {
@@ -143,5 +148,14 @@ export async function buildClientByokChatHeaders(
       "x-agentmem-inference-mode": "byok",
     };
   }
-  return buildByokPassThroughHeaders(credentials);
+  const headers = buildByokPassThroughHeaders(credentials);
+  const providerId = resolveByokProviderId(credentials);
+  const consentedAt = getClientProviderConsents(userId)[providerId];
+  if (consentedAt) {
+    Object.assign(
+      headers,
+      buildExplicitProviderConsentHeaders(providerId, consentedAt),
+    );
+  }
+  return headers;
 }

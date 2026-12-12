@@ -2,34 +2,9 @@
 
 import { useAuth } from "@clerk/nextjs";
 import { useEffect } from "react";
-import {
-  bindAccountScope,
-  clearAccountScope,
-  getActiveAccountUserId,
-} from "@/lib/account/account-scope";
+import { syncAccountScopeFromAuth } from "@/lib/account/account-scope-host-sync";
 import { ensureAccountRuntimeTeardownRegistered } from "@/lib/account/account-runtime-teardown";
-import {
-  adoptEncryptedLocalGuestVaultOnSignIn,
-  localGuestVaultRequiresEncryptedAdoptionConsent,
-} from "@/lib/account/encrypted-guest-adoption";
-import {
-  beginEncryptedGuestAdoptionPrompt,
-  clearEncryptedGuestAdoptionGate,
-  getEncryptedGuestAdoptionDecision,
-  getPendingEncryptedGuestAdoption,
-  peekEncryptedGuestAdoptionPassphrase,
-  subscribeEncryptedGuestAdoption,
-} from "@/lib/account/guest-adoption-consent";
-import {
-  adoptLocalGuestVaultOnSignIn,
-  isLocalGuestUserId,
-} from "@/lib/account/local-guest-identity";
-import {
-  hasExplicitSignOutIntent,
-  readOfflineVaultUserId,
-  rememberVaultUserId,
-  shouldClearRememberedVaultUserOnExplicitSignOut,
-} from "@/lib/vault/client/offline-vault-user";
+import { subscribeEncryptedGuestAdoption } from "@/lib/account/guest-adoption-consent";
 import {
   getClientVaultStorage,
   getInnerClientVaultStorage,
@@ -52,139 +27,33 @@ export function AccountScopeHost() {
     if (!isLoaded) return;
 
     let cancelled = false;
+    let running: Promise<void> | null = null;
 
     const run = async () => {
-      const remembered = readOfflineVaultUserId();
-      const explicitSignOut = shouldClearRememberedVaultUserOnExplicitSignOut({
-        isAuthLoaded: isLoaded,
-        isSignedIn: signedIn,
-        explicitSignOutIntent: hasExplicitSignOutIntent(),
-      });
-
-      if (explicitSignOut) {
-        clearEncryptedGuestAdoptionGate();
-        const leaving = remembered ?? getActiveAccountUserId();
-        await clearAccountScope({ previousUserId: leaving, reason: "sign_out" });
-        return;
-      }
-
-      const effectiveUserId = (signedIn && userId ? userId : null) ?? remembered;
-      if (!effectiveUserId) {
-        if (getActiveAccountUserId()) {
-          await clearAccountScope({ reason: "sign_out" });
-        }
-        return;
-      }
-
-      if (
-        signedIn &&
-        userId &&
-        remembered &&
-        isLocalGuestUserId(remembered) &&
-        remembered !== userId
-      ) {
-        const needsEncryptedConsent =
-          await localGuestVaultRequiresEncryptedAdoptionConsent({
-            guestUserId: remembered,
-            storage: getInnerClientVaultStorage(),
-          });
-
-        if (needsEncryptedConsent) {
-          const pending = getPendingEncryptedGuestAdoption();
-          if (
-            !pending ||
-            pending.guestUserId !== remembered ||
-            pending.clerkUserId !== userId
-          ) {
-            beginEncryptedGuestAdoptionPrompt({
-              guestUserId: remembered,
-              clerkUserId: userId,
-            });
-          }
-
-          const decision = getEncryptedGuestAdoptionDecision();
-          if (!decision) {
-            // Stay on guest scope until the user consents or skips.
-            if (getActiveAccountUserId() !== remembered) {
-              await bindAccountScope({
-                userId: remembered,
-                rememberedUserId: remembered,
-              });
-              ensureClientRelaySyncLifecycle();
-            }
-            return;
-          }
-
-          if (decision === "adopt_encrypted") {
-            const passphrase = peekEncryptedGuestAdoptionPassphrase();
-            if (!passphrase) {
-              beginEncryptedGuestAdoptionPrompt({
-                guestUserId: remembered,
-                clerkUserId: userId,
-              });
-              return;
-            }
-            try {
-              await adoptEncryptedLocalGuestVaultOnSignIn({
-                guestUserId: remembered,
-                clerkUserId: userId,
-                consent: "adopt_encrypted",
-                guestPassphrase: passphrase,
-                storage: getClientVaultStorage(),
-              });
-            } catch {
-              // Abort without switching — keep guest bound and re-prompt.
-              clearEncryptedGuestAdoptionGate();
-              beginEncryptedGuestAdoptionPrompt({
-                guestUserId: remembered,
-                clerkUserId: userId,
-              });
-              if (getActiveAccountUserId() !== remembered) {
-                await bindAccountScope({
-                  userId: remembered,
-                  rememberedUserId: remembered,
-                });
-              }
-              return;
-            }
-          }
-          // decision === "skip" → switch without adopting encrypted guest rows
-          clearEncryptedGuestAdoptionGate();
-        } else {
-          try {
-            await adoptLocalGuestVaultOnSignIn({
-              guestUserId: remembered,
-              clerkUserId: userId,
-              storage: getInnerClientVaultStorage(),
-            });
-          } catch {
-            // Plaintext adoption is best-effort; guest rows remain under guest id.
-          }
-        }
-      }
-
       if (cancelled) return;
-
-      if (signedIn && userId) {
-        rememberVaultUserId(userId);
-      }
-
-      const bindTarget =
-        (signedIn && userId ? userId : null) ?? remembered ?? effectiveUserId;
-      await bindAccountScope({
-        userId: bindTarget,
-        rememberedUserId: remembered,
-        reason:
-          getActiveAccountUserId() && getActiveAccountUserId() !== bindTarget
-            ? "account_switch"
-            : "account_switch",
+      await syncAccountScopeFromAuth({
+        isLoaded,
+        isSignedIn: signedIn,
+        userId,
+        getInnerStorage: () => getInnerClientVaultStorage(),
+        getClientStorage: () => getClientVaultStorage(),
+        ensureRelaySyncLifecycle: () => ensureClientRelaySyncLifecycle(),
       });
-      ensureClientRelaySyncLifecycle();
     };
 
-    void run();
+    const enqueue = () => {
+      running = (running ?? Promise.resolve())
+        .catch(() => undefined)
+        .then(async () => {
+          if (cancelled) return;
+          await run();
+        });
+      void running;
+    };
+
+    enqueue();
     const unsubscribe = subscribeEncryptedGuestAdoption(() => {
-      void run();
+      enqueue();
     });
 
     return () => {
