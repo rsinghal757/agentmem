@@ -10,7 +10,14 @@ import { exportWrappedVaultKeyJson } from "@/lib/crypto/vault-key-storage";
 import { useUser } from "@clerk/nextjs";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { prepareLocalVaultEncryptionAtRest } from "@/lib/vault/client/encrypted-vault-at-rest";
+import {
+  countUnencryptedAtRest,
+  purgeHostedPlaintextRevisions,
+  runEncryptExistingVaultAtRest,
+  type EncryptExistingVaultProgress,
+} from "@/lib/vault/client/encrypt-existing-vault-at-rest";
 import { useVaultSessionUnlocked } from "@/lib/vault/client/use-vault-session-unlocked";
+import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import {
   fetchHostedEncryptionPolicy,
   hostedPolicyOutOfSync,
@@ -31,10 +38,28 @@ export function VaultEncryptionSettings() {
   const [serverFlag, setServerFlag] = useState<HostedEncryptionPolicyState | null>(null);
   const [serverSyncError, setServerSyncError] = useState<string | null>(null);
   const [exportedWrap, setExportedWrap] = useState<string | null>(null);
+  const [unencryptedCount, setUnencryptedCount] = useState<number | null>(null);
+  const [migrateProgress, setMigrateProgress] = useState<EncryptExistingVaultProgress | null>(
+    null,
+  );
+  const [purgeConfirm, setPurgeConfirm] = useState(false);
 
   const refresh = useCallback(() => {
     setEnabled(session.isEncryptionEnabled());
   }, [session]);
+
+  const refreshUnencryptedCount = useCallback(async () => {
+    if (!user?.id || !session.isEncryptionEnabled()) {
+      setUnencryptedCount(null);
+      return;
+    }
+    try {
+      const counts = await countUnencryptedAtRest(getClientVaultStorage(), user.id);
+      setUnencryptedCount(counts.total);
+    } catch {
+      setUnencryptedCount(null);
+    }
+  }, [session, user?.id]);
 
   const loadServerPolicy = useCallback(async () => {
     const result = await fetchHostedEncryptionPolicy();
@@ -49,7 +74,14 @@ export function VaultEncryptionSettings() {
   useEffect(() => {
     refresh();
     void loadServerPolicy();
-  }, [refresh, loadServerPolicy]);
+    void refreshUnencryptedCount();
+  }, [refresh, loadServerPolicy, refreshUnencryptedCount]);
+
+  useEffect(() => {
+    if (unlocked) {
+      void refreshUnencryptedCount();
+    }
+  }, [unlocked, refreshUnencryptedCount]);
 
   const outOfSync = hostedPolicyOutOfSync(enabled, serverFlag);
 
@@ -124,8 +156,10 @@ export function VaultEncryptionSettings() {
           Vault encryption
         </CardTitle>
         <CardDescription>
-          Separate from your Nostr signing key. Encrypted notes stay opaque on disk, IndexedDB, and
-          hosted storage. Existing plaintext notes are untouched until you edit them while unlocked.
+          Separate from your Nostr signing key. New writes are encrypted automatically once
+          encryption is enabled. Existing plaintext note heads and historical revisions stay
+          readable but remain unencrypted at rest until you run &quot;Encrypt existing notes &amp;
+          history&quot; while unlocked (resumable; your passphrase never leaves this device).
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -164,6 +198,11 @@ export function VaultEncryptionSettings() {
               : "Enabled — locked"
             : "Disabled (plaintext at rest)"}
           {serverFlag?.atRestEncryptionEnabled ? " · Hosted ciphertext required" : ""}
+          {enabled && unencryptedCount != null && unencryptedCount > 0
+            ? ` · ${unencryptedCount} plaintext item(s) at rest`
+            : enabled && unencryptedCount === 0
+              ? " · No plaintext notes detected at rest"
+              : ""}
         </p>
 
         {!enabled ? (
@@ -200,11 +239,90 @@ export function VaultEncryptionSettings() {
         ) : (
           <div className="space-y-3">
             {!unlocked ? (
-              <VaultUnlockPanel variant="settings" onUnlocked={refresh} />
+              <VaultUnlockPanel
+                variant="settings"
+                onUnlocked={() => {
+                  refresh();
+                  void refreshUnencryptedCount();
+                }}
+              />
             ) : (
-              <Button variant="outline" onClick={handleLock}>
-                Lock session
-              </Button>
+              <>
+                <Button variant="outline" onClick={handleLock}>
+                  Lock session
+                </Button>
+                <div className="rounded-md border p-3 space-y-2">
+                  <p className="text-sm font-medium">Encrypt existing notes &amp; history</p>
+                  <p className="text-[13px] text-[var(--text-muted)]">
+                    Seals plaintext note bodies and revision markdown into vault envelopes with
+                    compare-and-swap guards. Safe to retry if interrupted.
+                  </p>
+                  {migrateProgress ? (
+                    <p className="text-xs font-mono">
+                      {migrateProgress.encrypted}/{migrateProgress.total} encrypted ·{" "}
+                      {migrateProgress.skipped} skipped · {migrateProgress.errors} errors
+                    </p>
+                  ) : null}
+                  <Button
+                    type="button"
+                    disabled={busy || !user?.id}
+                    onClick={() => {
+                      if (!user?.id) return;
+                      setBusy(true);
+                      setError(null);
+                      void runEncryptExistingVaultAtRest(user.id, setMigrateProgress)
+                        .then(async () => {
+                          await refreshUnencryptedCount();
+                        })
+                        .catch((cause) => {
+                          setError(cause instanceof Error ? cause.message : "Migration failed");
+                        })
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    Encrypt existing notes &amp; history
+                  </Button>
+                </div>
+                {serverFlag?.atRestEncryptionEnabled ? (
+                  <div className="rounded-md border border-amber-500/30 p-3 space-y-2">
+                    <p className="text-sm font-medium">Hosted plaintext revision purge</p>
+                    <p className="text-[13px] text-[var(--text-muted)]">
+                      After sealing, remove server-side revision rows that still contain plaintext
+                      markdown. Zero-knowledge: the server never receives your vault key.
+                    </p>
+                    <label className="flex items-start gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={purgeConfirm}
+                        onChange={(e) => setPurgeConfirm(e.target.checked)}
+                      />
+                      <span>
+                        I sealed existing notes and understand this permanently deletes plaintext
+                        revision snapshots on the server.
+                      </span>
+                    </label>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      disabled={busy || !purgeConfirm || !user?.id}
+                      onClick={() => {
+                        if (!user?.id) return;
+                        setBusy(true);
+                        setError(null);
+                        void purgeHostedPlaintextRevisions(user.id)
+                          .then(() => refreshUnencryptedCount())
+                          .catch((cause) => {
+                            setError(cause instanceof Error ? cause.message : "Purge failed");
+                          })
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      Purge hosted plaintext revisions
+                    </Button>
+                  </div>
+                ) : null}
+              </>
             )}
             <Button variant="outline" onClick={handleExportWrap}>
               Export wrapped key JSON

@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## 0xMem pre-main hardening PR B (2026-12-12)
+
+- Branch `cursor/vault-hardening-pr-b-9402` (PR #75): envelope **v2** AEAD with caller note/revision identity checks on decrypt; head **writes** stay v1 until a post-commit revision id exists (restore/revision paths may emit v2). Vault wrap **v2** + unlock upgrade uses matching **active** key-ring entry during pending rotation. Nostr device key generated outside IDB write transactions; `createPersisted` awaits storage before bind. SW precache artifacts excluded from PR diff vs `dev`.
+
 ## 0xMem PR 16 (2026-12-11)
 
 - Branch `cursor/pr-16-onboarding-migration-mvp-a134`: onboarding modal + `onboarding-state`, unified Settings nav, `/settings/portability` (ZIP export/import, hosted→local wizard), `WorkspaceStatusChips`, docs `docs/roadmap/16-onboarding-migration-mvp.md`. Final roadmap PR (16/16) after PR 11 #73 on `dev`.

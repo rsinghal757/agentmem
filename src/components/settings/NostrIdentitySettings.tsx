@@ -239,7 +239,7 @@ export function NostrIdentitySettings() {
       setError("Browser storage is not available");
       return false;
     }
-    const nsec = LocalKeyNostrSigner.exportPersistedNsec(globalThis.localStorage);
+    const nsec = await LocalKeyNostrSigner.exportPersistedNsec(globalThis.localStorage);
     if (!nsec) {
       setError("No stored local key to export");
       return false;
@@ -282,8 +282,7 @@ export function NostrIdentitySettings() {
     setError(null);
     setBusy("local-generate");
     try {
-      const signer = LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
-        persist: true,
+      const signer = await LocalKeyNostrSigner.createPersisted(generateSecretKey(), {
         acknowledgedRisk: true,
         replaceExisting: replacingStoredKey,
         expectedExistingPubkey: replaceTargetPubkeyHex ?? undefined,
@@ -330,8 +329,7 @@ export function NostrIdentitySettings() {
     setBusy("local-import");
     try {
       const secret = parseImportedNsec(importNsec);
-      const signer = LocalKeyNostrSigner.fromSecretKey(secret, {
-        persist: true,
+      const signer = await LocalKeyNostrSigner.createPersisted(secret, {
         acknowledgedRisk: true,
         replaceExisting: replacingStoredKey,
         expectedExistingPubkey: replaceTargetPubkeyHex ?? undefined,
@@ -389,7 +387,7 @@ export function NostrIdentitySettings() {
     const nsec =
       typeof globalThis.localStorage !== "undefined" &&
       LocalKeyNostrSigner.hasPersistedKey(globalThis.localStorage)
-        ? LocalKeyNostrSigner.exportPersistedNsec(globalThis.localStorage)
+        ? await LocalKeyNostrSigner.exportPersistedNsec(globalThis.localStorage)
         : localSigner.exportSecretNsec();
     if (!nsec) {
       setError("No local key loaded to export");
@@ -611,10 +609,10 @@ export function NostrIdentitySettings() {
           <div className="space-y-2 rounded-lg border border-dashed border-amber-300/80 bg-amber-50/50 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
             <p className="text-[13px] font-medium text-[var(--text-strong)]">Local key (advanced)</p>
             <p className="text-[12px] leading-relaxed text-amber-950 dark:text-amber-100">
-              <strong>Plaintext storage:</strong> your nsec is saved unencrypted in this browser&apos;s
-              localStorage. Anyone with access to this profile (or malicious scripts on this origin) can
-              sign as you. Key wrapping ships in PR 08 — export your nsec and prefer NIP-07 or a bunker
-              when you can.
+              <strong>Wrapped local storage:</strong> your nsec is encrypted in this browser (vault key or a
+              device-only key in IndexedDB) — never as raw hex in localStorage. Malicious scripts on this
+              origin could still abuse an unlocked session; export your nsec as backup and prefer NIP-07 or
+              a bunker when you can.
             </p>
             <label className="flex items-start gap-2 text-[12px] text-[var(--text-muted)]">
               <input

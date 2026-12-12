@@ -1,4 +1,4 @@
-import type { WrappedVaultKeyRecordV1 } from "./vault-key";
+import type { WrappedVaultKeyRecord } from "./vault-key";
 import { parseWrappedVaultKeyRecord } from "./vault-key";
 
 export const WRAPPED_VAULT_KEY_PENDING_STORAGE_KEY = "0xmem.vault.wrapped-key-pending";
@@ -17,7 +17,7 @@ type Driver = {
   removeItem(key: string): void;
 };
 
-export function readPendingWrappedVaultKey(driver: Driver): WrappedVaultKeyRecordV1 | null {
+export function readPendingWrappedVaultKey(driver: Driver): WrappedVaultKeyRecord | null {
   const raw = driver.getItem(WRAPPED_VAULT_KEY_PENDING_STORAGE_KEY);
   if (!raw) return null;
   return parseWrappedVaultKeyRecord(raw);
@@ -25,7 +25,7 @@ export function readPendingWrappedVaultKey(driver: Driver): WrappedVaultKeyRecor
 
 export function writePendingWrappedVaultKey(
   driver: Driver,
-  record: WrappedVaultKeyRecordV1,
+  record: WrappedVaultKeyRecord,
 ): void {
   driver.setItem(WRAPPED_VAULT_KEY_PENDING_STORAGE_KEY, JSON.stringify(record));
 }

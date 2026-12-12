@@ -804,4 +804,67 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     const note = this.getStoredAtPath(userId, filePath);
     return note !== undefined && !note.deleted;
   }
+
+  async patchRevisionMarkdown(
+    userId: string,
+    revisionId: string,
+    markdown: string,
+  ): Promise<void> {
+    const revision = await this.getRevision(userId, revisionId);
+    if (!revision) return;
+    revision.markdown = markdown;
+    const list = this.revisionsByNote.get(noteIdentityKey(userId, revision.noteId));
+    if (!list) return;
+    const index = list.findIndex((entry) => entry.revisionId === revisionId);
+    if (index >= 0) {
+      list[index] = revision;
+    }
+  }
+
+  async compareAndSetNoteContent(
+    userId: string,
+    path: string,
+    expectedContent: string,
+    nextContent: string,
+  ): Promise<"written" | "conflict" | "deleted" | "missing"> {
+    const existing = await this.read(userId, path);
+    if (existing === null) return "missing";
+    if (!(await this.exists(userId, path))) return "deleted";
+    if (existing !== expectedContent) return "conflict";
+    await this.patchNoteContentAtPath(userId, path, nextContent);
+    return "written";
+  }
+
+  async compareAndSetRevisionMarkdown(
+    userId: string,
+    revisionId: string,
+    expectedMarkdown: string,
+    nextMarkdown: string,
+  ): Promise<"written" | "conflict" | "deleted" | "missing"> {
+    const revision = await this.getRevision(userId, revisionId);
+    if (!revision) return "missing";
+    if (revision.markdown !== expectedMarkdown) return "conflict";
+    await this.patchRevisionMarkdown(userId, revisionId, nextMarkdown);
+    return "written";
+  }
+
+  async purgePlaintextRevisionsForUser(userId: string): Promise<number> {
+    const { isEncryptedNoteEnvelope } = await import("@/lib/crypto/note-envelope");
+    const revisions = await this.listAllRevisionsForUser(userId);
+    let purged = 0;
+    for (const revision of revisions) {
+      if (!revision.markdown || isEncryptedNoteEnvelope(revision.markdown)) {
+        continue;
+      }
+      const key = noteIdentityKey(userId, revision.noteId);
+      const list = this.revisionsByNote.get(key);
+      if (!list) continue;
+      this.revisionsByNote.set(
+        key,
+        list.filter((entry) => entry.revisionId !== revision.revisionId),
+      );
+      purged += 1;
+    }
+    return purged;
+  }
 }

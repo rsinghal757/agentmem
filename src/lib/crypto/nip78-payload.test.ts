@@ -44,16 +44,18 @@ describe("NIP-44 oxmem payload", () => {
       acknowledgedRisk: true,
       driver: ls,
     });
+    await signer.awaitPersistence();
     const pubkey = await signer.getPublicKey();
     const ciphertext = await encryptOxmemPayload(signer, pubkey, samplePayload());
     const b = generateSecretKey();
-    LocalKeyNostrSigner.fromSecretKey(b, {
+    const replacement = LocalKeyNostrSigner.fromSecretKey(b, {
       persist: true,
       acknowledgedRisk: true,
       driver: ls,
       replaceExisting: true,
       expectedExistingPubkey: pubkey,
     });
+    await replacement.awaitPersistence();
     await expect(encryptOxmemPayload(signer, pubkey, samplePayload())).rejects.toThrow(
       /local_key_storage_changed/,
     );

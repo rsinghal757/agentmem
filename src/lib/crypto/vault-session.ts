@@ -2,7 +2,8 @@ import {
   generateVaultKeyMaterial,
   unwrapVaultKey,
   wrapVaultKey,
-  type WrappedVaultKeyRecordV1,
+  type WrappedVaultKeyRecord,
+  wrappedVaultKeyNeedsUpgrade,
 } from "./vault-key";
 import {
   clearWrappedVaultKey,
@@ -113,7 +114,7 @@ export class VaultKeySession {
     return readWrappedVaultKey(this.driver) != null;
   }
 
-  getWrappedRecord(): WrappedVaultKeyRecordV1 | null {
+  getWrappedRecord(): WrappedVaultKeyRecord | null {
     if (!this.driver) return null;
     return readWrappedVaultKey(this.driver);
   }
@@ -235,7 +236,7 @@ export class VaultKeySession {
   }
 
   private async tryUnwrap(
-    record: WrappedVaultKeyRecordV1,
+    record: WrappedVaultKeyRecord,
     passphrase: string,
   ): Promise<Uint8Array | null> {
     try {
@@ -290,6 +291,31 @@ export class VaultKeySession {
     };
   }
 
+  private async maybeUpgradeStoredWrap(
+    passphrase: string,
+    activeKey: Uint8Array,
+    activeRecord: WrappedVaultKeyRecord,
+  ): Promise<void> {
+    if (!this.driver || !wrappedVaultKeyNeedsUpgrade(activeRecord)) {
+      return;
+    }
+    await withVaultKeyMutationLock(async () => {
+      const latest = readWrappedVaultKey(this.driver!);
+      if (!latest || latest.keyId !== activeRecord.keyId) {
+        return;
+      }
+      if (!wrappedVaultKeyNeedsUpgrade(latest)) {
+        return;
+      }
+      const upgraded = await wrapVaultKey(activeKey, passphrase, {
+        vaultId: latest.vaultId,
+        keyId: latest.keyId,
+        acknowledgedLockout: true,
+      });
+      writeWrappedVaultKey(this.driver!, upgraded);
+    });
+  }
+
   async unlock(
     passphrase: string,
     options?: { rotationPassphrase?: string },
@@ -299,6 +325,21 @@ export class VaultKeySession {
     let built: UnlockedVaultSession | null = null;
     try {
       built = await this.buildUnlockedFromPassphrase(passphrase, options);
+      if (this.driver) {
+        const activeRecord = readWrappedVaultKey(this.driver);
+        if (activeRecord && built) {
+          const activeKeyEntry = built.decryptKeyRing.find(
+            (entry) => entry.keyId === activeRecord.keyId,
+          );
+          if (activeKeyEntry) {
+            await this.maybeUpgradeStoredWrap(
+              passphrase,
+              activeKeyEntry.vaultKey,
+              activeRecord,
+            );
+          }
+        }
+      }
       if (afterUnwrapBeforeUnlockInstallHookForTests) {
         await afterUnwrapBeforeUnlockInstallHookForTests();
       }

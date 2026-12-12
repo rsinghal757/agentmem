@@ -1,13 +1,13 @@
 import type { EventTemplate, VerifiedEvent } from "nostr-tools";
 import { finalizeEvent, getPublicKey } from "nostr-tools/pure";
-import { hexToBytes } from "nostr-tools/utils";
 import type { NostrSigner } from "@/types/nostr-signer";
 import {
   clearLocalNostrKeyRecord,
   encodeSecretForExport,
   exportPersistedNsec as exportPersistedNsecFromStorage,
-  readLocalNostrKeyRecord,
-  readPersistedPubkeyHex as readPersistedPubkeyHexFromStorage,
+  hasLocalNostrKeyRecord,
+  readLocalNostrKeySecret,
+  readPersistedPubkeyHexSync as readPersistedPubkeyHexFromStorage,
   validateImportableSecretKey,
   writeLocalNostrKeyRecord,
   type LocalKeyStorageDriver,
@@ -20,12 +20,14 @@ function defaultBrowserDriver(): LocalKeyStorageDriver | null {
 }
 
 /**
- * Browser-stored secp256k1 key. Private material stays in localStorage only.
+ * Browser-stored secp256k1 key. Wrapped secret material never stored as plaintext hex.
  */
 export class LocalKeyNostrSigner implements NostrSigner {
   readonly kind = "local-key" as const;
 
   private secretKey: Uint8Array | null = null;
+  private persistedPubkeyHex: string | null = null;
+  private pendingPersist: Promise<void> | null = null;
   /** True once this signer's key was written to / loaded from storage, so storage is authoritative. */
   private boundToStorage = false;
 
@@ -41,26 +43,62 @@ export class LocalKeyNostrSigner implements NostrSigner {
       driver?: LocalKeyStorageDriver;
       replaceExisting?: boolean;
       expectedExistingPubkey?: string;
+      vaultKey?: Uint8Array | null;
     },
   ): LocalKeyNostrSigner {
-    validateImportableSecretKey(secretKey);
+    const pubkeyHex = validateImportableSecretKey(secretKey);
     const signer = new LocalKeyNostrSigner(options?.driver ?? defaultBrowserDriver());
     signer.secretKey = secretKey;
+    signer.persistedPubkeyHex = pubkeyHex;
     if (options?.persist && signer.driver) {
-      writeLocalNostrKeyRecord(signer.driver, secretKey, options.acknowledgedRisk ?? true, {
-        replaceExisting: options.replaceExisting ?? false,
-        expectedExistingPubkey: options.expectedExistingPubkey,
+      signer.pendingPersist = writeLocalNostrKeyRecord(
+        signer.driver,
+        secretKey,
+        options.acknowledgedRisk ?? true,
+        {
+          replaceExisting: options.replaceExisting ?? false,
+          expectedExistingPubkey: options.expectedExistingPubkey,
+          vaultKey: options.vaultKey,
+        },
+      ).then(() => {
+        signer.boundToStorage = true;
       });
-      signer.boundToStorage = true;
     }
     return signer;
   }
 
-  async loadFromStorage(): Promise<boolean> {
+  /** Persist and return a signer ready for storage-bound use (production import/generate). */
+  static async createPersisted(
+    secretKey: Uint8Array,
+    options?: {
+      acknowledgedRisk?: boolean;
+      driver?: LocalKeyStorageDriver;
+      replaceExisting?: boolean;
+      expectedExistingPubkey?: string;
+      vaultKey?: Uint8Array | null;
+    },
+  ): Promise<LocalKeyNostrSigner> {
+    const signer = LocalKeyNostrSigner.fromSecretKey(secretKey, {
+      ...options,
+      persist: true,
+      acknowledgedRisk: options?.acknowledgedRisk ?? true,
+    });
+    await signer.awaitPersistence();
+    return signer;
+  }
+
+  async awaitPersistence(): Promise<void> {
+    if (this.pendingPersist) {
+      await this.pendingPersist;
+    }
+  }
+
+  async loadFromStorage(options?: { vaultKey?: Uint8Array | null }): Promise<boolean> {
     if (!this.driver) return false;
-    const record = readLocalNostrKeyRecord(this.driver);
-    if (!record) return false;
-    const secretKey = hexToBytes(record.secretHex);
+    const secretKey = await readLocalNostrKeySecret(this.driver, {
+      vaultKey: options?.vaultKey,
+    });
+    if (!secretKey) return false;
     try {
       validateImportableSecretKey(secretKey);
     } catch {
@@ -68,6 +106,7 @@ export class LocalKeyNostrSigner implements NostrSigner {
       return false;
     }
     this.secretKey = secretKey;
+    this.persistedPubkeyHex = getPublicKey(secretKey);
     this.boundToStorage = true;
     return true;
   }
@@ -86,8 +125,8 @@ export class LocalKeyNostrSigner implements NostrSigner {
   private requireUsableSecretKey(): Uint8Array {
     const secretKey = this.requireSecretKey();
     if (this.boundToStorage && this.driver) {
-      const persistedPubkey = readPersistedPubkeyHexFromStorage(this.driver);
-      if (!persistedPubkey || persistedPubkey !== getPublicKey(secretKey)) {
+      const storedPubkey = readPersistedPubkeyHexFromStorage(this.driver);
+      if (!storedPubkey || storedPubkey !== getPublicKey(secretKey)) {
         throw new Error("local_key_storage_changed");
       }
     }
@@ -115,17 +154,19 @@ export class LocalKeyNostrSigner implements NostrSigner {
   /** End the in-memory session without deleting the persisted key. */
   async disconnect(): Promise<void> {
     this.secretKey = null;
+    this.persistedPubkeyHex = null;
     this.boundToStorage = false;
   }
 
   /** Permanently remove the key from browser storage (destructive). */
   async forgetStoredKey(options?: { expectedExistingPubkey?: string }): Promise<void> {
-    if (this.driver && readLocalNostrKeyRecord(this.driver)) {
+    if (this.driver && hasLocalNostrKeyRecord(this.driver)) {
       if (!options?.expectedExistingPubkey) {
         throw new Error("expected_existing_pubkey_required");
       }
     }
     this.secretKey = null;
+    this.persistedPubkeyHex = null;
     this.boundToStorage = false;
     if (this.driver) {
       clearLocalNostrKeyRecord(this.driver, {
@@ -140,10 +181,10 @@ export class LocalKeyNostrSigner implements NostrSigner {
   }
 
   static hasPersistedKey(driver: LocalKeyStorageDriver): boolean {
-    return readLocalNostrKeyRecord(driver) != null;
+    return hasLocalNostrKeyRecord(driver);
   }
 
-  static exportPersistedNsec(driver: LocalKeyStorageDriver): string | null {
+  static exportPersistedNsec(driver: LocalKeyStorageDriver): Promise<string | null> {
     return exportPersistedNsecFromStorage(driver);
   }
 

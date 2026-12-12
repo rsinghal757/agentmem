@@ -4,7 +4,7 @@ import {
 } from "./constants";
 import {
   parseWrappedVaultKeyRecord,
-  type WrappedVaultKeyRecordV1,
+  type WrappedVaultKeyRecord,
 } from "./vault-key";
 
 export type VaultKeyStorageDriver = {
@@ -15,7 +15,7 @@ export type VaultKeyStorageDriver = {
 
 export function readWrappedVaultKey(
   driver: VaultKeyStorageDriver,
-): WrappedVaultKeyRecordV1 | null {
+): WrappedVaultKeyRecord | null {
   const raw = driver.getItem(WRAPPED_VAULT_KEY_STORAGE_KEY);
   if (!raw) return null;
   return parseWrappedVaultKeyRecord(raw);
@@ -23,7 +23,7 @@ export function readWrappedVaultKey(
 
 export function writeWrappedVaultKey(
   driver: VaultKeyStorageDriver,
-  record: WrappedVaultKeyRecordV1,
+  record: WrappedVaultKeyRecord,
 ): void {
   driver.setItem(WRAPPED_VAULT_KEY_STORAGE_KEY, JSON.stringify(record));
 }
@@ -34,7 +34,7 @@ export function writeWrappedVaultKey(
  */
 export function commitInitialWrappedVaultKeyIfAbsent(
   driver: VaultKeyStorageDriver,
-  record: WrappedVaultKeyRecordV1,
+  record: WrappedVaultKeyRecord,
 ): boolean {
   if (readWrappedVaultKey(driver) != null) {
     return false;

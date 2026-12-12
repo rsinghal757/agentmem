@@ -36,11 +36,12 @@ describe("ensurePersistedNostrSignerLoaded", () => {
   });
 
   test("hydrates active signer from localStorage when unset", async () => {
-    LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
+    const signer = LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
       persist: true,
       acknowledgedRisk: true,
       driver: globalThis.localStorage,
     });
+    await signer.awaitPersistence();
     expect(getNostrSigner()).toBeNull();
     expect(await ensurePersistedNostrSignerLoaded()).toBe(true);
     expect(getNostrSigner()?.kind).toBe("local-key");

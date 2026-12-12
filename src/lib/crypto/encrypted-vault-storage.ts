@@ -152,6 +152,31 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     return session;
   }
 
+  private tryRevisionInner(): RevisionPatchableStorage | null {
+    if (!isRevisionCapableStorage(this.inner)) {
+      return null;
+    }
+    return this.inner as RevisionPatchableStorage;
+  }
+
+  private async envelopeBindingForPath(
+    userId: string,
+    path: string,
+    revisionId?: string,
+  ): Promise<{ noteId: string; revisionId: string }> {
+    const inner = this.tryRevisionInner();
+    if (inner) {
+      const head = await inner.getNoteHead(userId, path);
+      if (head) {
+        return {
+          noteId: head.noteId,
+          revisionId: revisionId ?? head.currentRevisionId ?? "",
+        };
+      }
+    }
+    return { noteId: "", revisionId: revisionId ?? "" };
+  }
+
   private async decryptRevisionBody(
     userId: string,
     revision: NoteRevision,
@@ -165,6 +190,8 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       userId,
       path: revision.path,
       envelope: revision.markdown,
+      noteId: revision.noteId,
+      revisionId: revision.revisionId,
     });
     this.cryptoGuard.assertEpochUnchanged(epoch);
     return { ...revision, markdown };
@@ -203,14 +230,21 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     path: string;
     plaintext: string;
     epoch: number;
+    noteId?: string;
+    revisionId?: string;
   }): Promise<string> {
     const session = this.cryptoGuard.assertEpochUnchanged(params.epoch);
+    const idBinding =
+      params.noteId !== undefined && params.revisionId !== undefined
+        ? { noteId: params.noteId, revisionId: params.revisionId }
+        : undefined;
     return encryptNoteContent({
       vaultKey: session.vaultKey,
       keyId: session.keyId,
       userId: params.userId,
       path: params.path,
       plaintext: params.plaintext,
+      ...(idBinding ?? {}),
     });
   }
 
@@ -221,11 +255,14 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       return raw;
     }
     const { epoch, session } = this.cryptoGuard.begin();
+    const binding = await this.envelopeBindingForPath(userId, filePath);
     const plaintext = await decryptNoteContentWithKeyRing({
       keyRing: session.decryptKeyRing,
       userId,
       path: filePath,
       envelope: raw,
+      ...(binding.noteId ? { noteId: binding.noteId } : {}),
+      ...(binding.revisionId ? { revisionId: binding.revisionId } : {}),
     });
     this.cryptoGuard.assertEpochUnchanged(epoch);
     return plaintext;
@@ -238,6 +275,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     }
     await withEncryptWriteLifecycle(async () => {
       const { epoch, session } = this.cryptoGuard.begin();
+      // Head writes do not know the post-commit revision id yet; stay on v1 path AAD here.
       const envelope = await encryptNoteContent({
         vaultKey: session.vaultKey,
         keyId: session.keyId,
@@ -278,6 +316,8 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       userId,
       path: normalizedPath,
       plaintext: revision.markdown,
+      noteId: revision.noteId,
+      revisionId: revision.revisionId,
     });
     this.cryptoGuard.assertEpochUnchanged(epoch);
     return { ...revision, markdown: envelope };
@@ -581,6 +621,7 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       const plaintext = resolveRestoreContent(decrypted);
       const targetPath = await inner.previewRestoreTargetPath(userId, decrypted);
       this.cryptoGuard.assertEpochUnchanged(epoch);
+      // Restore commits a new revision row id; seal with path-only v1 until that id exists.
       const sealed = await this.sealPlaintextBlob({
         userId,
         path: targetPath,
@@ -670,12 +711,15 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       path: params.path,
       envelope: raw,
     });
+    const binding = await this.envelopeBindingForPath(params.userId, params.path);
     const envelope = await encryptNoteContent({
       vaultKey: params.newSession.vaultKey,
       keyId: params.newSession.keyId,
       userId: params.userId,
       path: params.path,
       plaintext,
+      noteId: binding.noteId,
+      revisionId: binding.revisionId,
     });
     await compareAndSetRawVaultBlob(
       this.inner,

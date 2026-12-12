@@ -39,6 +39,11 @@ beforeAll(async () => {
   NostrIdentitySettings = settings.NostrIdentitySettings;
 });
 
+async function seedStoredKey(secretKey = generateSecretKey()) {
+  await writeLocalNostrKeyRecord(dom.window.localStorage, secretKey, true);
+  return secretKey;
+}
+
 describe("NostrIdentitySettings", () => {
   let mountTarget: ReturnType<typeof dom.document.createElement>;
   let root: ReturnType<ReactDomClient["createRoot"]>;
@@ -63,18 +68,18 @@ describe("NostrIdentitySettings", () => {
     globalThis.fetch = originalFetch;
   });
 
-  test("renders signer panel and plaintext storage warning", async () => {
+  test("renders signer panel and wrapped storage warning", async () => {
     await act(async () => {
       root.render(createElement(NostrIdentitySettings));
     });
     const text = mountTarget.textContent ?? "";
     expect(text).toContain("Nostr signer");
     expect(text).toContain("never uploaded");
-    expect(text).toContain("Plaintext storage");
+    expect(text).toContain("Wrapped local storage");
   });
 
   test("prompts replace confirmation when generating over stored key", async () => {
-    writeLocalNostrKeyRecord(dom.window.localStorage, generateSecretKey(), true);
+    await seedStoredKey();
     await act(async () => {
       root.render(createElement(NostrIdentitySettings));
     });
@@ -110,7 +115,7 @@ describe("NostrIdentitySettings", () => {
   test("closes forget confirmation when stored key changes in another tab", async () => {
     const keyA = generateSecretKey();
     const keyB = generateSecretKey();
-    writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
+    await writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
     await act(async () => {
       root.render(createElement(NostrIdentitySettings));
     });
@@ -125,7 +130,7 @@ describe("NostrIdentitySettings", () => {
     });
     expect(mountTarget.textContent ?? "").toContain("Yes, forget key");
 
-    writeLocalNostrKeyRecord(dom.window.localStorage, keyB, true, {
+    await writeLocalNostrKeyRecord(dom.window.localStorage, keyB, true, {
       replaceExisting: true,
       expectedExistingPubkey: getPublicKey(keyA),
     });
@@ -143,7 +148,7 @@ describe("NostrIdentitySettings", () => {
   test("closes replace confirmation when stored key changes in another tab", async () => {
     const keyA = generateSecretKey();
     const keyB = generateSecretKey();
-    writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
+    await writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
     await act(async () => {
       root.render(createElement(NostrIdentitySettings));
     });
@@ -163,7 +168,7 @@ describe("NostrIdentitySettings", () => {
     });
     expect(mountTarget.textContent ?? "").toContain("Replace stored local key");
 
-    writeLocalNostrKeyRecord(dom.window.localStorage, keyB, true, {
+    await writeLocalNostrKeyRecord(dom.window.localStorage, keyB, true, {
       replaceExisting: true,
       expectedExistingPubkey: getPublicKey(keyA),
     });
@@ -195,7 +200,7 @@ describe("NostrIdentitySettings", () => {
   test("remount drops cached local signer when another tab replaced the stored key", async () => {
     const keyA = generateSecretKey();
     const keyB = generateSecretKey();
-    writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
+    await writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
     await act(async () => {
       root.render(createElement(NostrIdentitySettings));
     });
@@ -207,7 +212,7 @@ describe("NostrIdentitySettings", () => {
     // User leaves settings; storage listener is gone while unmounted.
     act(() => root.unmount());
     dom.window.localStorage.clear();
-    writeLocalNostrKeyRecord(dom.window.localStorage, keyB, true);
+    await writeLocalNostrKeyRecord(dom.window.localStorage, keyB, true);
     await remount();
 
     const text = mountTarget.textContent ?? "";
@@ -220,7 +225,7 @@ describe("NostrIdentitySettings", () => {
 
   test("remount disconnects cached local signer when another tab forgot the stored key", async () => {
     const keyA = generateSecretKey();
-    writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
+    await writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
     await act(async () => {
       root.render(createElement(NostrIdentitySettings));
     });
@@ -240,7 +245,7 @@ describe("NostrIdentitySettings", () => {
 
   test("remount keeps cached local signer when storage still matches", async () => {
     const keyA = generateSecretKey();
-    writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
+    await writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
     await act(async () => {
       root.render(createElement(NostrIdentitySettings));
     });
@@ -257,14 +262,14 @@ describe("NostrIdentitySettings", () => {
   test("window focus reconciles a signer whose stored key was replaced without a storage event", async () => {
     const keyA = generateSecretKey();
     const keyB = generateSecretKey();
-    writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
+    await writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
     await act(async () => {
       root.render(createElement(NostrIdentitySettings));
     });
     await flushEffects();
 
     dom.window.localStorage.clear();
-    writeLocalNostrKeyRecord(dom.window.localStorage, keyB, true);
+    await writeLocalNostrKeyRecord(dom.window.localStorage, keyB, true);
     await act(async () => {
       dom.window.dispatchEvent(new dom.window.Event("focus"));
     });
@@ -278,7 +283,7 @@ describe("NostrIdentitySettings", () => {
   test("sign link challenge refuses a key replaced in storage and never posts the link", async () => {
     const keyA = generateSecretKey();
     const keyB = generateSecretKey();
-    writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
+    await writeLocalNostrKeyRecord(dom.window.localStorage, keyA, true);
     const fetchMock = mock(async (input: unknown) => {
       const url = String(input);
       if (url.endsWith("/challenge")) {
@@ -299,7 +304,7 @@ describe("NostrIdentitySettings", () => {
 
     // Replaced while no event/focus/visibility reconciliation has run yet.
     dom.window.localStorage.clear();
-    writeLocalNostrKeyRecord(dom.window.localStorage, keyB, true);
+    await writeLocalNostrKeyRecord(dom.window.localStorage, keyB, true);
 
     const linkBtn = Array.from(mountTarget.querySelectorAll("button")).find((button) =>
       button.textContent?.includes("Sign link challenge"),
