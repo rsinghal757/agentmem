@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 2 / P1-3 Migration safety (2026-12-12)
+
+- Branch `cursor/migration-safety-p1-3-120f` targeting `dev`: fixed fresh-DB Drizzle chain (`0001` ambiguous CTE columns + path UPDATE CTE scope), expand-and-contract `note_id DEFAULT gen_random_uuid()` for origin/main writer compatibility (`0006`/`0011` + ensure helper), non-destructive down migrations under `src/db/migrations/down/`, rollback harness + live regression tests in `migration-safety.test.ts`. CI runs Postgres so live migration tests execute.
+
 ## Wave 2 / P1-5 Empty notes vs missing files (2026-12-12)
 
 - Branch `cursor/empty-vs-missing-p1-5-f989` targeting `dev`: empty note content (`""`) is strictly distinct from missing notes (`null` / 404). Fixed truthiness conflation in hosted POST `/api/vault/files`, local `vaultClientReadFile`, agent `vault_read`/`vault_link`, `NoteDocument`, encrypted move, revision CAS fallback, sealing/count/purge paths, Desk journal seeding (`VaultFileNotFoundError` only), and conflict merge empty drafts. Permanent regression suite `src/lib/vault/empty-vs-missing.test.ts` + `route.post.test.ts`. **891** tests.

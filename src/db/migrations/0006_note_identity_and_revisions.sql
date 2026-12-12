@@ -6,6 +6,9 @@ UPDATE "vault_notes"
 SET "note_id" = gen_random_uuid()::text
 WHERE "note_id" IS NULL;
 --> statement-breakpoint
+-- Expand-and-contract: DEFAULT keeps origin/main writers safe when they omit note_id.
+ALTER TABLE "vault_notes" ALTER COLUMN "note_id" SET DEFAULT gen_random_uuid()::text;
+--> statement-breakpoint
 ALTER TABLE "vault_notes" ALTER COLUMN "note_id" SET NOT NULL;
 --> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "vault_notes_user_note_id_unique" ON "vault_notes" USING btree ("user_id","note_id");

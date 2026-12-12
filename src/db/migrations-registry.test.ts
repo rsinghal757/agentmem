@@ -34,7 +34,7 @@ describe("drizzle migrations registry", () => {
     expect(agentEntry?.idx).toBe(7);
     expect(
       journal.entries.map((entry) => entry.idx),
-    ).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    ).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     const noteEntry = journal.entries.find(
       (entry) => entry.tag === "0006_note_identity_and_revisions",
     );
@@ -144,7 +144,7 @@ describe("drizzle migrations registry", () => {
         executeCount += 1;
       },
     });
-    expect(executeCount).toBe(11);
+    expect(executeCount).toBe(12);
   });
 
   test("ensureUserAgentSettingsTable mirrors migration 0008 idempotently", async () => {
@@ -201,5 +201,34 @@ describe("drizzle migrations registry", () => {
       },
     });
     expect(executeCalls).toBe(1);
+  });
+
+  test("journal registers note_id default as migration 0011 after relay settings", () => {
+    const journal = readJournal();
+    const noteDefault = journal.entries.find((e) => e.tag === "0011_note_id_default");
+    const relay = journal.entries.find((e) => e.tag === "0010_user_nostr_relay_settings");
+    expect(noteDefault?.idx).toBe(10);
+    expect(relay?.idx).toBeLessThan(noteDefault!.idx);
+  });
+
+  test("0001 SQL is fresh-DB safe (qualified CTE columns, IF NOT EXISTS indexes)", () => {
+    const sqlText = readFileSync(
+      path.join(migrationsFolder, "0001_threaded_history_and_vault_upsert.sql"),
+      "utf8",
+    );
+    expect(sqlText).toContain("CREATE INDEX IF NOT EXISTS");
+    expect(sqlText).toContain("FROM vault_notes v");
+    expect(sqlText).toContain("FROM normalized n");
+  });
+
+  test("0006 SQL sets note_id DEFAULT before NOT NULL for main-writer compatibility", () => {
+    const sqlText = readFileSync(
+      path.join(migrationsFolder, "0006_note_identity_and_revisions.sql"),
+      "utf8",
+    );
+    const defaultIdx = sqlText.indexOf('ALTER COLUMN "note_id" SET DEFAULT');
+    const notNullIdx = sqlText.indexOf('ALTER COLUMN "note_id" SET NOT NULL');
+    expect(defaultIdx).toBeGreaterThan(-1);
+    expect(notNullIdx).toBeGreaterThan(defaultIdx);
   });
 });

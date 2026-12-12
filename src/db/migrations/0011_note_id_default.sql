@@ -1,0 +1,1 @@
+ALTER TABLE "vault_notes" ALTER COLUMN "note_id" SET DEFAULT gen_random_uuid()::text;
