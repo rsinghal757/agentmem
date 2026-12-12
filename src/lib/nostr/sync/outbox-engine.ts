@@ -94,7 +94,7 @@ export async function flushOutboxEntry(input: {
       authorPubkeyHex: input.authorPubkeyHex,
       vaultId: input.vaultId,
       revision: input.revision,
-      created_at: Math.floor(input.revision.timestamp / 1000),
+      created_at: Math.floor(Date.now() / 1000),
     });
     assertRevisionEventOpaque(event, [input.revision.path]);
 

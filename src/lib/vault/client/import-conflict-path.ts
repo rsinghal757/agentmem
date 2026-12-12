@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { VaultStorage } from "@/types/vault";
 
 const NUMBERED_HOSTED_COPY_SLOTS = 50;
@@ -34,6 +35,18 @@ export function hostedCopyConflictPathWithHashSuffix(
   }
   const base = notePath.slice(0, -".md".length);
   return `${base} (hosted copy ${suffix}).md`;
+}
+
+/** Last-resort sibling path when numbered/hash slots are exhausted. */
+export function guaranteedUniqueConflictCopyPath(
+  notePath: string,
+  suffix = randomUUID().replace(/-/g, "").slice(0, 8),
+): string {
+  if (!notePath.endsWith(".md")) {
+    return `${notePath} (conflict ${suffix})`;
+  }
+  const base = notePath.slice(0, -".md".length);
+  return `${base} (conflict ${suffix}).md`;
 }
 
 export async function shortContentHash(content: string): Promise<string> {

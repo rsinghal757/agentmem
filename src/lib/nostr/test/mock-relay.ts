@@ -6,6 +6,50 @@ type WsData = {
   challenge?: string;
 };
 
+type NostrFilter = {
+  kinds?: number[];
+  authors?: string[];
+  since?: number;
+  until?: number;
+  limit?: number;
+  [tagKey: `#${string}`]: string[] | undefined;
+};
+
+export function matchesNostrFilter(event: Event, filter: NostrFilter): boolean {
+  if (filter.kinds && filter.kinds.length > 0 && !filter.kinds.includes(event.kind)) {
+    return false;
+  }
+  if (filter.authors && filter.authors.length > 0 && !filter.authors.includes(event.pubkey)) {
+    return false;
+  }
+  if (filter.since !== undefined && event.created_at < filter.since) {
+    return false;
+  }
+  if (filter.until !== undefined && event.created_at > filter.until) {
+    return false;
+  }
+  for (const [key, values] of Object.entries(filter)) {
+    if (!key.startsWith("#")) continue;
+    if (!Array.isArray(values) || values.length === 0) continue;
+    const tagValues = values.filter((value): value is string => typeof value === "string");
+    const tagName = key.slice(1);
+    const eventValues = event.tags
+      .filter((tag) => tag[0] === tagName)
+      .map((tag) => tag[1])
+      .filter((value): value is string => typeof value === "string");
+    const matchesTag = tagValues.some((value) => eventValues.includes(value));
+    if (!matchesTag) return false;
+  }
+  return true;
+}
+
+export function sortNostrEventsNewestFirst(events: Event[]): Event[] {
+  return [...events].sort((a, b) => {
+    if (a.created_at !== b.created_at) return b.created_at - a.created_at;
+    return b.id.localeCompare(a.id);
+  });
+}
+
 /**
  * Minimal in-process Nostr relay for tests (EVENT / OK / AUTH / REQ).
  */
@@ -13,9 +57,14 @@ export class MockNostrRelay {
   readonly events: Event[] = [];
   private server: ReturnType<typeof Bun.serve<WsData>> | null = null;
   private readonly requireAuth: boolean;
+  /** Max events returned per REQ (simulates relay response caps). */
+  readonly reqEventCap: number;
+  /** When set, REQ subscriptions fail with this message (no EOSE). */
+  reqFailureMessage: string | null = null;
 
-  constructor(options?: { requireAuth?: boolean }) {
+  constructor(options?: { requireAuth?: boolean; reqEventCap?: number }) {
     this.requireAuth = options?.requireAuth ?? false;
+    this.reqEventCap = options?.reqEventCap ?? Number.POSITIVE_INFINITY;
   }
 
   get url(): string {
@@ -108,10 +157,43 @@ export class MockNostrRelay {
         ws.send(JSON.stringify(["CLOSED", subId, `auth-required: ${challenge}`]));
         return;
       }
-      for (const event of this.events) {
+      if (this.reqFailureMessage) {
+        ws.send(JSON.stringify(["CLOSED", subId, this.reqFailureMessage]));
+        return;
+      }
+
+      const filters = rest
+        .slice(1)
+        .filter((entry): entry is NostrFilter => entry != null && typeof entry === "object");
+
+      let matched = this.events;
+      for (const filter of filters) {
+        matched = matched.filter((event) => matchesNostrFilter(event, filter));
+      }
+      matched = sortNostrEventsNewestFirst(matched);
+      const cap =
+        Number.isFinite(this.reqEventCap) && this.reqEventCap > 0
+          ? this.reqEventCap
+          : matched.length;
+      const limited = matched.slice(0, Math.min(matched.length, cap));
+
+      for (const event of limited) {
         ws.send(JSON.stringify(["EVENT", subId, event]));
       }
       ws.send(JSON.stringify(["EOSE", subId]));
     }
   }
+}
+
+export function queryMockRelayEvents(events: Event[], filters: NostrFilter[]): Event[] {
+  let matched = events;
+  for (const filter of filters) {
+    matched = matched.filter((event) => matchesNostrFilter(event, filter));
+  }
+  matched = sortNostrEventsNewestFirst(matched);
+  const limit = filters.map((filter) => filter.limit).find((value) => value != null);
+  if (limit != null && limit > 0) {
+    return matched.slice(0, Math.min(matched.length, limit));
+  }
+  return matched;
 }

@@ -16,6 +16,10 @@ import {
   writeLocalRelaySettings,
   type RelaySettingsV1,
 } from "@/lib/nostr/relay/relay-settings";
+import {
+  patchRelaySyncRuntime,
+  resetRelaySyncRuntimeForTests,
+} from "@/lib/nostr/sync/sync-runtime-state";
 
 mock.module("@/lib/vault/client/relay-sync-lifecycle", () => ({
   runClientRelaySyncNow: async () => undefined,
@@ -56,6 +60,7 @@ describe("RelaySyncStatusPanel visibility", () => {
   let root: ReturnType<ReactDomClient["createRoot"]>;
 
   beforeEach(() => {
+    resetRelaySyncRuntimeForTests();
     dom.window.localStorage.clear();
     mountTarget = dom.document.createElement("div");
     dom.document.body.appendChild(
@@ -138,6 +143,20 @@ describe("RelaySyncStatusPanel visibility", () => {
       disable.click();
     });
     expect(panelInDom()).toBeNull();
+  });
+
+  test("shows decrypt failure warning when runtime snapshot reports failures", async () => {
+    patchRelaySyncRuntime({ decryptFailureCount: 2 });
+    const settings: RelaySettingsV1 = {
+      version: 1,
+      syncEnabled: true,
+      relayUrls: ["ws://127.0.0.1:7"],
+    };
+    await act(async () => {
+      root.render(createElement(RelaySyncStatusPanel, { settings }));
+    });
+    const badge = dom.document.querySelector('[data-testid="decrypt-failure-badge"]');
+    expect(badge?.textContent).toContain("2");
   });
 
   test("standalone panel reacts to writeLocalRelaySettings in same tab", async () => {

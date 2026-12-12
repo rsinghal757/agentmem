@@ -1,0 +1,191 @@
+import type { Event } from "nostr-tools";
+import { OXMEM_KIND_REVISION } from "@/lib/nostr/relay/constants";
+import { OXMEM_TAG_VAULT } from "@/lib/nostr/relay/constants";
+import type { RelayPublisher } from "./relay-publisher";
+
+export const DEFAULT_RELAY_QUERY_PAGE_SIZE = 200;
+export const PAGINATION_TIMESTAMP_TIE_OVERFLOW = "pagination_timestamp_tie_overflow";
+
+export type RelayRevisionQueryFilter = {
+  authors: string[];
+  vaultId: string;
+  since?: number;
+};
+
+export type RelayPullOutcome =
+  | { status: "complete"; events: Event[] }
+  | { status: "error"; events: Event[]; error: string }
+  | { status: "timeout"; events: Event[]; error: string };
+
+export type RelayRevisionQueryOptions = {
+  pageSize?: number;
+};
+
+function sortNewestFirst(events: Event[]): Event[] {
+  return [...events].sort((a, b) => {
+    if (a.created_at !== b.created_at) return b.created_at - a.created_at;
+    return b.id.localeCompare(a.id);
+  });
+}
+
+function dedupeById(events: Event[]): Event[] {
+  const byId = new Map<string, Event>();
+  for (const event of events) {
+    if (!byId.has(event.id)) byId.set(event.id, event);
+  }
+  return [...byId.values()];
+}
+
+function countCollectedAtTimestamp(events: Event[], createdAt: number): number {
+  let count = 0;
+  for (const event of events) {
+    if (event.created_at === createdAt) count += 1;
+  }
+  return count;
+}
+
+type FilterParams = RelayRevisionQueryFilter & {
+  relayUrl: string;
+  limit: number;
+};
+
+async function queryRelayPage(
+  publisher: RelayPublisher,
+  params: FilterParams,
+  extra?: { since?: number; until?: number; limit?: number },
+): Promise<Event[]> {
+  const tagFilter: Record<string, string[]> = {
+    [`#${OXMEM_TAG_VAULT}`]: [params.vaultId],
+  };
+  return publisher.queryEvents([params.relayUrl], {
+    kinds: [OXMEM_KIND_REVISION],
+    authors: params.authors,
+    since: extra?.since ?? params.since,
+    until: extra?.until,
+    limit: extra?.limit ?? params.limit,
+    ...tagFilter,
+  });
+}
+
+/** Relay-visible count at an exact `created_at`, capped at `limit + 1` for tie detection. */
+async function probeTimestampCardinality(
+  publisher: RelayPublisher,
+  params: FilterParams,
+  createdAt: number,
+): Promise<number> {
+  const page = await queryRelayPage(publisher, params, {
+    since: createdAt,
+    until: createdAt,
+    limit: params.limit + 1,
+  });
+  return page.length;
+}
+
+async function finishDrainOrOverflow(
+  publisher: RelayPublisher,
+  params: FilterParams,
+  createdAt: number,
+  collected: Event[],
+): Promise<{ kind: "continue"; until: number } | { kind: "overflow" }> {
+  const atTimestamp = countCollectedAtTimestamp(collected, createdAt);
+  const probeCount = await probeTimestampCardinality(publisher, params, createdAt);
+  if (probeCount <= params.limit || atTimestamp >= probeCount) {
+    return { kind: "continue", until: Math.max(0, createdAt - 1) };
+  }
+  return { kind: "overflow" };
+}
+
+/** Backwards pagination (`until` + `limit`) for kind-78 revision pulls with vault tag filter. */
+export async function pullRevisionEventsFromRelay(
+  publisher: RelayPublisher,
+  relayUrl: string,
+  filter: RelayRevisionQueryFilter,
+  options?: RelayRevisionQueryOptions,
+): Promise<RelayPullOutcome> {
+  const limit = options?.pageSize ?? DEFAULT_RELAY_QUERY_PAGE_SIZE;
+  const seen = new Set<string>();
+  const collected: Event[] = [];
+  let until: number | undefined = undefined;
+  let drainBoundaryAt: number | null = null;
+
+  const params: FilterParams = { ...filter, relayUrl, limit };
+
+  try {
+    for (;;) {
+      const page = await queryRelayPage(publisher, params, { until });
+      const sorted = sortNewestFirst(page);
+      let newInPage = 0;
+      for (const event of sorted) {
+        if (seen.has(event.id)) continue;
+        seen.add(event.id);
+        collected.push(event);
+        newInPage += 1;
+      }
+
+      if (sorted.length === 0) {
+        return { status: "complete", events: collected };
+      }
+
+      const newestInPage = sorted[0];
+      const oldestInPage = sorted[sorted.length - 1];
+      if (!newestInPage || !oldestInPage) {
+        return { status: "complete", events: collected };
+      }
+
+      if (sorted.length < limit) {
+        drainBoundaryAt = null;
+        return { status: "complete", events: collected };
+      }
+
+      if (newInPage === 0) {
+        if (drainBoundaryAt != null) {
+          const finish = await finishDrainOrOverflow(
+            publisher,
+            params,
+            drainBoundaryAt,
+            collected,
+          );
+          if (finish.kind === "overflow") {
+            return {
+              status: "error",
+              events: collected,
+              error: PAGINATION_TIMESTAMP_TIE_OVERFLOW,
+            };
+          }
+          until = finish.until;
+          drainBoundaryAt = null;
+          continue;
+        }
+        return {
+          status: "error",
+          events: collected,
+          error: "pagination_stalled",
+        };
+      }
+
+      const pageSingleTimestamp =
+        newestInPage.created_at === oldestInPage.created_at;
+
+      if (pageSingleTimestamp) {
+        drainBoundaryAt = oldestInPage.created_at;
+        until = oldestInPage.created_at;
+        continue;
+      }
+
+      drainBoundaryAt = oldestInPage.created_at;
+      until = oldestInPage.created_at;
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const timedOut = /timeout|timed out|maxWait/i.test(message);
+    return {
+      status: timedOut ? "timeout" : "error",
+      events: collected,
+      error: message,
+    };
+  }
+}
+
+export function mergeRelayPullEvents(events: Event[]): Event[] {
+  return dedupeById(events);
+}

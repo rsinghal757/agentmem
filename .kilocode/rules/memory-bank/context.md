@@ -17,6 +17,8 @@
 
 ## Current State
 
+**Pre-main hardening PR A** (`cursor/pre-main-hardening-ade3`): relay pull pagination + cursor/decrypt-failure safety, publish-time `created_at` on outbox, path-collision `accept_remote` fallback copy, Drizzle `meta/0010_snapshot.json`, CI on `dev` + drizzle guard, vault lock-epoch test isolation, empty hosted PUT, SW build write-if-changed.
+
 **0xMem PR 10** (`cursor/pr-10-multi-device-sync-e6d4`): multi-device `runRelaySyncCycle`, IDB **v9** `sync_cursors`, `RelaySyncStatusPanel`, E2E harness `multi-device-sync.e2e.test.ts`. **0xMem PR 09** merged (#70): relay outbox + inbox; IDB v8 `note_heads`.
 
 **Project Status**: ✅ Core architecture implemented — Phases 1-5 complete

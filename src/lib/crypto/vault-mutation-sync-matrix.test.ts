@@ -46,6 +46,8 @@ describe("vault mutation policy matrix", () => {
   const userId = "matrix-user";
 
   beforeEach(() => {
+    resetVaultLockEpochForTests();
+    resetVaultSessionSyncForTests();
     setVaultEncryptionSettingsStorage(new MemoryVaultEncryptionSettingsStorage());
   });
 

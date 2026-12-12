@@ -126,4 +126,7 @@ export function resetVaultLockEpochForTests(): void {
   lockEpoch = 0;
   listeners.clear();
   vaultLockPurgeInFlight = null;
+  if (typeof globalThis.localStorage !== "undefined") {
+    globalThis.localStorage.removeItem(VAULT_LOCK_EPOCH_STORAGE_KEY);
+  }
 }

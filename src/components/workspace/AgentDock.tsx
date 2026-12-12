@@ -224,7 +224,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           return response;
         }) as typeof fetch,
       }),
-    [activeThreadId, vaultMode, userId],
+    [activeThreadId, vaultMode, userId, vaultCacheKey],
   );
 
   const addToolOutputRef = useRef<
@@ -593,7 +593,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         setIsLoadingHistory(false);
       }
     },
-    [setMessages, userId, vaultMode],
+    [setMessages, userId, vaultMode, vaultCacheKey],
   );
 
   const notesUsedPaths = useMemo(
