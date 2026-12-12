@@ -1,0 +1,117 @@
+import {
+  inferenceGateFromStatusPayload,
+  type InferenceGatePayload,
+} from "./chat-consent";
+
+export const INFERENCE_CONSENT_CHANGED_EVENT =
+  "agentmem:inference-consent-changed";
+
+export const INFERENCE_GATE_CHECKING_MESSAGE =
+  "Checking whether remote inference is allowed…";
+
+export const INFERENCE_GATE_UNAVAILABLE_MESSAGE =
+  "Could not verify inference consent. Check your connection and try again.";
+
+export type InferenceConsentState =
+  | { status: "checking" }
+  | { status: "allowed" }
+  | { status: "blocked"; gate: InferenceGatePayload }
+  | { status: "unavailable"; gate: InferenceGatePayload };
+
+export function createCheckingInferenceConsentState(): InferenceConsentState {
+  return { status: "checking" };
+}
+
+export function createUnavailableInferenceConsentState(): InferenceConsentState {
+  return {
+    status: "unavailable",
+    gate: {
+      message: INFERENCE_GATE_UNAVAILABLE_MESSAGE,
+      settingsUrl: "/settings/inference",
+    },
+  };
+}
+
+/** True only after `/api/inference/status` resolved as allowed. */
+export function isInferenceConsentAllowed(
+  state: InferenceConsentState,
+): boolean {
+  return state.status === "allowed";
+}
+
+/**
+ * Convert consent state into the legacy null|gate shape used by prepare-chat-send
+ * and consent-guarded fetch. Checking / unavailable / blocked all yield a gate
+ * so outbound inference stays fail-closed.
+ */
+export function outboundGateFromConsentState(
+  state: InferenceConsentState,
+): InferenceGatePayload | null {
+  if (state.status === "allowed") {
+    return null;
+  }
+  if (state.status === "checking") {
+    return {
+      message: INFERENCE_GATE_CHECKING_MESSAGE,
+      settingsUrl: "/settings/inference",
+    };
+  }
+  return state.gate;
+}
+
+/** UI payload for blocked / unavailable; null while checking or allowed. */
+export function inferenceConsentPromptGate(
+  state: InferenceConsentState,
+): InferenceGatePayload | null {
+  if (state.status === "blocked" || state.status === "unavailable") {
+    return state.gate;
+  }
+  return null;
+}
+
+export function notifyInferenceConsentChanged(userId?: string | null): void {
+  if (typeof globalThis.dispatchEvent !== "function") {
+    return;
+  }
+  globalThis.dispatchEvent(
+    new CustomEvent(INFERENCE_CONSENT_CHANGED_EVENT, {
+      detail: { userId: userId ?? null },
+    }),
+  );
+}
+
+type FetchLike = (
+  input: RequestInfo | URL,
+  init?: RequestInit,
+) => Promise<Response>;
+
+export async function fetchInferenceConsentState(
+  vaultMode: string,
+  fetchImpl: FetchLike = fetch,
+): Promise<InferenceConsentState> {
+  try {
+    const params = new URLSearchParams({ vaultMode });
+    const response = await fetchImpl(`/api/inference/status?${params}`);
+    if (!response.ok) {
+      return createUnavailableInferenceConsentState();
+    }
+    const data = (await response.json()) as {
+      allowed?: boolean;
+      error?: string;
+      message?: string;
+      settingsUrl?: string;
+      maxAgentStepsPerTurn?: number;
+    };
+    if (data.allowed) {
+      return { status: "allowed" };
+    }
+    const gate = inferenceGateFromStatusPayload(data);
+    if (gate) {
+      return { status: "blocked", gate };
+    }
+    // Non-consent denial or malformed payload — stay fail-closed.
+    return createUnavailableInferenceConsentState();
+  } catch {
+    return createUnavailableInferenceConsentState();
+  }
+}

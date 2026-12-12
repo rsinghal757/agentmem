@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 1 verification follow-up (2026-12-12)
+
+- Branch `cursor/wave1-verification-followup-0073` targeting `dev` (rebased onto `bd801b3` after P1-1 / P1-5 / P1-3 landed): fixes five Wave 1 verification findings. (1) Relay sync hook reads account-scoped relay settings so local edits enqueue to the outbox. (2) Inference consent starts fail-closed (`checking`/`unavailable`) and refreshes on focus/visibility/consent-changed after settings save. (3) Agent audit IndexedDB v2 migrates legacy plaintext `previousContent`/`nextContent` off disk. (4) Local chat IndexedDB encrypts `content`/`parts` when vault encryption is active and clears on account teardown. (5) Completed local tool outputs persist to the originating thread when the user switches away mid-execution. Permanent regression tests for all five.
+
 ## Wave 2 / P1-3 Migration safety (2026-12-12)
 
 - Branch `cursor/migration-safety-p1-3-120f` targeting `dev`: fixed fresh-DB Drizzle chain (`0001` ambiguous CTE columns + path UPDATE CTE scope), expand-and-contract `note_id DEFAULT gen_random_uuid()` for origin/main writer compatibility (`0006`/`0011` + ensure helper), non-destructive down migrations under `src/db/migrations/down/`, rollback harness + live regression tests in `migration-safety.test.ts`. CI runs Postgres so live migration tests execute.

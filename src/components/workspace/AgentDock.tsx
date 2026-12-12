@@ -44,7 +44,6 @@ import {
 } from "@/lib/chat/history-mapping";
 import {
   inferenceGateFromResponse,
-  inferenceGateFromStatusPayload,
   type InferenceGatePayload,
 } from "@/lib/inference/chat-consent";
 import {
@@ -52,6 +51,15 @@ import {
   createConsentGuardedFetch,
   isOutboundInferenceAllowed,
 } from "@/lib/inference/client-outbound-gate";
+import {
+  createCheckingInferenceConsentState,
+  fetchInferenceConsentState,
+  INFERENCE_CONSENT_CHANGED_EVENT,
+  inferenceConsentPromptGate,
+  isInferenceConsentAllowed,
+  outboundGateFromConsentState,
+  type InferenceConsentState,
+} from "@/lib/inference/inference-consent-state";
 import { InferenceConsentPrompt } from "@/components/workspace/InferenceConsentPrompt";
 import {
   createClientVaultToolOnToolCall,
@@ -59,6 +67,10 @@ import {
   type PendingWriteApproval,
   pendingWriteApprovalStorageKey,
 } from "@/lib/agent/client-vault-tool-handler";
+import {
+  deliverLocalToolOutput,
+  uiMessagesToChatInputs,
+} from "@/lib/agent/deliver-local-tool-output";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { collectNotePathsUsedSinceLastUserMessage } from "@/lib/agent/collect-notes-used-from-messages";
 import { reconstructPendingWriteApprovalsFromMessages } from "@/lib/agent/reconstruct-pending-write-approvals";
@@ -173,8 +185,8 @@ function AgentDockChat({
   const [isLoadingHistory, setIsLoadingHistory] = useState(true);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [input, setInput] = useState("");
-  const [inferenceGate, setInferenceGate] = useState<InferenceGatePayload | null>(
-    null,
+  const [inferenceConsent, setInferenceConsent] = useState<InferenceConsentState>(
+    createCheckingInferenceConsentState,
   );
   const { agentSettings } = useAgentSettings(userId);
   const agentSettingsRef = useRef(agentSettings);
@@ -217,10 +229,13 @@ function AgentDockChat({
     },
     [],
   );
-  const setInferenceGateRef = useRef(setInferenceGate);
-  setInferenceGateRef.current = setInferenceGate;
-  const inferenceGateRef = useRef<InferenceGatePayload | null>(inferenceGate);
-  inferenceGateRef.current = inferenceGate;
+  const setInferenceConsentRef = useRef(setInferenceConsent);
+  setInferenceConsentRef.current = setInferenceConsent;
+  const inferenceGateRef = useRef<InferenceGatePayload | null>(
+    outboundGateFromConsentState(inferenceConsent),
+  );
+  inferenceGateRef.current = outboundGateFromConsentState(inferenceConsent);
+  const inferenceConsentPrompt = inferenceConsentPromptGate(inferenceConsent);
 
   const activeChatVaultModeRef = useRef<VaultPersistenceMode>(vaultMode);
   const activeChatSessionRef = useRef(
@@ -305,7 +320,10 @@ function AgentDockChat({
           } catch (error) {
             if (error instanceof ClientOutboundConsentRequiredError) {
               inferenceGateRef.current = error.gate;
-              setInferenceGateRef.current(error.gate);
+              setInferenceConsentRef.current({
+                status: "blocked",
+                gate: error.gate,
+              });
             }
             throw error;
           }
@@ -329,10 +347,10 @@ function AgentDockChat({
             const gate = await inferenceGateFromResponse(response);
             if (gate) {
               inferenceGateRef.current = gate;
-              setInferenceGateRef.current(gate);
+              setInferenceConsentRef.current({ status: "blocked", gate });
             } else if (response.ok) {
               inferenceGateRef.current = null;
-              setInferenceGateRef.current(null);
+              setInferenceConsentRef.current({ status: "allowed" });
             }
             return response;
           }) as typeof fetch,
@@ -415,11 +433,29 @@ function AgentDockChat({
             };
           });
         },
-        addToolOutput: (...args) => {
-          if (!live()) {
-            return;
-          }
-          void addToolOutputRef.current?.(...args);
+        addToolOutput: (args) => {
+          void deliverLocalToolOutput({
+            live: live(),
+            args,
+            addToolOutput: (opts) => {
+              void addToolOutputRef.current?.(opts);
+            },
+            stale: {
+              threadId: mounted.threadId,
+              messages: messagesRef.current,
+              saveMessages: async (threadId, messages) => {
+                await clientSaveChatMessages(
+                  {
+                    vaultMode: mounted.vaultMode,
+                    userId: mounted.userId,
+                    vaultCacheKey: mounted.vaultCacheKey,
+                  },
+                  threadId,
+                  uiMessagesToChatInputs(messages),
+                );
+              },
+            },
+          });
         },
       });
     },
@@ -747,54 +783,63 @@ function AgentDockChat({
     [messages],
   );
 
-  useEffect(() => {
-    const params = new URLSearchParams({ vaultMode });
-    fetch(`/api/inference/status?${params}`)
-      .then((res) => {
-        applyMaxAgentStepsFromResponse(res);
-        return res.json();
-      })
-      .then(
-        (data: {
-          allowed?: boolean;
-          error?: string;
-          message?: string;
-          settingsUrl?: string;
+  const refreshInferenceConsent = useCallback(async () => {
+    const state = await fetchInferenceConsentState(vaultMode, async (input, init) => {
+      const res = await fetch(input, init);
+      applyMaxAgentStepsFromResponse(res);
+      try {
+        const data = (await res.clone().json()) as {
           maxAgentStepsPerTurn?: number;
-        }) => {
-          applyMaxAgentStepsFromPayload(data);
-          if (data.allowed) {
-            setInferenceGate(null);
-            return;
-          }
-          const gate = inferenceGateFromStatusPayload(data);
-          if (gate) {
-            setInferenceGate(gate);
-          }
-        },
-      )
-      .catch(() => {});
+        };
+        applyMaxAgentStepsFromPayload(data);
+      } catch {
+        // ignore malformed step payload
+      }
+      return res;
+    });
+    setInferenceConsent(state);
+    inferenceGateRef.current = outboundGateFromConsentState(state);
   }, [vaultMode]);
+
+  useEffect(() => {
+    void refreshInferenceConsent();
+  }, [refreshInferenceConsent]);
 
   useEffect(() => {
     if (!error) {
       return;
     }
-    const params = new URLSearchParams({ vaultMode });
-    fetch(`/api/inference/status?${params}`)
-      .then((res) => {
-        applyMaxAgentStepsFromResponse(res);
-        return res.json();
-      })
-      .then((data) => {
-        applyMaxAgentStepsFromPayload(data);
-        const gate = inferenceGateFromStatusPayload(data);
-        if (gate) {
-          setInferenceGate(gate);
-        }
-      })
-      .catch(() => {});
-  }, [error, vaultMode]);
+    void refreshInferenceConsent();
+  }, [error, refreshInferenceConsent]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      void refreshInferenceConsent();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void refreshInferenceConsent();
+      }
+    };
+    const onConsentChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ userId?: string | null }>).detail;
+      if (detail?.userId && userId && detail.userId !== userId) {
+        return;
+      }
+      void refreshInferenceConsent();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener(INFERENCE_CONSENT_CHANGED_EVENT, onConsentChanged);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener(
+        INFERENCE_CONSENT_CHANGED_EVENT,
+        onConsentChanged,
+      );
+    };
+  }, [refreshInferenceConsent, userId]);
 
   useEffect(() => {
     if (!userId) {
@@ -898,7 +943,7 @@ function AgentDockChat({
 
   function submit() {
     if (!input.trim() || isLoading || !userId) return;
-    if (!isOutboundInferenceAllowed(inferenceGate)) {
+    if (!isInferenceConsentAllowed(inferenceConsent)) {
       return;
     }
     const text = input.trim();
@@ -910,7 +955,9 @@ function AgentDockChat({
 
   const activeThread = threads.find((thread) => thread.id === activeThreadId);
   const canSend =
-    input.trim().length > 0 && !isLoading && isOutboundInferenceAllowed(inferenceGate);
+    input.trim().length > 0 &&
+    !isLoading &&
+    isInferenceConsentAllowed(inferenceConsent);
 
   const handleToolApprove = useCallback(
     (approvalId: string) => {
@@ -1060,9 +1107,14 @@ function AgentDockChat({
         </div>
       ) : (
         <div ref={streamRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
-          {inferenceGate ? (
+          {inferenceConsent.status === "checking" ? (
+            <div className="pb-2 text-[12.5px] text-[var(--text-muted)]">
+              Checking inference consent…
+            </div>
+          ) : null}
+          {inferenceConsentPrompt ? (
             <div className="pb-2">
-              <InferenceConsentPrompt gate={inferenceGate} />
+              <InferenceConsentPrompt gate={inferenceConsentPrompt} />
             </div>
           ) : null}
           {isLoadingHistory ? (
@@ -1334,9 +1386,14 @@ function AgentDockChat({
           </button>
         ) : null}
 
-        {inferenceGate ? (
+        {inferenceConsent.status === "checking" ? (
+          <div className="mb-2 text-[12.5px] text-[var(--text-muted)]">
+            Checking inference consent…
+          </div>
+        ) : null}
+        {inferenceConsentPrompt ? (
           <div className="mb-2">
-            <InferenceConsentPrompt gate={inferenceGate} />
+            <InferenceConsentPrompt gate={inferenceConsentPrompt} />
           </div>
         ) : null}
 

@@ -4,7 +4,8 @@ import {
 } from "@/lib/agent/agent-edit-audit";
 
 export const AGENT_AUDIT_IDB_NAME = "agentmem-agent-audit";
-export const AGENT_AUDIT_IDB_VERSION = 1;
+/** v1 = initial edits store; v2 = scrub legacy plaintext previousContent/nextContent. */
+export const AGENT_AUDIT_IDB_VERSION = 2;
 export const AGENT_AUDIT_IDB_STORE = "edits";
 
 type IdbFactoryLike = Pick<IDBFactory, "open">;
@@ -26,30 +27,64 @@ function idbTransactionDone(transaction: IDBTransaction): Promise<void> {
   });
 }
 
+function ensureAgentAuditStore(db: IDBDatabase): IDBObjectStore | null {
+  if (db.objectStoreNames.contains(AGENT_AUDIT_IDB_STORE)) {
+    return null;
+  }
+  const store = db.createObjectStore(AGENT_AUDIT_IDB_STORE, {
+    keyPath: "id",
+  });
+  store.createIndex("by_user_created", ["userId", "createdAt"], {
+    unique: false,
+  });
+  return store;
+}
+
+/** Non-destructive scrub of legacy plaintext Markdown bodies on disk. */
+export function scrubLegacyAgentAuditPlaintext(
+  store: IDBObjectStore,
+): void {
+  const request = store.openCursor();
+  request.onsuccess = () => {
+    const cursor = request.result;
+    if (!cursor) {
+      return;
+    }
+    const value = cursor.value as AgentEditAuditEntry;
+    const sanitized = sanitizeAgentEditAuditEntryForStorage(value);
+    if (
+      value.previousContent !== undefined ||
+      value.nextContent !== undefined
+    ) {
+      cursor.update(sanitized);
+    }
+    cursor.continue();
+  };
+}
+
 export class AgentEditAuditIndexedDb {
   private dbPromise: Promise<IDBDatabase> | null = null;
 
   constructor(
     private readonly factory: IdbFactoryLike =
       globalThis.indexedDB as IdbFactoryLike,
+    private readonly dbName: string = AGENT_AUDIT_IDB_NAME,
   ) {}
 
   private openDatabase(): Promise<IDBDatabase> {
     if (!this.dbPromise) {
       this.dbPromise = new Promise((resolve, reject) => {
         const request = this.factory.open(
-          AGENT_AUDIT_IDB_NAME,
+          this.dbName,
           AGENT_AUDIT_IDB_VERSION,
         );
-        request.onupgradeneeded = () => {
+        request.onupgradeneeded = (event) => {
           const db = request.result;
-          if (!db.objectStoreNames.contains(AGENT_AUDIT_IDB_STORE)) {
-            const store = db.createObjectStore(AGENT_AUDIT_IDB_STORE, {
-              keyPath: "id",
-            });
-            store.createIndex("by_user_created", ["userId", "createdAt"], {
-              unique: false,
-            });
+          const tx = request.transaction;
+          ensureAgentAuditStore(db);
+          if (event.oldVersion < 2 && tx) {
+            const store = tx.objectStore(AGENT_AUDIT_IDB_STORE);
+            scrubLegacyAgentAuditPlaintext(store);
           }
         };
         request.onsuccess = () => resolve(request.result);
@@ -78,6 +113,7 @@ export class AgentEditAuditIndexedDb {
     const rows = await idbRequest<AgentEditAuditEntry[]>(index.getAll(range));
     await idbTransactionDone(tx);
     return rows
+      .map((row) => sanitizeAgentEditAuditEntryForStorage(row))
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, limit);
   }
@@ -92,7 +128,7 @@ export class AgentEditAuditIndexedDb {
     if (!row || row.userId !== userId) {
       return null;
     }
-    return row;
+    return sanitizeAgentEditAuditEntryForStorage(row);
   }
 
   async clearUser(userId: string): Promise<void> {

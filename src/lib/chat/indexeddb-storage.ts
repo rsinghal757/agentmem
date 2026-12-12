@@ -4,6 +4,10 @@ import type {
   ChatStorage,
   ChatThreadRecord,
 } from "@/types/chat";
+import {
+  openChatFieldFromStorage,
+  sealChatFieldForStorage,
+} from "./chat-envelope";
 import { previewFromContent } from "./preview";
 
 export const CHAT_IDB_NAME = "agentmem-chat";
@@ -247,19 +251,42 @@ export class IndexedDbChatStorage implements ChatStorage {
       tx.objectStore(CHAT_MESSAGES_STORE).getAll(),
     );
     await idbTransactionDone(tx);
-    return rows
+    const filtered = rows
       .filter((row) => row.scopeId === scopeId && row.threadId === threadId)
-      .map((row) => ({
+      .sort(
+        (a, b) =>
+          new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+      )
+      .slice(0, limit);
+
+    const opened: ChatMessageRecord[] = [];
+    for (const row of filtered) {
+      const content =
+        (await openChatFieldFromStorage({
+          value: row.content,
+          scopeId,
+          threadId,
+          messageUuid: row.messageUuid,
+          field: "content",
+        })) ?? "";
+      const parts = await openChatFieldFromStorage({
+        value: row.parts,
+        scopeId,
+        threadId,
+        messageUuid: row.messageUuid,
+        field: "parts",
+      });
+      opened.push({
         id: row.numericId,
         messageUuid: row.messageUuid,
         threadId: row.threadId,
         role: row.role,
-        content: row.content,
-        parts: row.parts,
+        content,
+        parts,
         createdAt: new Date(row.createdAt),
-      }))
-      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .slice(0, limit);
+      });
+    }
+    return opened;
   }
 
   async upsertMessages(
@@ -281,7 +308,23 @@ export class IndexedDbChatStorage implements ChatStorage {
           : msg.parts
             ? JSON.stringify(msg.parts)
             : null;
-      const pk = messagePrimaryKey(scopeId, threadId, String(msg.messageUuid));
+      const messageUuid = String(msg.messageUuid);
+      const sealedContent =
+        (await sealChatFieldForStorage({
+          value: msg.content,
+          scopeId,
+          threadId,
+          messageUuid,
+          field: "content",
+        })) ?? "";
+      const sealedParts = await sealChatFieldForStorage({
+        value: partsValue,
+        scopeId,
+        threadId,
+        messageUuid,
+        field: "parts",
+      });
+      const pk = messagePrimaryKey(scopeId, threadId, messageUuid);
       const readTx = db.transaction(CHAT_MESSAGES_STORE, "readonly");
       const existing = await idbRequest<(IdChatMessage & { pk: string }) | undefined>(
         readTx.objectStore(CHAT_MESSAGES_STORE).get(pk),
@@ -298,10 +341,10 @@ export class IndexedDbChatStorage implements ChatStorage {
         pk,
         scopeId,
         threadId,
-        messageUuid: String(msg.messageUuid),
+        messageUuid,
         role: msg.role,
-        content: msg.content,
-        parts: partsValue,
+        content: sealedContent,
+        parts: sealedParts,
         createdAt,
         numericId,
       } satisfies IdChatMessage & { pk: string });
@@ -344,6 +387,34 @@ export class IndexedDbChatStorage implements ChatStorage {
     }
     await idbTransactionDone(tx);
     await this.updateThreadPreview(scopeId, threadId, null);
+  }
+
+  /** Drop all threads and messages for a persistence scope (account teardown). */
+  async clearScope(scopeId: string): Promise<void> {
+    const db = await this.openDatabase();
+    const messagesTx = db.transaction(CHAT_MESSAGES_STORE, "readwrite");
+    const messageStore = messagesTx.objectStore(CHAT_MESSAGES_STORE);
+    const messageRows = await idbRequest<Array<IdChatMessage & { pk: string }>>(
+      messageStore.getAll(),
+    );
+    for (const row of messageRows) {
+      if (row.scopeId === scopeId) {
+        messageStore.delete(row.pk);
+      }
+    }
+    await idbTransactionDone(messagesTx);
+
+    const threadsTx = db.transaction(CHAT_THREADS_STORE, "readwrite");
+    const threadStore = threadsTx.objectStore(CHAT_THREADS_STORE);
+    const threadRows = await idbRequest<Array<IdChatThread & { pk: string }>>(
+      threadStore.getAll(),
+    );
+    for (const row of threadRows) {
+      if (row.scopeId === scopeId) {
+        threadStore.delete(row.pk);
+      }
+    }
+    await idbTransactionDone(threadsTx);
   }
 }
 

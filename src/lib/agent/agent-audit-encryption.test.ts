@@ -244,8 +244,13 @@ describe("agent audit encryption (P0-2)", () => {
       createdAt: Date.now(),
     };
     // Bypass sanitize by writing through a raw put once (simulates pre-fix rows).
+    // Open at the current schema version so parallel suites that already bumped
+    // agentmem-agent-audit past v1 do not hit VersionError.
+    const { AGENT_AUDIT_IDB_VERSION } = await import(
+      "@/lib/vault/agent-audit-indexeddb"
+    );
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(AGENT_AUDIT_IDB_NAME, 1);
+      const request = indexedDB.open(AGENT_AUDIT_IDB_NAME, AGENT_AUDIT_IDB_VERSION);
       request.onupgradeneeded = () => {
         const database = request.result;
         if (!database.objectStoreNames.contains(AGENT_AUDIT_IDB_STORE)) {
@@ -270,6 +275,7 @@ describe("agent audit encryption (P0-2)", () => {
 
     const loaded = await auditStore.getById(userId, legacy.id);
     expect(loaded).not.toBeNull();
+    // Readers sanitize on load; resolve helpers must tolerate legacy or scrubbed rows.
     const resolved = await resolveAgentEditContents(loaded!, storage, userId);
     expect(resolved.status === "resolved" || resolved.status === "unavailable").toBe(
       true,

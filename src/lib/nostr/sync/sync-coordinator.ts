@@ -354,8 +354,13 @@ export async function pullRevisionsFromRelays(input: {
   };
 }
 
+/**
+ * Read relay settings from an explicit storage driver.
+ * Callers must pass an account-scoped driver (`getAccountScopedStorageDriver`);
+ * do not default to raw `globalThis.localStorage` (unscoped keys miss `::user:<id>` writes).
+ */
 export function readClientRelaySettings(
-  driver: RelaySettingsDriver = globalThis.localStorage,
+  driver: RelaySettingsDriver,
 ): RelaySettingsV1 {
   return readLocalRelaySettings(driver);
 }
