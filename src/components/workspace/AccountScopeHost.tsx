@@ -9,17 +9,23 @@ import {
 } from "@/lib/account/account-scope";
 import { ensureAccountRuntimeTeardownRegistered } from "@/lib/account/account-runtime-teardown";
 import {
+  adoptLocalGuestVaultOnSignIn,
+  isLocalGuestUserId,
+} from "@/lib/account/local-guest-identity";
+import {
   hasExplicitSignOutIntent,
   readOfflineVaultUserId,
   rememberVaultUserId,
   shouldClearRememberedVaultUserOnExplicitSignOut,
 } from "@/lib/vault/client/offline-vault-user";
+import { getInnerClientVaultStorage } from "@/lib/vault/client/local-storage";
 import { ensureClientRelaySyncLifecycle } from "@/lib/vault/client/relay-sync-lifecycle";
 
 /**
  * Binds Nostr / vault-key / relay preference storage to the active Clerk user
- * (or the remembered offline user). Tears down in-memory secrets on explicit
- * sign-out and on account switch.
+ * (or the remembered offline / local-guest user). Tears down in-memory secrets
+ * on explicit sign-out and on account switch. When signing in after a guest
+ * session, adopts guest notes + scoped keys into the Clerk user namespace.
  */
 export function AccountScopeHost() {
   const { isLoaded, isSignedIn, userId } = useAuth();
@@ -50,23 +56,40 @@ export function AccountScopeHost() {
       return;
     }
 
-    if (signedIn && userId) {
-      rememberVaultUserId(userId);
-    }
+    void (async () => {
+      if (
+        signedIn &&
+        userId &&
+        remembered &&
+        isLocalGuestUserId(remembered) &&
+        remembered !== userId
+      ) {
+        try {
+          await adoptLocalGuestVaultOnSignIn({
+            guestUserId: remembered,
+            clerkUserId: userId,
+            storage: getInnerClientVaultStorage(),
+          });
+        } catch {
+          // Adoption is best-effort; guest rows remain readable under guest id.
+        }
+      }
 
-    void bindAccountScope({
-      userId: effectiveUserId,
-      // Pass remembered as-is (may be null). Never fall back to the new userId —
-      // that would let the first signer after upgrade inherit orphaned unscoped keys.
-      rememberedUserId: remembered,
-      reason:
-        getActiveAccountUserId() && getActiveAccountUserId() !== effectiveUserId
-          ? "account_switch"
-          : "account_switch",
-    }).then(() => {
-      // Teardown stops relay timers; restart them for the newly bound account.
+      if (signedIn && userId) {
+        rememberVaultUserId(userId);
+      }
+
+      await bindAccountScope({
+        userId: effectiveUserId,
+        // Pass pre-adoption remembered as-is for legacy key migration rules.
+        rememberedUserId: remembered,
+        reason:
+          getActiveAccountUserId() && getActiveAccountUserId() !== effectiveUserId
+            ? "account_switch"
+            : "account_switch",
+      });
       ensureClientRelaySyncLifecycle();
-    });
+    })();
   }, [isLoaded, signedIn, userId]);
 
   return null;

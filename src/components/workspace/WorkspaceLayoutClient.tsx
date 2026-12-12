@@ -1,17 +1,40 @@
 "use client";
 
+import { useCallback, useEffect, useState } from "react";
 import { ClerkLoaded, ClerkLoading, SignedIn, SignedOut } from "@clerk/nextjs";
 import { Landing } from "@/components/workspace/Landing";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
+import {
+  isAccountlessLocalWorkspaceActive,
+  LOCAL_GUEST_WORKSPACE_CHANGED_EVENT,
+} from "@/lib/account/local-guest-identity";
 
 /**
  * Client workspace chrome: notes rail and agent dock survive navigation.
+ * Signed-out users with a local guest (or remembered offline) vault skip Landing.
  */
 export function WorkspaceLayoutClient({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const [accountlessLocal, setAccountlessLocal] = useState(() =>
+    isAccountlessLocalWorkspaceActive(),
+  );
+
+  const refreshAccountless = useCallback(() => {
+    setAccountlessLocal(isAccountlessLocalWorkspaceActive());
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener(LOCAL_GUEST_WORKSPACE_CHANGED_EVENT, refreshAccountless);
+    window.addEventListener("storage", refreshAccountless);
+    return () => {
+      window.removeEventListener(LOCAL_GUEST_WORKSPACE_CHANGED_EVENT, refreshAccountless);
+      window.removeEventListener("storage", refreshAccountless);
+    };
+  }, [refreshAccountless]);
+
   return (
     <>
       <ClerkLoading>
@@ -25,7 +48,11 @@ export function WorkspaceLayoutClient({
           <WorkspaceShell>{children}</WorkspaceShell>
         </SignedIn>
         <SignedOut>
-          <Landing />
+          {accountlessLocal ? (
+            <WorkspaceShell>{children}</WorkspaceShell>
+          ) : (
+            <Landing onLocalWorkspaceStarted={refreshAccountless} />
+          )}
         </SignedOut>
       </ClerkLoaded>
     </>

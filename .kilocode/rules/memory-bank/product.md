@@ -34,7 +34,7 @@ Chat is good for developing ideas; markdown is good for keeping them. Most AI to
 - **Chat**: thread history, streaming answers, reasoning disclosures, vault tool activity, composer.
 - **Vault**: file creation, hierarchical browsing, note metadata, visual/markdown editing, wikilink navigation.
 - **Graph**: force-directed visualization derived from note links and metadata.
-- **Landing**: concise signed-out explanation and Clerk sign-in/sign-up entry points.
+- **Landing**: concise signed-out explanation with Clerk sign-in/sign-up and, when local vault is enabled, **Start locally without an account** (guest IndexedDB vault).
 
 ## Integration Points
 

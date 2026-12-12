@@ -18,10 +18,12 @@ import { activeVaultPathFromOfflineSearch, buildOfflineVaultHref } from "@/lib/v
 import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
 import { useVaultMode } from "@/lib/vault/client/vault-mode-context";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
+import { startAccountlessLocalWorkspace } from "@/lib/account/local-guest-identity";
 import { cn } from "@/lib/utils";
 import { VaultUnlockPanel } from "@/components/vault/VaultUnlockPanel";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { useVaultSessionUnlocked } from "@/lib/vault/client/use-vault-session-unlocked";
+import { Button } from "@/components/ui/button";
 
 function OfflineWorkspaceBody() {
   const searchParams = useSearchParams();
@@ -32,6 +34,7 @@ function OfflineWorkspaceBody() {
   const graphView = searchParams.get("view") === "graph";
   const graphFocus = searchParams.get("focus") ?? undefined;
   const [railDrawerOpen, setRailDrawerOpen] = useState(false);
+  const [startingLocal, setStartingLocal] = useState(false);
   const mobileLayout = resolveOfflineMobileLayout(
     notePath,
     graphView ? railDrawerOpen : !notePath ? true : railDrawerOpen,
@@ -51,7 +54,21 @@ function OfflineWorkspaceBody() {
   if (!userId || !readOfflineVaultUserId()) {
     return (
       <OfflineMessage>
-        Sign in once while online so this browser can open your local vault offline.
+        <span className="mb-3 block">
+          No local vault on this device yet. Start one without an account — notes stay in
+          IndexedDB here.
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          disabled={startingLocal}
+          onClick={() => {
+            setStartingLocal(true);
+            void startAccountlessLocalWorkspace().finally(() => setStartingLocal(false));
+          }}
+        >
+          {startingLocal ? "Opening…" : "Start locally without an account"}
+        </Button>
       </OfflineMessage>
     );
   }
@@ -181,7 +198,7 @@ function OfflineMessage({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
       <CloudOff className="h-8 w-8 text-[var(--text-faint)]" strokeWidth={1.5} />
-      <p className="max-w-md text-[14px] leading-relaxed text-[var(--text-muted)]">{children}</p>
+      <div className="max-w-md text-[14px] leading-relaxed text-[var(--text-muted)]">{children}</div>
     </div>
   );
 }

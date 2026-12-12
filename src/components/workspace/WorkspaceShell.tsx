@@ -22,12 +22,14 @@ import { cn } from "@/lib/utils";
  * screen — the side panes never grow into it.
  */
 export function WorkspaceShell({ children }: { children: React.ReactNode }) {
-  const { userId } = useAuth();
+  const { userId, isSignedIn } = useAuth();
   useEffect(() => {
-    if (userId) {
+    // Only Clerk sessions overwrite the remembered id. Local guests keep theirs
+    // (AccountScopeHost adopts guest → Clerk on a later sign-in).
+    if (isSignedIn === true && userId) {
       rememberVaultUserId(userId);
     }
-  }, [userId]);
+  }, [isSignedIn, userId]);
   const [isRailDocked, setIsRailDocked] = useState(true);
   const [isRailOverlayOpen, setIsRailOverlayOpen] = useState(false);
   const [isDockDocked, setIsDockDocked] = useState(true);

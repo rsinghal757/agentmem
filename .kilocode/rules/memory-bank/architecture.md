@@ -2,7 +2,7 @@
 
 ## Current Architecture
 
-- The App Router owns the signed-out landing page, authenticated chat workspace, vault routes, and route handlers.
+- The App Router owns the signed-out landing page (with accountless local-guest entry when local vault is enabled), authenticated or guest local workspace, vault routes, and route handlers.
 - `ToolLoopAgent` is created per authenticated user. `prepareCall` injects `_core.md`; the agent searches and updates all other context through explicit vault tools.
 - PostgreSQL is the source of truth for markdown notes, chat threads, and message parts. Drizzle migrations and a runtime bootstrap fallback keep deployed schemas compatible.
 - Chat history persistence is separate from model streaming: UI message parts are streamed through AI SDK and upserted through `/api/chat/history`.

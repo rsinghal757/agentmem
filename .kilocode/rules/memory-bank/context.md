@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 3 / P2-1 Accountless local-first onboarding (2026-12-12)
+
+- Branch `cursor/accountless-local-first-1402` targeting `dev`: brand-new users can enter a local guest vault (`local-guest:<uuid>`) from Landing / `/offline` without Clerk. Guest scope uses Wave 1 `::user:<id>` isolation; local mode blocks hosted vault switching until sign-in; signing in adopts guest notes + scoped keys into the Clerk user without leaking to Account B. Permanent regressions in `src/lib/account/local-guest-onboarding.test.ts`.
+
 ## Wave 2 verification follow-up (2026-12-12)
 
 - Branch `cursor/wave2-verification-followup-8440` targeting `dev` (rebased onto `b2eee6f` after P2-2 / P2-3 / P2-5): fixes seven independent verification findings. (1) Atomic `expectedRevisionId` CAS inside DB/IDB/memory transactions via `writeWithExpectedRevision` / `deleteWithExpectedRevision`. (2) Relay pull keeps paginating under hard caps instead of treating `sorted.length < limit` as complete. (3) Undo delete compares against tombstone `currentRevisionId`. (4) Agent mutations require `expectedRevisionId` or session-tracked revision from `vault_read` (no silent overwrite). (5) Chat thread `preview` sealed when vault encryption is active. (6) Revision decrypt fallback without `revisionId` limited to delete/move. (7) Dev migration rollback matches journal `when`/`created_at` (hash-drift safe) + `db:rollback:dev`. Permanent regressions across wave2/relay/chat/crypto/migration suites.

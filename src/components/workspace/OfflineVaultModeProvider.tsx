@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   isLocalVaultFeatureEnabled,
   writeVaultPersistenceMode,
@@ -11,17 +11,29 @@ import {
   type VaultModeContextValue,
 } from "@/lib/vault/client/vault-mode-context";
 import { useVaultLockEpoch } from "@/lib/vault/client/use-vault-lock-epoch";
+import { LOCAL_GUEST_WORKSPACE_CHANGED_EVENT } from "@/lib/account/local-guest-identity";
+import { subscribeActiveAccountUserId } from "@/lib/account/account-scope";
 
 /**
- * Offline shell: always local vault, user id from last signed-in session (no network).
+ * Offline shell: always local vault, user id from guest / remembered offline session.
  */
 export function OfflineVaultModeProvider({ children }: { children: ReactNode }) {
-  const userId = readOfflineVaultUserId();
+  const [userId, setUserId] = useState<string | null>(() => readOfflineVaultUserId());
 
   useEffect(() => {
     if (isLocalVaultFeatureEnabled()) {
       writeVaultPersistenceMode("local");
     }
+  }, []);
+
+  useEffect(() => {
+    const refresh = () => setUserId(readOfflineVaultUserId());
+    const unsubscribe = subscribeActiveAccountUserId(() => refresh());
+    window.addEventListener(LOCAL_GUEST_WORKSPACE_CHANGED_EVENT, refresh);
+    return () => {
+      unsubscribe();
+      window.removeEventListener(LOCAL_GUEST_WORKSPACE_CHANGED_EVENT, refresh);
+    };
   }, []);
 
   const lockEpoch = useVaultLockEpoch();

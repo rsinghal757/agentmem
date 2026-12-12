@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -21,8 +22,12 @@ import {
 } from "@/lib/vault/client/vault-mode-context";
 import { useVaultLockEpoch } from "@/lib/vault/client/use-vault-lock-epoch";
 import { ensureVaultLockPurgeRegistered } from "@/lib/vault/client/register-vault-lock-purge";
+import { getActiveAccountUserId, subscribeActiveAccountUserId } from "@/lib/account/account-scope";
+import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
+import { LOCAL_GUEST_WORKSPACE_CHANGED_EVENT } from "@/lib/account/local-guest-identity";
 
 ensureVaultLockPurgeRegistered();
+
 
 async function resolveEditGuardBeforeVaultChange(): Promise<boolean> {
   const guard = getVaultEditGuard();
@@ -49,10 +54,26 @@ async function resolveEditGuardBeforeVaultChange(): Promise<boolean> {
 }
 
 export function VaultModeProvider({ children }: { children: ReactNode }) {
-  const { userId } = useAuth();
+  const { userId: clerkUserId, isSignedIn } = useAuth();
   const [mode, setModeState] = useState<VaultPersistenceMode>(() =>
     readVaultPersistenceMode(),
   );
+  const [scopedUserId, setScopedUserId] = useState<string | null>(
+    () => getActiveAccountUserId() ?? readOfflineVaultUserId(),
+  );
+
+  useEffect(() => {
+    const refresh = () =>
+      setScopedUserId(getActiveAccountUserId() ?? readOfflineVaultUserId());
+    const unsubscribe = subscribeActiveAccountUserId(() => refresh());
+    window.addEventListener(LOCAL_GUEST_WORKSPACE_CHANGED_EVENT, refresh);
+    return () => {
+      unsubscribe();
+      window.removeEventListener(LOCAL_GUEST_WORKSPACE_CHANGED_EVENT, refresh);
+    };
+  }, []);
+
+  const effectiveUserId = clerkUserId ?? scopedUserId;
 
   const setMode = useCallback(async (next: VaultPersistenceMode) => {
     if (!isLocalVaultFeatureEnabled()) {
@@ -60,6 +81,11 @@ export function VaultModeProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (next === mode) {
+      return;
+    }
+    // Accountless guests cannot use hosted persistence without signing in.
+    if (next === "hosted" && isSignedIn !== true) {
+      window.alert("Sign in to use the hosted vault. Your local notes stay on this device.");
       return;
     }
     if (isAgentChatStreamActive()) {
@@ -74,14 +100,20 @@ export function VaultModeProvider({ children }: { children: ReactNode }) {
     }
     writeVaultPersistenceMode(next);
     setModeState(next);
-  }, [mode]);
+  }, [isSignedIn, mode]);
 
   const lockEpoch = useVaultLockEpoch();
-  const vaultCacheKey = `${mode}:${userId ?? "signed-out"}:lk${lockEpoch}`;
+  const vaultCacheKey = `${mode}:${effectiveUserId ?? "signed-out"}:lk${lockEpoch}`;
 
   const value = useMemo<VaultModeContextValue>(
-    () => ({ mode, setMode, userId: userId ?? null, vaultCacheKey, vaultLockEpoch: lockEpoch }),
-    [mode, setMode, userId, vaultCacheKey, lockEpoch],
+    () => ({
+      mode,
+      setMode,
+      userId: effectiveUserId,
+      vaultCacheKey,
+      vaultLockEpoch: lockEpoch,
+    }),
+    [mode, setMode, effectiveUserId, vaultCacheKey, lockEpoch],
   );
 
   return (
