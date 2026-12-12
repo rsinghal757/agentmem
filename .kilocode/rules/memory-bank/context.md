@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 1 / P0-2 — Agent audit encryption (2026-12-12)
+
+- Branch `cursor/agent-audit-encryption-0ae6`: agent audit IndexedDB (`agentmem-agent-audit`) no longer stores plaintext Markdown (`previousContent` / `nextContent`). New rows persist `beforeRevisionId` / `afterRevisionId` / `noteId` + non-sensitive metadata; UI/undo resolve through `EncryptedVaultStorage` / revision APIs and fail closed when locked. Legacy rows tolerated without crashing. No Drizzle schema changes.
+
 ## 0xMem pre-main cleanup PR (2026-12-12)
 
 - Branch `cursor/pre-main-cleanup-ebec`: hosted CAS sealing APIs + `HostedCasVaultStorage`, atomic Postgres CAS with metadata scrub, safe plaintext revision purge (409 when unsealed), relay per-page EOSE/timeout tracking, decrypt-failure cursor clamp + quarantine, envelope v2 everyday writes, SW build artifacts gitignored, test isolation fixes. **808** tests.

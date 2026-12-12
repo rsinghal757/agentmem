@@ -1,6 +1,7 @@
 import {
   buildLineDiffSummary,
   extractAuditPathFromTool,
+  sanitizeAgentEditAuditEntryForStorage,
   type AgentEditApprovalStatus,
   type AgentEditAuditEntry,
   type AgentEditExecutionStatus,
@@ -17,8 +18,13 @@ export async function recordAgentEditAudit(options: {
   toolName: VaultToolName;
   input: unknown;
   output: unknown;
+  /** Ephemeral plaintext for diff summary only — never persisted. */
   previousContent: string | null;
+  /** Ephemeral plaintext for diff summary only — never persisted. */
   nextContent: string | null;
+  beforeRevisionId: string | null;
+  afterRevisionId: string | null;
+  noteId?: string | null;
   reason: string;
   approvalStatus: AgentEditApprovalStatus;
   executionError?: string | null;
@@ -36,13 +42,15 @@ export async function recordAgentEditAudit(options: {
 
   let executionStatus: AgentEditExecutionStatus = "succeeded";
   let failureMessage: string | null = null;
-  let nextContent = options.nextContent;
+  let afterRevisionId = options.afterRevisionId;
+  let ephemeralNext = options.nextContent;
   let diffSummary: string;
 
   if (options.executionError) {
     executionStatus = "failed";
     failureMessage = options.executionError;
-    nextContent = null;
+    ephemeralNext = null;
+    afterRevisionId = null;
     diffSummary = "Edit failed — no changes persisted";
   } else {
     const outcome = interpretVaultMutationOutput(
@@ -52,17 +60,18 @@ export async function recordAgentEditAudit(options: {
     if (!outcome.persisted) {
       executionStatus = "failed";
       failureMessage = outcome.errorMessage ?? "Edit did not persist";
-      nextContent = null;
+      ephemeralNext = null;
+      afterRevisionId = null;
       diffSummary = failureMessage;
     } else {
       diffSummary = buildLineDiffSummary(
         options.previousContent,
-        nextContent,
+        ephemeralNext,
       );
     }
   }
 
-  const entry: AgentEditAuditEntry = {
+  const entry = sanitizeAgentEditAuditEntryForStorage({
     id: crypto.randomUUID(),
     userId: options.userId,
     threadId: options.threadId,
@@ -70,14 +79,18 @@ export async function recordAgentEditAudit(options: {
     toolName: options.toolName,
     path,
     reason: options.reason,
-    previousContent: options.previousContent,
-    nextContent,
+    beforeRevisionId: options.beforeRevisionId,
+    afterRevisionId,
+    noteId: options.noteId ?? null,
+    // Intentionally omitted — sanitize strips these if present.
+    previousContent: null,
+    nextContent: null,
     diffSummary,
     approvalStatus: options.approvalStatus,
     executionStatus,
     failureMessage,
     createdAt: Date.now(),
-  };
+  });
   try {
     await getAgentEditAuditStore().append(entry);
   } catch (error) {

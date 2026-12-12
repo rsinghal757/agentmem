@@ -180,14 +180,17 @@ describe("agent edit audit mutation matrix", () => {
 
         expect(auditStore.entries.length).toBeGreaterThan(0);
         const entry = auditStore.entries.at(-1)!;
+        expect(entry.previousContent).toBeUndefined();
+        expect(entry.nextContent).toBeUndefined();
         if (outcome.expectPersisted) {
           expect(entry.executionStatus).toBe("succeeded");
           expect(canUndoAgentEdit(entry)).toBe(
-            entry.previousContent !== null,
+            entry.beforeRevisionId !== null,
           );
+          expect(entry.afterRevisionId).toBeTruthy();
         } else {
           expect(entry.executionStatus).toBe("failed");
-          expect(entry.nextContent).toBeNull();
+          expect(entry.afterRevisionId).toBeNull();
           expect(canUndoAgentEdit(entry)).toBe(false);
           expect(entry.diffSummary).not.toMatch(/^0 line/);
         }
@@ -241,7 +244,7 @@ describe("agent edit audit mutation matrix", () => {
     });
   }
 
-  it("recordAgentEditAudit leaves nextContent null on returned write failure", async () => {
+  it("recordAgentEditAudit leaves afterRevisionId null on returned write failure", async () => {
     const entry = await recordAgentEditAudit({
       userId,
       threadId: "t",
@@ -256,11 +259,16 @@ describe("agent edit audit mutation matrix", () => {
       },
       previousContent: "before\n",
       nextContent: null,
+      beforeRevisionId: "rev-before",
+      afterRevisionId: "rev-should-clear",
+      noteId: "note-1",
       reason: "r",
       approvalStatus: "not_required",
     });
     expect(entry?.executionStatus).toBe("failed");
-    expect(entry?.nextContent).toBeNull();
+    expect(entry?.afterRevisionId).toBeNull();
+    expect(entry?.previousContent).toBeUndefined();
+    expect(entry?.nextContent).toBeUndefined();
     expect(canUndoAgentEdit(entry!)).toBe(false);
     expect(entry?.failureMessage).toContain("locked");
   });
