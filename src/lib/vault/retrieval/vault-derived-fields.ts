@@ -29,7 +29,7 @@ export function deriveEncryptedVaultNoteFields(): VaultNoteDerivedFields {
 /** Metadata columns for a stored vault body (plaintext derivation or ciphertext scrub). */
 export function deriveStoredVaultNoteFields(
   content: string,
-  options: { embeddingsEnabled?: boolean } = {},
+  options: { embeddingsEnabled?: boolean; path?: string } = {},
 ): VaultNoteDerivedFields {
   if (isEncryptedNoteEnvelope(content)) {
     return deriveEncryptedVaultNoteFields();
@@ -40,10 +40,10 @@ export function deriveStoredVaultNoteFields(
 /** Metadata columns derived from canonical markdown (hosted index). */
 export function deriveVaultNoteFields(
   content: string,
-  options: { embeddingsEnabled?: boolean } = {},
+  options: { embeddingsEnabled?: boolean; path?: string } = {},
 ): VaultNoteDerivedFields {
   const frontmatter = parseFrontmatter(content);
-  const doc = buildSearchDocument("derive", "note.md", content, {
+  const doc = buildSearchDocument("derive", options.path ?? "note.md", content, {
     embeddingsEnabled: options.embeddingsEnabled,
   });
 

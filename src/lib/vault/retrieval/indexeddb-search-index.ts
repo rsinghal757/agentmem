@@ -129,7 +129,7 @@ export class IndexedDbVaultSearchIndex implements VaultSearchIndex {
     await idbTransactionDone(tx);
     if (!record) return null;
     const { key: _key, ...doc } = record;
-    return doc;
+    return { ...doc, headings: doc.headings ?? [] };
   }
 
   async remove(userId: string, path: string): Promise<void> {
@@ -160,7 +160,7 @@ export class IndexedDbVaultSearchIndex implements VaultSearchIndex {
       tx.objectStore(VAULT_SEARCH_IDB_STORE).index("by_user").getAll(userId),
     )) as VaultSearchDocRecord[];
     await idbTransactionDone(tx);
-    return records.map(({ key: _key, ...doc }) => doc);
+    return records.map(({ key: _key, ...doc }) => ({ ...doc, headings: doc.headings ?? [] }));
   }
 
   async isSearchIndexBackfillComplete(userId: string): Promise<boolean> {

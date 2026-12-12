@@ -5,9 +5,11 @@ export interface VaultSearchDocument {
   title: string | null;
   tags: string[];
   type: string | null;
-  /** Lowercased full-text corpus: title, tags, and body. */
+  /** Lowercased full-text corpus: path, title, tags, headings, and body. */
   corpus: string;
   body: string;
+  /** ATX heading titles extracted from the note body. */
+  headings: string[];
   wikilinks: string[];
   updatedAt: number;
   wordCount: number;

@@ -2,7 +2,7 @@ import { getDb } from "@/db";
 import { vaultNotes } from "@/db/schema";
 import { and, eq, isNull, lte, sql } from "drizzle-orm";
 import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
-import { extractBody } from "@/lib/vault/markdown";
+import { extractBody, extractHeadings } from "@/lib/vault/markdown";
 import { parseEmbeddingJson } from "./embeddings";
 import { hashVaultNoteContent } from "./content-hash";
 import { deriveVaultNoteFields } from "./vault-derived-fields";
@@ -38,14 +38,28 @@ function mapVaultNoteRowToSearchDocument(
     row.searchBody ?? [row.title ?? "", tags.join(" ")].join("\n").toLowerCase();
   const updatedAt = row.updatedAt ? row.updatedAt.getTime() : Date.now();
 
+  const body = extractBody(row.content);
+  const headings = extractHeadings(row.content);
+  const pathTokens = row.path
+    .replace(/\.md$/i, "")
+    .split("/")
+    .filter(Boolean)
+    .join(" ");
+  const enrichedCorpus =
+    row.searchBody ??
+    [row.path, pathTokens, row.title ?? "", tags.join(" "), headings.join(" "), body]
+      .join("\n")
+      .toLowerCase();
+
   return {
     userId,
     path: row.path,
     title: row.title,
     tags,
     type: row.noteType,
-    corpus,
-    body: extractBody(row.content),
+    corpus: enrichedCorpus || corpus,
+    body,
+    headings,
     wikilinks,
     updatedAt,
     wordCount: row.wordCount ?? 0,
@@ -82,6 +96,7 @@ export class PostgresVaultSearchIndex implements VaultSearchIndex {
 
     const derived = deriveVaultNoteFields(snapshot.content, {
       embeddingsEnabled: Boolean(doc.embedding && doc.embedding.length > 0),
+      path: doc.path,
     });
     const snapshotUpdatedAt = new Date(snapshot.updatedAt);
 

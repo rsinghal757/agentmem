@@ -7,6 +7,8 @@ import { NoteRail } from "@/components/workspace/NoteRail";
 import { OfflineVaultModeProvider } from "@/components/workspace/OfflineVaultModeProvider";
 import { RelaySyncLifecycleHost } from "@/components/workspace/RelaySyncLifecycleHost";
 import { NoteDocument } from "@/components/vault/NoteDocument";
+import { OfflineGraphView } from "@/components/vault/GraphView";
+import { VaultCommandPalette } from "@/components/vault/VaultCommandPalette";
 import {
   resolveOfflineMobileLayout,
   shouldShowOfflineMobileRail,
@@ -27,10 +29,13 @@ function OfflineWorkspaceBody() {
   const session = getVaultKeySession();
   const vaultUnlocked = useVaultSessionUnlocked();
   const notePath = activeVaultPathFromOfflineSearch(searchParams);
+  const graphView = searchParams.get("view") === "graph";
+  const graphFocus = searchParams.get("focus") ?? undefined;
   const [railDrawerOpen, setRailDrawerOpen] = useState(false);
   const mobileLayout = resolveOfflineMobileLayout(
     notePath,
-    !notePath ? true : railDrawerOpen,
+    graphView ? railDrawerOpen : !notePath ? true : railDrawerOpen,
+    graphView ? "graph" : null,
   );
   const closeMobileRail = () => setRailDrawerOpen(false);
 
@@ -122,11 +127,13 @@ function OfflineWorkspaceBody() {
                 <Menu className="h-4 w-4" strokeWidth={1.5} />
               </button>
               <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--text-strong)]">
-                {notePath}
+                {graphView ? "Connections" : notePath}
               </span>
             </MobileBar>
           )}
-          {notePath ? (
+          {graphView ? (
+            <OfflineGraphView focusPath={graphFocus} />
+          ) : notePath ? (
             <NoteDocument
               key={buildNoteEditorInstanceKey(vaultCacheKey, notePath)}
               path={notePath}
@@ -140,12 +147,13 @@ function OfflineWorkspaceBody() {
               </p>
               <p className="mt-2 max-w-sm text-[13px] leading-relaxed text-[var(--text-faint)]">
                 Choose a note from the list. Notes are read and saved in IndexedDB on this device
-                only.
+                only. Full-text search and the Connections graph work offline.
               </p>
             </div>
           )}
         </main>
       )}
+      <VaultCommandPalette offlineMode />
     </div>
   );
 }

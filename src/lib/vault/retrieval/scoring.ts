@@ -41,12 +41,27 @@ export function scoreSearchDocument(input: ScoreDocumentInput): ScoredDocument {
     fulltextScore += 10;
   }
 
+  if (doc.path.toLowerCase().includes(queryLower)) {
+    fulltextScore += 12;
+  }
+
   if (doc.tags.some((tag) => tag.toLowerCase().includes(queryLower))) {
     fulltextScore += 5;
   }
 
+  const headings = doc.headings ?? [];
+  if (headings.some((heading) => heading.toLowerCase().includes(queryLower))) {
+    fulltextScore += 8;
+  }
+
   for (const term of queryTerms) {
     fulltextScore += countTermOccurrences(doc.corpus, term);
+    if (doc.path.toLowerCase().includes(term)) {
+      fulltextScore += 4;
+    }
+    if (headings.some((heading) => heading.toLowerCase().includes(term))) {
+      fulltextScore += 3;
+    }
   }
 
   if (fulltextScore === 0 && queryLower.length > 0 && doc.corpus.includes(queryLower)) {
@@ -106,7 +121,12 @@ export function buildSearchResult(
   scored: ScoredDocument,
   maxScore: number,
 ): VaultSearchResult {
-  const snippet = extractSnippet(doc.body, queryTerms[0] ?? "");
+  const primaryTerm = queryTerms[0] ?? "";
+  const snippetSource =
+    extractSnippet(doc.body, primaryTerm) ||
+    extractSnippet((doc.headings ?? []).join(" · "), primaryTerm) ||
+    doc.path;
+  const snippet = snippetSource;
   const normalized =
     maxScore > 0 ? Math.min(scored.score / maxScore, 1) : scored.score > 0 ? 0.5 : 0;
 
