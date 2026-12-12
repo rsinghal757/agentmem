@@ -11,7 +11,16 @@ export type RelayPublishAck = {
 };
 
 export type RelayPageQueryOutcome =
-  | { status: "complete"; events: Event[] }
+  | {
+      status: "complete";
+      events: Event[];
+      /**
+       * True when the relay (or test double) cut the page at a hard REQ cap
+       * below the requested filter limit. Callers must not treat timestamp
+       * exhaustion as proven when this is set.
+       */
+      truncated?: boolean;
+    }
   | { status: "error"; events: Event[]; error: string }
   | { status: "timeout"; events: Event[]; error: string };
 

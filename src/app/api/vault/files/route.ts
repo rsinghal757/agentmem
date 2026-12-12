@@ -7,6 +7,7 @@ import { normalizeVaultPath } from "@/lib/vault/paths";
 import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
 import { VaultRevisionConflictError } from "@/lib/vault/errors";
 import { writeNoteWithExpectedRevision } from "@/lib/vault/expected-revision-mutation";
+import { readVaultNoteSnapshot } from "@/lib/vault/note-snapshot";
 
 /** GET /api/vault/files?path=&recursive=false — List vault files */
 export async function GET(request: Request) {
@@ -47,24 +48,21 @@ export async function POST(request: Request) {
   const normalizedPath = normalizeVaultPath(path);
 
   try {
-    const content = await getVaultStorage().read(userId, normalizedPath);
-    if (isVaultNoteContentMissing(content)) {
+    const storage = getVaultStorage();
+    const snapshot = await readVaultNoteSnapshot(storage, userId, normalizedPath);
+    if (!snapshot || isVaultNoteContentMissing(snapshot.content)) {
       return NextResponse.json({ error: "File not found" }, { status: 404 });
     }
 
-    const meta = hostedVaultReadMetadata(content);
-
-    const storage = getVaultStorage();
-    const noteHead =
-      isRevisionCapableStorage(storage)
-        ? await storage.getNoteHead(userId, normalizedPath)
-        : null;
+    const meta = hostedVaultReadMetadata(snapshot.content);
 
     return NextResponse.json({
       path: normalizedPath,
-      noteId: noteHead?.noteId ?? null,
-      currentRevisionId: noteHead?.currentRevisionId ?? null,
-      content,
+      noteId: snapshot.noteId || null,
+      currentRevisionId: snapshot.currentRevisionId,
+      createdAt: snapshot.createdAt,
+      updatedAt: snapshot.updatedAt,
+      content: snapshot.content,
       encrypted: meta.encrypted,
       frontmatter: meta.frontmatter,
       wikilinks: meta.wikilinks,

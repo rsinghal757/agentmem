@@ -1,12 +1,21 @@
 import type { IdentityProvider } from "@/types/identity";
+import { isClerkConfigured } from "@/lib/clerk/is-clerk-configured";
+import { AccountlessIdentityProvider } from "./accountless-provider";
 import { ClerkIdentityProvider } from "./clerk-provider";
 
 let defaultIdentityProvider: IdentityProvider | null = null;
 
-/** Default identity provider (Clerk). Injectable for tests via {@link setIdentityProvider}. */
+/**
+ * Default identity provider.
+ * - Clerk when both keys are configured
+ * - Accountless local-guest header provider when keys are absent
+ * Injectable for tests via {@link setIdentityProvider}.
+ */
 export function getIdentityProvider(): IdentityProvider {
   if (!defaultIdentityProvider) {
-    defaultIdentityProvider = new ClerkIdentityProvider();
+    defaultIdentityProvider = isClerkConfigured()
+      ? new ClerkIdentityProvider()
+      : new AccountlessIdentityProvider();
   }
   return defaultIdentityProvider;
 }

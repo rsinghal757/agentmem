@@ -127,21 +127,19 @@ async function localRead(
 ): Promise<VaultFileReadResponse> {
   const normalizedPath = normalizeVaultPath(path);
   const storage = getClientVaultStorage();
-  const content = await storage.read(userId, normalizedPath);
-  if (isVaultNoteContentMissing(content)) {
+  const { readVaultNoteSnapshot } = await import("@/lib/vault/note-snapshot");
+  const snapshot = await readVaultNoteSnapshot(storage, userId, normalizedPath);
+  if (!snapshot || isVaultNoteContentMissing(snapshot.content)) {
     throw new VaultFileNotFoundError(normalizedPath);
   }
-  const head = isRevisionCapableStorage(storage)
-    ? await storage.getNoteHead(userId, normalizedPath)
-    : null;
   return {
     path: normalizedPath,
-    content,
-    frontmatter: parseFrontmatter(content),
-    wikilinks: extractWikilinks(content),
-    wordCount: countWords(content),
-    noteId: head?.noteId ?? null,
-    currentRevisionId: head?.currentRevisionId ?? null,
+    content: snapshot.content,
+    frontmatter: parseFrontmatter(snapshot.content),
+    wikilinks: extractWikilinks(snapshot.content),
+    wordCount: countWords(snapshot.content),
+    noteId: snapshot.noteId || null,
+    currentRevisionId: snapshot.currentRevisionId,
   };
 }
 

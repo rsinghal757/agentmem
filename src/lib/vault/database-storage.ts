@@ -3,6 +3,7 @@ import type {
   NoteRevision,
   RevisionCapableVaultStorage,
   RevisionOperation,
+  VaultNoteSnapshot,
 } from "@/types/vault";
 import { PostgresVaultSearchIndex } from "@/lib/vault/retrieval/postgres-search-index";
 import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
@@ -82,6 +83,14 @@ function rowToHead(row: typeof vaultNotes.$inferSelect): NoteHead {
     updatedAt: row.updatedAt?.getTime() ?? Date.now(),
     deleted: false,
   };
+}
+
+/** Internal: abort dual-CAS txn after revision wrote but note CAS missed. */
+class DualCasNoteConflictError extends Error {
+  constructor() {
+    super("dual_cas_note_conflict");
+    this.name = "DualCasNoteConflictError";
+  }
 }
 
 /** PostgreSQL-backed vault storage with stable note ids and revision history. */
@@ -203,6 +212,45 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
       )
       .limit(1);
     return result[0]?.content ?? null;
+  }
+
+  /**
+   * Single SELECT of content + revision head fields (atomic statement).
+   * Avoids torn reads vs separate `read` then `getNoteHead` queries.
+   */
+  async readNoteSnapshot(
+    userId: string,
+    path: string,
+  ): Promise<VaultNoteSnapshot | null> {
+    const db = await this.requireDb();
+    const normalizedPath = normalizeVaultPath(path);
+    const result = await db
+      .select({
+        content: vaultNotes.content,
+        noteId: vaultNotes.noteId,
+        currentRevisionId: vaultNotes.currentRevisionId,
+        createdAt: vaultNotes.createdAt,
+        updatedAt: vaultNotes.updatedAt,
+        path: vaultNotes.path,
+      })
+      .from(vaultNotes)
+      .where(
+        and(
+          eq(vaultNotes.userId, userId),
+          eq(vaultNotes.path, normalizedPath),
+        ),
+      )
+      .limit(1);
+    const row = result[0];
+    if (!row) return null;
+    return {
+      content: row.content,
+      noteId: row.noteId,
+      currentRevisionId: row.currentRevisionId,
+      createdAt: row.createdAt?.getTime() ?? Date.now(),
+      updatedAt: row.updatedAt?.getTime() ?? Date.now(),
+      path: row.path,
+    };
   }
 
   async write(userId: string, filePath: string, content: string): Promise<void> {
@@ -889,9 +937,9 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     userId: string,
     revisionId: string,
     markdown: string,
-  ): Promise<void> {
+  ): Promise<"written" | "missing"> {
     const db = await this.requireDb();
-    await db
+    const updated = await db
       .update(vaultNoteRevisions)
       .set({ content: markdown })
       .where(
@@ -899,16 +947,24 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
           eq(vaultNoteRevisions.userId, userId),
           eq(vaultNoteRevisions.revisionId, revisionId),
         ),
-      );
+      )
+      .returning({ revisionId: vaultNoteRevisions.revisionId });
+    return updated.length > 0 ? "written" : "missing";
   }
 
-  async patchNoteContentAtPath(userId: string, path: string, content: string): Promise<void> {
+  async patchNoteContentAtPath(
+    userId: string,
+    path: string,
+    content: string,
+  ): Promise<"written" | "missing"> {
     const db = await this.requireDb();
     const normalizedPath = normalizeVaultPath(path);
-    await db
+    const updated = await db
       .update(vaultNotes)
       .set({ content })
-      .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)));
+      .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)))
+      .returning({ id: vaultNotes.id });
+    return updated.length > 0 ? "written" : "missing";
   }
 
   async compareAndSetNoteContent(
@@ -997,6 +1053,100 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
       return "missing";
     }
     return "conflict";
+  }
+
+  /**
+   * Single DB transaction: CAS note head + revision markdown together.
+   * Never silently succeeds when either conditional update matches 0 rows.
+   */
+  async compareAndSetNoteAndRevision(
+    userId: string,
+    path: string,
+    revisionId: string,
+    expectedContent: string,
+    nextContent: string,
+  ): Promise<
+    | { status: "written" }
+    | { status: "conflict"; note?: "conflict" | "missing" | "deleted"; revision?: "conflict" | "missing" }
+    | { status: "missing" }
+    | { status: "deleted" }
+  > {
+    const db = await this.requireDb();
+    const normalizedPath = normalizeVaultPath(path);
+    const derived = this.searchDerivedColumns(nextContent, false, normalizedPath);
+
+    return db.transaction(async (tx) => {
+      const revUpdated = await tx
+        .update(vaultNoteRevisions)
+        .set({ content: nextContent })
+        .where(
+          and(
+            eq(vaultNoteRevisions.userId, userId),
+            eq(vaultNoteRevisions.revisionId, revisionId),
+            eq(vaultNoteRevisions.content, expectedContent),
+          ),
+        )
+        .returning({ revisionId: vaultNoteRevisions.revisionId });
+
+      if (revUpdated.length === 0) {
+        const revRow = await tx
+          .select({ content: vaultNoteRevisions.content })
+          .from(vaultNoteRevisions)
+          .where(
+            and(
+              eq(vaultNoteRevisions.userId, userId),
+              eq(vaultNoteRevisions.revisionId, revisionId),
+            ),
+          )
+          .limit(1);
+        if (revRow.length === 0) {
+          return { status: "missing" as const };
+        }
+        return { status: "conflict" as const, revision: "conflict" as const };
+      }
+
+      const noteUpdated = await tx
+        .update(vaultNotes)
+        .set({
+          content: nextContent,
+          title: derived.title,
+          tags: derived.tags,
+          noteType: derived.noteType,
+          wikilinks: derived.wikilinks,
+          wordCount: derived.wordCount,
+          searchBody: derived.searchBody,
+          embeddingJson: derived.embeddingJson,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(vaultNotes.userId, userId),
+            eq(vaultNotes.path, normalizedPath),
+            eq(vaultNotes.content, expectedContent),
+          ),
+        )
+        .returning({ id: vaultNotes.id });
+
+      if (noteUpdated.length === 0) {
+        const noteRow = await tx
+          .select({ content: vaultNotes.content })
+          .from(vaultNotes)
+          .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)))
+          .limit(1);
+        if (noteRow.length === 0) {
+          return { status: "missing" as const };
+        }
+        // Roll back revision write by aborting the transaction.
+        throw new DualCasNoteConflictError();
+      }
+
+      return { status: "written" as const };
+    }).catch((error) => {
+      if (error instanceof DualCasNoteConflictError) {
+        return { status: "conflict" as const, note: "conflict" as const };
+      }
+      throw error;
+    });
   }
 
   async countUnsealedHostedNotesForUser(userId: string): Promise<{

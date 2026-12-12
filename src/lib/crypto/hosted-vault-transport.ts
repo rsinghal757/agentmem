@@ -6,11 +6,21 @@ import {
 } from "./note-envelope";
 import { VaultLockedError, type UnlockedVaultSession } from "./vault-session";
 import {
-  compareAndSetRawRevisionMarkdown,
-  compareAndSetRawVaultBlob,
+  compareAndSetRawNoteAndRevision,
+  type VaultDualBlobCasOutcome,
 } from "./vault-raw-blob-cas";
 import { normalizeVaultPath } from "@/lib/vault/paths";
 import type { RevisionCapableVaultStorage } from "@/types/vault";
+
+export class HostedV2ResealConflictError extends Error {
+  readonly outcome: VaultDualBlobCasOutcome;
+
+  constructor(outcome: VaultDualBlobCasOutcome) {
+    super("hosted_v2_reseal_conflict");
+    this.name = "HostedV2ResealConflictError";
+    this.outcome = outcome;
+  }
+}
 
 export function assertHostedPutCiphertext(params: {
   encryptionRequired: boolean;
@@ -78,20 +88,17 @@ export async function writeHostedEncryptedNote(params: {
     throw new Error("hosted_write_v2_required");
   }
 
-  await compareAndSetRawRevisionMarkdown(
+  const dual = await compareAndSetRawNoteAndRevision(
     params.storage,
     params.userId,
+    path,
     head.currentRevisionId,
     placeholder,
     envelopeV2,
   );
-  await compareAndSetRawVaultBlob(
-    params.storage,
-    params.userId,
-    path,
-    placeholder,
-    envelopeV2,
-  );
+  if (dual.status !== "written") {
+    throw new HostedV2ResealConflictError(dual);
+  }
 
   return {
     noteId: head.noteId,
@@ -113,11 +120,18 @@ type HostedCasResealStorage = {
     expectedMarkdown: string,
     nextMarkdown: string,
   ): Promise<unknown>;
+  compareAndSetNoteAndRevision?(
+    userId: string,
+    path: string,
+    revisionId: string,
+    expectedContent: string,
+    nextContent: string,
+  ): Promise<VaultDualBlobCasOutcome>;
 };
 
 /**
  * After a hosted PUT that stored a placeholder envelope, reseal the live head to v2
- * using CAS against the expected placeholder ciphertext.
+ * using atomic dual CAS against the expected placeholder ciphertext.
  */
 export async function resealHostedHeadToV2(params: {
   storage: HostedCasResealStorage;
@@ -142,18 +156,50 @@ export async function resealHostedHeadToV2(params: {
     throw new Error("hosted_write_v2_required");
   }
 
-  await params.storage.compareAndSetRevisionMarkdown(
-    params.userId,
-    params.revisionId,
-    params.expectedPlaceholder,
-    envelopeV2,
-  );
-  await params.storage.compareAndSetNoteContent(
-    params.userId,
-    path,
-    params.expectedPlaceholder,
-    envelopeV2,
-  );
+  let dual: VaultDualBlobCasOutcome;
+  if (typeof params.storage.compareAndSetNoteAndRevision === "function") {
+    dual = await params.storage.compareAndSetNoteAndRevision(
+      params.userId,
+      path,
+      params.revisionId,
+      params.expectedPlaceholder,
+      envelopeV2,
+    );
+  } else {
+    // Fallback path still validates both outcomes (never silent success).
+    const revisionOutcome = await params.storage.compareAndSetRevisionMarkdown(
+      params.userId,
+      params.revisionId,
+      params.expectedPlaceholder,
+      envelopeV2,
+    );
+    if (revisionOutcome !== "written") {
+      throw new HostedV2ResealConflictError({
+        status: revisionOutcome === "missing" ? "missing" : "conflict",
+        revision: revisionOutcome as "conflict" | "missing",
+      });
+    }
+    const noteOutcome = await params.storage.compareAndSetNoteContent(
+      params.userId,
+      path,
+      params.expectedPlaceholder,
+      envelopeV2,
+    );
+    if (noteOutcome !== "written") {
+      throw new HostedV2ResealConflictError({
+        status:
+          noteOutcome === "missing" || noteOutcome === "deleted"
+            ? noteOutcome
+            : "conflict",
+        note: noteOutcome as "conflict" | "missing" | "deleted",
+        revision: "written" as never,
+      });
+    }
+    dual = { status: "written" };
+  }
+  if (dual.status !== "written") {
+    throw new HostedV2ResealConflictError(dual);
+  }
   return envelopeV2;
 }
 

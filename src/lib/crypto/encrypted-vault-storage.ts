@@ -2,8 +2,10 @@ import type {
   NoteHead,
   NoteRevision,
   RevisionCapableVaultStorage,
+  VaultNoteSnapshot,
   VaultStorage,
 } from "@/types/vault";
+import { readVaultNoteSnapshot } from "@/lib/vault/note-snapshot";
 import {
   decryptNoteContent,
   decryptNoteContentWithKeyRing,
@@ -87,8 +89,16 @@ type RevisionPatchableStorage = RevisionCapableVaultStorage & RevisionCasCapable
     revisionId?: string,
     overrides?: { noteContent: string; revisionMarkdown: string },
   ) => Promise<NoteHead>;
-  patchRevisionMarkdown?: (userId: string, revisionId: string, markdown: string) => Promise<void>;
-  patchNoteContentAtPath?: (userId: string, path: string, content: string) => Promise<void>;
+  patchRevisionMarkdown?: (
+    userId: string,
+    revisionId: string,
+    markdown: string,
+  ) => Promise<void | "written" | "missing">;
+  patchNoteContentAtPath?: (
+    userId: string,
+    path: string,
+    content: string,
+  ) => Promise<void | "written" | "missing">;
 };
 
 /**
@@ -326,23 +336,36 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
   }
 
   async read(userId: string, filePath: string): Promise<string | null> {
-    const raw = await this.inner.read(userId, filePath);
-    if (raw == null) return null;
-    if (!isEncryptedNoteEnvelope(raw)) {
-      return raw;
+    const snapshot = await this.readNoteSnapshot(userId, filePath);
+    return snapshot?.content ?? null;
+  }
+
+  /**
+   * Decrypt using content + note/revision binding from one atomic inner snapshot
+   * so AAD cannot tear against a concurrent reseal/write.
+   */
+  async readNoteSnapshot(
+    userId: string,
+    path: string,
+  ): Promise<VaultNoteSnapshot | null> {
+    const snapshot = await readVaultNoteSnapshot(this.inner, userId, path);
+    if (!snapshot) return null;
+    if (!isEncryptedNoteEnvelope(snapshot.content)) {
+      return snapshot;
     }
     const { epoch, session } = this.cryptoGuard.begin();
-    const binding = await this.envelopeBindingForPath(userId, filePath);
     const plaintext = await decryptNoteContentWithKeyRing({
       keyRing: session.decryptKeyRing,
       userId,
-      path: filePath,
-      envelope: raw,
-      ...(binding.noteId ? { noteId: binding.noteId } : {}),
-      ...(binding.revisionId ? { revisionId: binding.revisionId } : {}),
+      path: snapshot.path,
+      envelope: snapshot.content,
+      ...(snapshot.noteId ? { noteId: snapshot.noteId } : {}),
+      ...(snapshot.currentRevisionId
+        ? { revisionId: snapshot.currentRevisionId }
+        : {}),
     });
     this.cryptoGuard.assertEpochUnchanged(epoch);
-    return plaintext;
+    return { ...snapshot, content: plaintext };
   }
 
   async write(userId: string, filePath: string, content: string): Promise<void> {

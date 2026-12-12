@@ -80,7 +80,9 @@ describe("relay sync hardening", () => {
       const outbox = createTestSyncOutboxStorage(indexedDB, `paginate-outbox-${randomUUID()}`);
       const vaultId = (await reconcileSyncVaultIdentity({ userId, outbox, signer }))!;
 
-      const tieTimestamp = Math.floor(Date.now() / 1000) - 120;
+      // Distinct timestamps so hard-cap pagination can reach an empty page.
+      // Same-timestamp > cap incompleteness is covered in relay-revision-query tests.
+      const baseTimestamp = Math.floor(Date.now() / 1000) - 120;
       const revisionIds: string[] = [];
       for (let index = 0; index < 15; index += 1) {
         const revision = createNoteRevision({
@@ -90,7 +92,7 @@ describe("relay sync hardening", () => {
           markdown: `body-${index}`,
           operation: "create",
           parentRevisionIds: [],
-          timestamp: (tieTimestamp + (index < 5 ? 0 : index)) * 1000,
+          timestamp: (baseTimestamp + index) * 1000,
         });
         revisionIds.push(revision.revisionId);
         const { event } = await buildSignedRevisionEvent({
@@ -98,7 +100,7 @@ describe("relay sync hardening", () => {
           authorPubkeyHex: pubkey,
           vaultId,
           revision,
-          created_at: tieTimestamp + (index < 5 ? 0 : index),
+          created_at: baseTimestamp + index,
         });
         relay.events.push(event);
       }

@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Hardening: atomic reads, accountless prod, sync caps, V2 enc (2026-12-12)
+
+- Branch `cursor/hardening-atomic-reads-accountless-sync-enc-6fa9` targeting `dev` (from `cd71b5a`): (4) `readNoteSnapshot` / `readVaultNoteSnapshot` — IndexedDB single readonly txn + Postgres single SELECT; wired through files POST, vault client, agent `executeVaultRead`, decorators. (5) Accountless production without Clerk keys — `AccountlessIdentityProvider`, guarded Clerk `auth()`, guest header + BYOK local consent synthesis; regressions in `accountless-production.test.ts`. (6) Relay sync never reports complete under REQ hard-caps / same-ts / max-pages — explicit `truncated` on page outcomes + `seenTruncatedPage` drain; incompleteness surfaced. (7) Hosted V2 encryption dual CAS (`compareAndSetNoteAndRevision` + `/api/vault/encryption/cas/head`) with validated conditional updates / typed conflict; `hosted-v2-encryption-atomicity.test.ts`.
+
 ## Wave 3 verification cleanup (2026-12-12)
 
 - Branch `cursor/wave3-verification-cleanup-a3be` targeting `dev`: P1 hosted CAS through `EncryptionPolicyVaultStorage`, BYOK SSRF (`validatePublicHttpsUrl`), shared path canonicalizer (folder-deny backslash/`..` bypass), acceptance production guards + `acceptance:` ids, tightened 15-step E2E + process-group teardown, roadmap honesty (no `/opt/cursor/artifacts` claims; stubs documented), remote embeddings wired into hybrid search with local fallback, Keyless listener cleanup, BYOK wrap AAD bound to `userId`, `db:rollback:dev` `requireJournalRemoval: true`.

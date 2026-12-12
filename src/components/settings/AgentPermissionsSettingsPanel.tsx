@@ -64,13 +64,24 @@ export function AgentPermissionsSettingsPanel() {
     setStatus("saving");
     try {
       if (userId && vaultMode === "local") {
+        // Local / guest settings are authoritative on-device — do not round-trip
+        // a hosted PATCH that 500s when Clerk keys are absent.
         writeClientAgentSettings(userId, next);
+        notifyAgentSettingsChanged(userId);
+        void mutate(agentSettingsSwrKey(userId));
+        setStatus("saved");
+        return;
       }
-      const res = await fetch("/api/settings/agent-permissions", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(next),
-      });
+      const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
+      const res = await acceptanceFetch(
+        "/api/settings/agent-permissions",
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(next),
+        },
+        userId,
+      );
       if (!res.ok) {
         throw new Error("Save failed");
       }

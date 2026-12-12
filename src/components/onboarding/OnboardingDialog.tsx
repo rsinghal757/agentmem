@@ -6,6 +6,7 @@ import { SignedIn, SignedOut } from "@clerk/nextjs";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useVaultMode } from "@/components/workspace/VaultModeProvider";
+import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
 import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
 import {
   ONBOARDING_STEP_ORDER,
@@ -156,15 +157,26 @@ export function OnboardingDialog({
 
           {stepId === "identity" ? (
             <StepList>
-              <SignedIn>
-                <li>You are signed in with Clerk — hosted export and settings stay authenticated.</li>
-              </SignedIn>
-              <SignedOut>
+              {isClerkPublishableKeyConfigured() ? (
+                <>
+                  <SignedIn>
+                    <li>
+                      You are signed in with Clerk — hosted export and settings stay authenticated.
+                    </li>
+                  </SignedIn>
+                  <SignedOut>
+                    <li>
+                      You can write locally without an account. Sign in from the header when you need
+                      hosted features.
+                    </li>
+                  </SignedOut>
+                </>
+              ) : (
                 <li>
-                  You can write locally without an account. Sign in from the header when you need
-                  hosted features.
+                  This build runs without Clerk. Local guest workspaces and BYOK inference work
+                  without an account.
                 </li>
-              </SignedOut>
+              )}
               <li>
                 Nostr identity lives in{" "}
                 <Link href="/settings" className="text-[var(--brand-deep)] underline-offset-2 hover:underline">

@@ -15,6 +15,7 @@ mock.module("@/lib/vault/storage", () => ({
 
 const { PUT: putNoteCas } = await import("./note/route");
 const { PUT: putRevisionCas } = await import("./revision/route");
+const { PUT: putHeadCas } = await import("./head/route");
 
 function fakeEnvelope(): string {
   const inner = Buffer.from(
@@ -84,5 +85,53 @@ describe("hosted encryption CAS routes", () => {
     );
     expect(response.status).toBe(200);
     expect((await response.json()).outcome).toBe("written");
+  });
+
+  test("Item 7: PUT head dual-CAS writes note+revision atomically", async () => {
+    await vault.write(userId, "dual.md", "placeholder-v1");
+    const head = await vault.getNoteHead(userId, "dual.md");
+    expect(head?.currentRevisionId).toBeTruthy();
+    const next = fakeEnvelope();
+    const response = await putHeadCas(
+      new Request("http://localhost/api/vault/encryption/cas/head", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          path: "dual.md",
+          revisionId: head!.currentRevisionId,
+          expectedContent: "placeholder-v1",
+          nextContent: next,
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect((await response.json()).outcome).toEqual({ status: "written" });
+    expect(await vault.read(userId, "dual.md")).toBe(next);
+    const revision = await vault.getRevision(userId, head!.currentRevisionId!);
+    expect(revision?.markdown).toBe(next);
+  });
+
+  test("Item 7: PUT head dual-CAS returns 409 when precondition fails", async () => {
+    await vault.write(userId, "race.md", "v2");
+    const head = await vault.getNoteHead(userId, "race.md");
+    const response = await putHeadCas(
+      new Request("http://localhost/api/vault/encryption/cas/head", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          path: "race.md",
+          revisionId: head!.currentRevisionId,
+          expectedContent: "v1",
+          nextContent: fakeEnvelope(),
+        }),
+      }),
+    );
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as {
+      error: string;
+      outcome: { status: string };
+    };
+    expect(body.error).toBe("cas_precondition_failed");
+    expect(body.outcome.status).toBe("conflict");
   });
 });
