@@ -41,15 +41,23 @@ export function KeylessAccountScopeHost() {
       await ensurePersistedNostrSignerLoaded(userId);
     };
 
+    const onGuestChanged = () => {
+      void rebind();
+    };
+    const onStorage = () => {
+      void rebind();
+    };
+
     void rebind();
-    window.addEventListener(LOCAL_GUEST_WORKSPACE_CHANGED_EVENT, () => {
-      void rebind();
-    });
-    window.addEventListener("storage", () => {
-      void rebind();
-    });
+    window.addEventListener(LOCAL_GUEST_WORKSPACE_CHANGED_EVENT, onGuestChanged);
+    window.addEventListener("storage", onStorage);
     return () => {
       cancelled = true;
+      window.removeEventListener(
+        LOCAL_GUEST_WORKSPACE_CHANGED_EVENT,
+        onGuestChanged,
+      );
+      window.removeEventListener("storage", onStorage);
     };
   }, []);
 

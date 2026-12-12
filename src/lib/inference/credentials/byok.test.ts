@@ -80,12 +80,16 @@ describe("P2-3 BYOK inference credentials", () => {
     await bindAccountScope({ userId: "user_A" });
     const driverA = getAccountScopedStorageDriver("user_A")!;
 
-    await saveByokCredentials(driverA, {
-      providerKind: "openai",
-      providerId: "openai",
-      modelId: "gpt-4o-mini",
-      apiKey: "sk-test-secret-aaaa",
-    });
+    await saveByokCredentials(
+      driverA,
+      {
+        providerKind: "openai",
+        providerId: "openai",
+        modelId: "gpt-4o-mini",
+        apiKey: "sk-test-secret-aaaa",
+      },
+      { userId: "user_A" },
+    );
 
     expect(ls.getItem(BYOK_CREDENTIALS_STORAGE_KEY)).toBeNull();
     const raw = ls.getItem(scopedStorageKey(BYOK_CREDENTIALS_STORAGE_KEY, "user_A"));
@@ -99,31 +103,35 @@ describe("P2-3 BYOK inference credentials", () => {
     expect(status?.keyHint).toBe("aaaa");
     expect(JSON.stringify(status)).not.toContain("sk-test-secret-aaaa");
 
-    const key = await readByokApiKey(driverA);
+    const key = await readByokApiKey(driverA, { userId: "user_A" });
     expect(key).toBe("sk-test-secret-aaaa");
 
     clearByokCredentials(driverA);
     expect(hasByokCredentialsConfigured(driverA)).toBe(false);
-    expect(await readByokApiKey(driverA)).toBeNull();
+    expect(await readByokApiKey(driverA, { userId: "user_A" })).toBeNull();
   });
 
   test("Account B never inherits Account A's BYOK credentials after switch/sign-out", async () => {
     await bindAccountScope({ userId: "user_A" });
     const driverA = getAccountScopedStorageDriver("user_A")!;
-    await saveByokCredentials(driverA, {
-      providerKind: "openai-compatible",
-      providerId: "openai-compatible",
-      modelId: "local-model",
-      baseUrl: "http://127.0.0.1:11434/v1",
-      apiKey: "user-a-key-zzzz",
-    });
+    await saveByokCredentials(
+      driverA,
+      {
+        providerKind: "openai-compatible",
+        providerId: "openai-compatible",
+        modelId: "local-model",
+        baseUrl: "https://llm.example.com/v1",
+        apiKey: "user-a-key-zzzz",
+      },
+      { userId: "user_A" },
+    );
     primeByokCredentialSession({
       userId: "user_A",
       apiKey: "user-a-key-zzzz",
       providerKind: "openai-compatible",
       providerId: "openai-compatible",
       modelId: "local-model",
-      baseUrl: "http://127.0.0.1:11434/v1",
+      baseUrl: "https://llm.example.com/v1",
     });
 
     await clearAccountScope({ reason: "sign_out" });
@@ -132,7 +140,7 @@ describe("P2-3 BYOK inference credentials", () => {
     await bindAccountScope({ userId: "user_B" });
     const driverB = getAccountScopedStorageDriver("user_B")!;
     expect(hasByokCredentialsConfigured(driverB)).toBe(false);
-    expect(await readByokApiKey(driverB)).toBeNull();
+    expect(await readByokApiKey(driverB, { userId: "user_B" })).toBeNull();
     expect(peekByokCredentialSession()).toBeNull();
 
     // A's encrypted record remains under A's namespace only.
@@ -217,10 +225,20 @@ describe("P2-3 BYOK inference credentials", () => {
       providerKind: "openai-compatible",
       providerId: "openai-compatible",
       modelId: "llama3",
-      baseUrl: "http://127.0.0.1:11434/v1",
+      baseUrl: "https://llm.chutes.ai/v1",
       apiKey: "ollama",
     });
     expect(compatible).toBeDefined();
+
+    expect(() =>
+      createLanguageModelFromByok({
+        providerKind: "openai-compatible",
+        providerId: "openai-compatible",
+        modelId: "llama3",
+        baseUrl: "http://127.0.0.1:11434/v1",
+        apiKey: "ollama",
+      }),
+    ).toThrow(/https/i);
 
     const anthropic = createLanguageModelFromByok({
       providerKind: "anthropic",
@@ -251,11 +269,30 @@ describe("P2-3 BYOK inference credentials", () => {
         modelId: "minimax/minimax-m2.5",
         apiKey: "or-user-key",
       },
-      { vaultKey },
+      { vaultKey, userId: "user_A" },
     );
 
     const record = readByokCredentialRecord(driverA);
     expect(record?.wrapMode).toBe("vault");
-    expect(await readByokApiKey(driverA, { vaultKey })).toBe("or-user-key");
+    expect(await readByokApiKey(driverA, { vaultKey, userId: "user_A" })).toBe(
+      "or-user-key",
+    );
+  });
+
+  test("wrapped BYOK key cannot be unwrapped under a different userId AAD", async () => {
+    await bindAccountScope({ userId: "user_A" });
+    const driverA = getAccountScopedStorageDriver("user_A")!;
+    await saveByokCredentials(
+      driverA,
+      {
+        providerKind: "openai",
+        providerId: "openai",
+        modelId: "gpt-4o-mini",
+        apiKey: "sk-bound-to-a",
+      },
+      { userId: "user_A" },
+    );
+    expect(await readByokApiKey(driverA, { userId: "user_A" })).toBe("sk-bound-to-a");
+    expect(await readByokApiKey(driverA, { userId: "user_B" })).toBeNull();
   });
 });

@@ -3,9 +3,9 @@
  * 1) start two Bun mock Nostr relays
  * 2) migrate + start Next production server with ACCEPTANCE_E2E
  * 3) run Playwright 15-step suite
- * 4) tear down
+ * 4) tear down process groups (next-server + relays) on success, failure, and signals
  */
-import { spawn } from "node:child_process";
+import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -13,6 +13,7 @@ const ROOT = process.cwd();
 const ARTIFACTS = join(ROOT, "artifacts");
 const RELAYS_FILE = join(ARTIFACTS, "acceptance-relays.json");
 const PORT = process.env.E2E_PORT ?? "3100";
+const DEBUG_PORT = process.env.RELAY_DEBUG_PORT ?? "3199";
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 
 mkdirSync(ARTIFACTS, { recursive: true });
@@ -51,27 +52,140 @@ async function waitForUrl(url: string, timeoutMs: number) {
   throw new Error(`Timed out waiting for ${url}`);
 }
 
-const children: Array<ReturnType<typeof spawn>> = [];
+const children: ChildProcess[] = [];
+let shuttingDown = false;
 
 function track(command: string, args: string[], env: Record<string, string | undefined> = {}) {
+  // detached + new process group so we can kill the whole tree (next-server children).
   const child = spawn(command, args, {
     cwd: ROOT,
     env: { ...process.env, ...env },
     stdio: "inherit",
-    detached: false,
+    detached: true,
   });
   children.push(child);
   return child;
 }
 
-async function shutdown() {
-  for (const child of children) {
+function killProcessTree(pid: number, signal: NodeJS.Signals) {
+  try {
+    process.kill(-pid, signal);
+  } catch {
     try {
-      child.kill("SIGTERM");
+      process.kill(pid, signal);
     } catch {
-      // ignore
+      // already gone
     }
   }
+}
+
+/** Kill listeners on a TCP port by numeric PID only (never pkill -f). */
+function killListenersOnPort(port: string) {
+  try {
+    const out = execFileSync(
+      "bash",
+      ["-lc", `lsof -tiTCP:${port} -sTCP:LISTEN 2>/dev/null || true`],
+      { encoding: "utf8" },
+    );
+    for (const line of out.split("\n")) {
+      const pid = Number(line.trim());
+      if (Number.isFinite(pid) && pid > 1) {
+        try {
+          process.kill(pid, "SIGTERM");
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function shutdown() {
+  if (shuttingDown) {
+    // still allow a second SIGKILL sweep of tracked pids
+  } else {
+    shuttingDown = true;
+  }
+
+  for (const child of children) {
+    if (child.pid) {
+      killProcessTree(child.pid, "SIGTERM");
+    }
+  }
+
+  await sleep(800);
+
+  for (const child of children) {
+    if (child.pid) {
+      killProcessTree(child.pid, "SIGKILL");
+    }
+  }
+  children.length = 0;
+
+  killListenersOnPort(PORT);
+  killListenersOnPort(DEBUG_PORT);
+  await sleep(200);
+  // Final SIGKILL for anything still holding the ports.
+  try {
+    const out = execFileSync(
+      "bash",
+      [
+        "-lc",
+        `lsof -tiTCP:${PORT} -sTCP:LISTEN 2>/dev/null; lsof -tiTCP:${DEBUG_PORT} -sTCP:LISTEN 2>/dev/null`,
+      ],
+      { encoding: "utf8" },
+    );
+    for (const line of out.split("\n")) {
+      const pid = Number(line.trim());
+      if (Number.isFinite(pid) && pid > 1) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  await sleep(200);
+}
+
+function listOrphans(): string {
+  try {
+    return execFileSync(
+      "bash",
+      [
+        "-lc",
+        [
+          `echo '--- listen ${PORT} ---'; lsof -iTCP:${PORT} -sTCP:LISTEN -n -P 2>/dev/null || true`,
+          `echo '--- listen ${DEBUG_PORT} ---'; lsof -iTCP:${DEBUG_PORT} -sTCP:LISTEN -n -P 2>/dev/null || true`,
+        ].join("; "),
+      ],
+      { encoding: "utf8" },
+    ).trim();
+  } catch {
+    return "";
+  }
+}
+
+async function assertNoOrphans() {
+  let leftover = listOrphans();
+  if (
+    leftover.includes(`:${PORT}`) ||
+    leftover.includes(`:${DEBUG_PORT}`)
+  ) {
+    await shutdown();
+    leftover = listOrphans();
+  }
+  if (leftover.includes(`:${PORT}`) || leftover.includes(`:${DEBUG_PORT}`)) {
+    throw new Error(
+      `Orphan listeners remain after acceptance teardown:\n${leftover}`,
+    );
+  }
+  console.log("[acceptance] teardown clean — no listeners on", PORT, "or", DEBUG_PORT);
 }
 
 process.on("SIGINT", () => {
@@ -79,6 +193,17 @@ process.on("SIGINT", () => {
 });
 process.on("SIGTERM", () => {
   void shutdown().then(() => process.exit(143));
+});
+process.on("exit", () => {
+  for (const child of children) {
+    if (child.pid) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // ignore
+      }
+    }
+  }
 });
 
 const databaseUrl =
@@ -91,12 +216,17 @@ const acceptanceEnv: Record<string, string | undefined> = {
   ACCEPTANCE_E2E: "1",
   NEXT_PUBLIC_ACCEPTANCE_E2E: "true",
   AUTO_DB_MIGRATE: "true",
+  // Ensure production guards do not trip on accidental Clerk / Railway env.
+  CLERK_SECRET_KEY: "",
+  RAILWAY_ENVIRONMENT: "",
+  RAILWAY_PUBLIC_DOMAIN: "",
+  VERCEL_ENV: "",
 };
 
 async function main() {
   console.log("[acceptance] starting relays…");
   track("bun", ["run", "e2e/harness/start-relays.ts", "--write", RELAYS_FILE, "--hold"]);
-  await sleep(800);
+  await waitForUrl(`http://127.0.0.1:${DEBUG_PORT}/health`, 30_000);
   if (!existsSync(RELAYS_FILE)) {
     throw new Error("Relays file was not created");
   }
@@ -152,6 +282,7 @@ async function main() {
   );
 
   await shutdown();
+  await assertNoOrphans();
   if (pw.code !== 0) {
     process.exit(pw.code);
   }
@@ -161,5 +292,10 @@ async function main() {
 main().catch(async (error) => {
   console.error(error);
   await shutdown();
+  try {
+    await assertNoOrphans();
+  } catch (orphanError) {
+    console.error(orphanError);
+  }
   process.exit(1);
 });

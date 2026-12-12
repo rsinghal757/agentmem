@@ -170,7 +170,7 @@ test("Wave 3 MVP 15-step two-profile multi-relay acceptance", async ({
       const userId = await pageA.evaluate(() =>
         localStorage.getItem("agentmem:last-vault-user-id"),
       );
-      expect(userId).toMatch(/^local-guest:/);
+      expect(userId).toMatch(/^acceptance:/);
     });
 
     await log.run(3, "Import existing Obsidian notes", async () => {
@@ -388,59 +388,115 @@ test("Wave 3 MVP 15-step two-profile multi-relay acceptance", async ({
         await syncNow(pageB);
       }
       await expect(conflictPanel).toBeVisible({ timeout: 60_000 });
+      // Conflict UI must genuinely surface after simultaneous offline edits.
+      await expect(
+        pageB.getByText(/conflict|divergent|Keep both|Resolve/i).first(),
+      ).toBeVisible({ timeout: 15_000 });
       await pageB.getByRole("button", { name: /Keep both/i }).first().click();
-      await expect(conflictPanel)
-        .toBeHidden({ timeout: 30_000 })
-        .catch(() => undefined);
+      await expect(conflictPanel).toBeHidden({ timeout: 30_000 });
+
+      // Keep both preserves both profiles' edits (live note + sibling / both bodies).
+      await pageB.goto("/vault/sync/from-a.md");
+      const bodyB = pageB.locator("body");
+      await expect(bodyB).toContainText(/conflict-body-from-[AB]/i, { timeout: 20_000 });
+      await pageA.goto("/vault/sync/from-a.md");
+      await expect(pageA.locator("body")).toContainText(/conflict-body-from-[AB]/i, {
+        timeout: 20_000,
+      });
+      // Both distinct edit strings must still be present somewhere in vault UI after Keep both.
+      const vaultTextA = await pageA.locator("body").innerText();
+      const vaultTextB = await pageB.locator("body").innerText();
+      const combined = `${vaultTextA}\n${vaultTextB}`;
+      // After Keep both, at least one side shows A and one shows B (or both on one page).
+      const hasA = /conflict-body-from-A/i.test(combined);
+      const hasB = /conflict-body-from-B/i.test(combined);
+      expect(hasA && hasB).toBe(true);
     });
 
     await log.run(10, "Configure Chutes", async () => {
       await pageA.goto("/settings/inference");
       await dismissOnboarding(pageA);
       await expect(
-        pageA.getByText(/Acceptance stub|Chutes|Hosted|inference/i).first(),
+        pageA.getByText(/Acceptance stub|Chutes|Hosted|inference|BYOK/i).first(),
       ).toBeVisible({ timeout: 20_000 });
+
       const byok = pageA.getByRole("radio", { name: /Bring your own key|BYOK/i });
-      if (await byok.isVisible().catch(() => false)) {
-        await byok.check();
-        await expect(pageA.locator("option", { hasText: /Chutes/i }).first()).toHaveCount(1);
-        const hosted = pageA.getByRole("radio", { name: /Hosted/i });
-        if (await hosted.isVisible().catch(() => false)) await hosted.check();
-      }
+      await expect(byok).toBeVisible({ timeout: 15_000 });
+      await byok.check();
+
       const providerSelect = pageA.locator("select").first();
-      if (await providerSelect.isVisible().catch(() => false)) {
-        const values = await providerSelect.locator("option").evaluateAll((opts) =>
+      await expect(providerSelect).toBeVisible({ timeout: 10_000 });
+      await providerSelect.selectOption("chutes");
+      await expect(providerSelect).toHaveValue("chutes");
+
+      await pageA.getByPlaceholder(/gpt-4o-mini|model/i).fill("acceptance-chutes-model");
+      const apiKey = pageA.locator('input[type="password"]').first();
+      await apiKey.fill("sk-acceptance-chutes-test-key");
+
+      const consent = pageA.locator('input[type="checkbox"]').first();
+      if (await consent.isVisible().catch(() => false)) {
+        await consent.check();
+      }
+
+      await pageA.getByRole("button", { name: /Save BYOK/i }).click();
+      await expect(
+        pageA.getByText(/BYOK credentials saved|saved on this device|hint/i).first(),
+      ).toBeVisible({ timeout: 20_000 });
+
+      // Persist across reload.
+      await pageA.reload({ waitUntil: "domcontentloaded" });
+      await dismissOnboarding(pageA);
+      await expect(pageA.getByText(/configured|hint|Chutes|••••/i).first()).toBeVisible({
+        timeout: 20_000,
+      });
+
+      // Switch back to Hosted so later agent steps use the acceptance MockLanguageModelV3
+      // stub (BYOK/Chutes credentials remain saved for the persistence assertion above).
+      const hosted = pageA.getByRole("radio", { name: /Hosted/i });
+      await expect(hosted).toBeVisible({ timeout: 10_000 });
+      await hosted.check();
+      const saveHosted = pageA.getByRole("button", { name: /^Save$/i }).first();
+      if (await saveHosted.isVisible().catch(() => false)) {
+        await saveHosted.click();
+      }
+      const providerSelectAfter = pageA.locator("select").first();
+      if (await providerSelectAfter.isVisible().catch(() => false)) {
+        const values = await providerSelectAfter.locator("option").evaluateAll((opts) =>
           opts.map((o) => ({
             value: (o as HTMLOptionElement).value,
             text: o.textContent ?? "",
           })),
         );
-        const acceptance = values.find((v) => /acceptance/i.test(v.text) || v.value === "acceptance");
+        const acceptance = values.find(
+          (v) => /acceptance/i.test(v.text) || v.value === "acceptance",
+        );
         if (acceptance) {
-          await providerSelect.selectOption(acceptance.value);
+          await providerSelectAfter.selectOption(acceptance.value);
+          if (await saveHosted.isVisible().catch(() => false)) {
+            await saveHosted.click().catch(() => undefined);
+          }
         }
-      }
-      const consent = pageA.locator('input[type="checkbox"]').first();
-      if (await consent.isVisible().catch(() => false)) {
-        await consent.check().catch(() => undefined);
-      }
-      const save = pageA.getByRole("button", { name: /^Save$|Save BYOK|Save settings/i }).first();
-      if (await save.isVisible().catch(() => false)) {
-        await save.click();
       }
     });
 
     await log.run(11, "Ask the agent a question about selected knowledge", async () => {
       await pageA.goto("/vault/ideas/smoke.md");
+      const noteBody = await pageA.locator("body").innerText();
       const openAgent = pageA.getByLabel(/Open agent|Show agent/i);
       if (await openAgent.isVisible().catch(() => false)) await openAgent.click();
       const composer = pageA.getByPlaceholder(/Ask about your notes/i);
       await expect(composer).toBeVisible({ timeout: 15_000 });
       await composer.fill("What is this note about? Summarize the smoke ideas.");
       await pageA.getByLabel(/^Send$/).click();
+      // Stub answer includes a marker that is NOT already on the note page.
+      const stubMarker = "(acceptance stub)";
+      expect(noteBody.includes(stubMarker)).toBe(false);
+      await expect(pageA.getByText(stubMarker, { exact: false }).first()).toBeVisible({
+        timeout: 90_000,
+      });
       await expect(
-        pageA.getByText(/acceptance stub|smoke|quantum|vault notes|ideas/i).first(),
-      ).toBeVisible({ timeout: 90_000 });
+        pageA.getByText(/Based on your selected knowledge|vault notes cover the smoke ideas/i).first(),
+      ).toBeVisible({ timeout: 15_000 });
     });
 
     await log.run(12, "Create or update an atomic note through the agent", async () => {
@@ -517,10 +573,44 @@ test("Wave 3 MVP 15-step two-profile multi-relay acceptance", async ({
         }
         await pageA.getByRole("button", { name: /Save settings/i }).click();
 
-        await pageA.goto("/offline?note=ideas/smoke.md");
+        // Disable AI / BYOK mode in settings when the control is present.
+        await pageA.goto("/settings/inference");
+        await dismissOnboarding(pageA);
+        const hosted = pageA.getByRole("radio", { name: /Hosted/i });
+        if (await hosted.isVisible().catch(() => false)) {
+          await hosted.check();
+          const saveHosted = pageA.getByRole("button", { name: /^Save$/i }).first();
+          if (await saveHosted.isVisible().catch(() => false)) {
+            await saveHosted.click().catch(() => undefined);
+          }
+        }
+
+        // Load the note while online, then drop the browser network so reads/edits
+        // exercise the local vault path (Playwright setOffline blocks navigations).
+        await pageA.goto("/vault/ideas/smoke.md");
         await expect(pageA.getByText(/Smoke|quantum/i).first()).toBeVisible({
           timeout: 15_000,
         });
+        await contextA!.setOffline(true);
+
+        // Offline edit still works against IndexedDB without further navigations.
+        await pageA.getByRole("button", { name: /^Edit$/ }).click();
+        const editor = pageA.locator(
+          '[contenteditable="true"][data-placeholder="Start writing…"]',
+        );
+        await expect(editor).toBeVisible({ timeout: 15_000 });
+        await editor.click();
+        await editor.evaluate((el) => {
+          el.innerHTML = `<p>Offline edit while AI and network are disabled.</p>`;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await pageA.getByRole("button", { name: /^Save$/ }).click();
+        await expect(pageA.getByRole("button", { name: /^Edit$/ })).toBeVisible({
+          timeout: 20_000,
+        });
+        await expect(
+          pageA.getByText(/Offline edit while AI and network are disabled/i).first(),
+        ).toBeVisible({ timeout: 10_000 });
 
         const idA = await pageA.evaluate(() =>
           localStorage.getItem("agentmem:last-vault-user-id"),
@@ -529,7 +619,7 @@ test("Wave 3 MVP 15-step two-profile multi-relay acceptance", async ({
           localStorage.getItem("agentmem:last-vault-user-id"),
         );
         expect(idA).not.toBe(idB);
-        expect(idA).toMatch(/^local-guest:/);
+        expect(idA).toMatch(/^acceptance:/);
       },
     );
   } finally {

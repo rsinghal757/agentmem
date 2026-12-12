@@ -5,6 +5,11 @@ import { VaultServerEncryptedNoteError } from "@/lib/vault/server/vault-encrypti
 import { parseFrontmatter, extractBody } from "./markdown";
 import { ensureVaultSearchIndexReady } from "./retrieval/search-index-backfill";
 import { searchIndexedVaultDocuments } from "./retrieval/search-from-index";
+import {
+  blendLocalAndRemoteRankings,
+  rankDocumentsWithRemoteEmbeddings,
+} from "./retrieval/remote-query-embeddings";
+import { readVaultRetrievalSettings } from "./retrieval/settings";
 import { queryTermsFromSearchQuery } from "./retrieval/tokenize";
 import type { VaultSearchMode, VaultSearchOptions } from "./retrieval/types";
 import { getSearchIndexFromStorage } from "./retrieval/index-sync";
@@ -14,7 +19,8 @@ export type { VaultSearchMode };
 /**
  * Search the vault using an incremental index when available, otherwise full scan.
  * Semantic and hybrid modes use local-dense (or legacy hash-vector) embeddings by
- * default — never silent remote embedding calls. Hybrid uses BM25 + dense RRF.
+ * default. When a consented remote embedding endpoint is configured (and online),
+ * remote vectors are blended via RRF; failures fall back to local BM25 + local-dense.
  */
 export async function vaultSearch(
   userId: string,
@@ -36,12 +42,66 @@ export async function vaultSearch(
 
     const docs = await index.listForUser(userId);
 
-    return searchIndexedVaultDocuments(docs, trimmed, {
+    const localResults = searchIndexedVaultDocuments(docs, trimmed, {
       ...options,
       mode,
-      limit,
+      limit: Math.max(limit * 3, limit),
       embeddingsEnabled: wantsEmbeddings,
     });
+
+    if (!wantsEmbeddings) {
+      return localResults.slice(0, limit);
+    }
+
+    const runtime =
+      options.remoteEmbeddingRuntime ??
+      ({
+        settings: readVaultRetrievalSettings(),
+      } as const);
+
+    const remote = await rankDocumentsWithRemoteEmbeddings({
+      docs,
+      query: trimmed,
+      runtime,
+      limit: Math.max(limit * 3, limit),
+    });
+
+    if (!remote) {
+      return localResults.slice(0, limit);
+    }
+
+    const blendedPaths = blendLocalAndRemoteRankings(
+      localResults.map((r) => r.path),
+      remote.rankedPaths,
+    );
+    const byPath = new Map(localResults.map((r) => [r.path, r]));
+    // Prefer local result metadata; append remote-only hits with a minimal stub from docs.
+    const out: VaultSearchResult[] = [];
+    for (const path of blendedPaths) {
+      const existing = byPath.get(path);
+      if (existing) {
+        out.push(existing);
+      } else {
+        const doc = docs.find((d) => d.path === path);
+        if (!doc) continue;
+        out.push({
+          path: doc.path,
+          title: doc.title,
+          tags: doc.tags,
+          type: doc.type,
+          snippet: doc.body.slice(0, 160),
+          similarity: 0.5,
+          retrievalMeta: {
+            embeddingBackend: "remote-openai-compatible",
+            fusion: "rrf",
+            isSemantic: true,
+            isNeuralEmbedding: true,
+          },
+        });
+      }
+      if (out.length >= limit) break;
+    }
+    return out;
   }
 
   if (mode === "semantic" || mode === "hybrid") {

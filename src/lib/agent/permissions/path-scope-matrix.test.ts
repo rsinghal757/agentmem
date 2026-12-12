@@ -38,7 +38,9 @@ describe("listDirectoryWithinReadScope matrix", () => {
         directory === "projects" ||
         directory === "projects/public" ||
         directory === "projects/public/" ||
-        directory === "projects/public/sub"
+        directory === "projects/public/sub" ||
+        // Canonicalization collapses leading `..` so this resolves to projects/public.
+        directory === "../projects/public"
       ) {
         expect(allowed).toBe(true);
         return;

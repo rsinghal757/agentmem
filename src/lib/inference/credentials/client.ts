@@ -91,6 +91,7 @@ export async function loadClientByokCredentials(
   if (!driver) return null;
   const credentials = await readByokCredentials(driver, {
     vaultKey: vaultKeyIfUnlocked(),
+    userId: uid,
   });
   if (credentials) {
     primeByokCredentialSession({ userId: uid, ...credentials });
@@ -112,6 +113,7 @@ export async function saveClientByokCredentials(
   }
   const status = await saveByokCredentials(driver, credentials, {
     vaultKey: vaultKeyIfUnlocked(),
+    userId: uid,
   });
   primeByokCredentialSession({ userId: uid, ...credentials });
   writeInferenceCredentialMode(driver, "byok");

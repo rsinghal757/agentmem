@@ -16,6 +16,11 @@ import {
   type StorageDriver,
 } from "@/lib/account/user-scoped-storage";
 import {
+  ACCEPTANCE_USER_ID_PREFIX,
+  isAcceptanceE2EClientEnabled,
+  isAcceptanceUserId,
+} from "@/lib/acceptance/acceptance-mode";
+import {
   isLocalVaultFeatureEnabled,
   writeVaultPersistenceMode,
 } from "@/lib/vault/client/mode";
@@ -31,7 +36,10 @@ export const LOCAL_GUEST_USER_ID_PREFIX = "local-guest:";
 export const LOCAL_GUEST_WORKSPACE_CHANGED_EVENT = "agentmem:local-guest-changed";
 
 export function isLocalGuestUserId(userId: string | null | undefined): boolean {
-  return typeof userId === "string" && userId.startsWith(LOCAL_GUEST_USER_ID_PREFIX);
+  return (
+    typeof userId === "string" &&
+    (userId.startsWith(LOCAL_GUEST_USER_ID_PREFIX) || isAcceptanceUserId(userId))
+  );
 }
 
 export function createLocalGuestUserId(): string {
@@ -39,6 +47,10 @@ export function createLocalGuestUserId(): string {
     typeof globalThis.crypto?.randomUUID === "function"
       ? globalThis.crypto.randomUUID()
       : `guest-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  // Acceptance E2E uses the dedicated non-Clerk `acceptance:` prefix.
+  if (isAcceptanceE2EClientEnabled()) {
+    return `${ACCEPTANCE_USER_ID_PREFIX}${id}`;
+  }
   return `${LOCAL_GUEST_USER_ID_PREFIX}${id}`;
 }
 

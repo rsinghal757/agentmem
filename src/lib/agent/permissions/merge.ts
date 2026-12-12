@@ -124,7 +124,10 @@ export function intersectFolderScopes(
   }
   const byKey = new Map<string, string>();
   for (const folder of merged) {
-    byKey.set(canonicalFolderPrefix(folder), folder.trim().replace(/^\/+/, "").replace(/\/+$/, ""));
+    byKey.set(
+      canonicalFolderPrefix(folder),
+      moreSpecificFolderPath(folder, folder),
+    );
   }
   return [...byKey.values()];
 }

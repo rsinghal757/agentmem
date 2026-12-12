@@ -1,4 +1,7 @@
-import { normalizeVaultPath } from "@/lib/vault/paths";
+import {
+  canonicalizeVaultRelativePath,
+  normalizeVaultPath,
+} from "@/lib/vault/paths";
 import type { AgentReadScope } from "@/types/agent-permissions";
 
 /**
@@ -19,26 +22,36 @@ export function isPathExcludedByPrefixes(
   excludedPrefixes: string[],
 ): boolean {
   const normalized = normalizeVaultPath(path);
-  const normalizedDir = path.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  const normalizedDir = canonicalizeVaultRelativePath(path).replace(/\/+$/, "");
   for (const rawPrefix of excludedPrefixes) {
-    const prefix = rawPrefix.trim().replace(/^\/+/, "");
-    if (prefix.length === 0) {
+    const separatorNormalized = rawPrefix
+      .trim()
+      .replace(/\\+/g, "/")
+      .replace(/^\/+/, "");
+    if (separatorNormalized.length === 0) {
       continue;
     }
-    if (prefix.includes("*")) {
+    if (separatorNormalized.includes("*")) {
       if (
-        matchSimpleGlob(normalized, prefix) ||
-        matchSimpleGlob(normalizedDir, prefix)
+        matchSimpleGlob(normalized, separatorNormalized) ||
+        matchSimpleGlob(normalizedDir, separatorNormalized)
       ) {
         return true;
       }
       continue;
     }
-    const withSlash = prefix.endsWith("/") ? prefix : `${prefix}/`;
+    const prefix = canonicalizeVaultRelativePath(separatorNormalized).replace(
+      /\/+$/,
+      "",
+    );
+    if (prefix.length === 0) {
+      continue;
+    }
+    const withSlash = `${prefix}/`;
     if (
       normalized === prefix ||
       normalized === `${prefix}.md` ||
-      normalizedDir === prefix.replace(/\/+$/, "")
+      normalizedDir === prefix
     ) {
       return true;
     }
@@ -96,7 +109,7 @@ export function isPathWithinReadScope(
 
 /** Case-sensitive folder prefix (matches vault path rules). */
 export function canonicalFolderPrefix(folder: string): string {
-  const trimmed = folder.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  const trimmed = canonicalizeVaultRelativePath(folder).replace(/\/+$/, "");
   return trimmed.length === 0 ? "" : `${trimmed}/`;
 }
 
@@ -113,19 +126,19 @@ export function moreSpecificFolderPath(a: string, b: string): string {
   const na = canonicalFolderPrefix(a);
   const nb = canonicalFolderPrefix(b);
   if (na === nb) {
-    return a.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+    return canonicalizeVaultRelativePath(a).replace(/\/+$/, "");
   }
   if (na.startsWith(nb)) {
-    return a.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+    return canonicalizeVaultRelativePath(a).replace(/\/+$/, "");
   }
   if (nb.startsWith(na)) {
-    return b.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+    return canonicalizeVaultRelativePath(b).replace(/\/+$/, "");
   }
-  return a.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  return canonicalizeVaultRelativePath(a).replace(/\/+$/, "");
 }
 
 function pathMatchesFolder(normalizedPath: string, folder: string): boolean {
-  const trimmed = folder.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  const trimmed = canonicalizeVaultRelativePath(folder).replace(/\/+$/, "");
   if (trimmed.length === 0) {
     return true;
   }
@@ -147,12 +160,15 @@ export function listDirectoryWithinReadScope(
   if (readScope.kind === "vault") {
     return true;
   }
-  const normalizedDir = directory.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  const normalizedDir = canonicalizeVaultRelativePath(directory).replace(
+    /\/+$/,
+    "",
+  );
   if (normalizedDir.length === 0 || normalizedDir === ".") {
     return true;
   }
   return readScope.folders.some((folder) => {
-    const trimmed = folder.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+    const trimmed = canonicalizeVaultRelativePath(folder).replace(/\/+$/, "");
     if (trimmed.length === 0) {
       return true;
     }

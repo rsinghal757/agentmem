@@ -342,6 +342,81 @@ describe("Wave 3 P2-4 folder-level agent permissions and note exclusions", () =>
       });
     });
 
+    test("backslash and .. path bypasses cannot escape a deny rule on private", async () => {
+      const userId = "p2-4-backslash-bypass-user";
+      const storage = new InMemoryVaultStorage();
+      await storage.write(userId, "private/secret.md", "# secret body must not leak\n");
+      await storage.write(userId, "ok/note.md", "# ok alpha\n");
+
+      const policy: AgentPermissionPolicy = {
+        ...basePolicy,
+        folderPermissions: [{ path: "private", level: "deny" }],
+        readScope: { kind: "vault" },
+      };
+      const disclosure = DEFAULT_AGENT_CONTEXT_DISCLOSURE;
+
+      const bypassAttempts = [
+        "\\private\\secret.md",
+        "private\\secret.md",
+        "/private/../private/secret.md",
+        "..\\private\\secret.md",
+      ];
+
+      for (const path of bypassAttempts) {
+        expect(resolveFolderPermissionLevel(path, policy.folderPermissions)).toBe(
+          "deny",
+        );
+        expect(
+          evaluateVaultToolPermission("vault_read", { path }, policy, {
+            disclosure,
+          }),
+        ).toMatchObject({ action: "deny", denialCode: "FOLDER_DENIED" });
+        expect(
+          evaluateVaultToolPermission(
+            "vault_write",
+            { path, content: "# x\n", reason: "probe" },
+            policy,
+            { existingContent: "# secret body must not leak\n", disclosure },
+          ),
+        ).toMatchObject({ action: "deny", denialCode: "FOLDER_DENIED" });
+
+        await expect(
+          runVaultToolWithPermissions({
+            toolName: "vault_read",
+            userId,
+            storage,
+            input: { path },
+            policy,
+            disclosure,
+          }),
+        ).rejects.toMatchObject({
+          name: "AgentPermissionDeniedError",
+          denialCode: "FOLDER_DENIED",
+        });
+      }
+
+      const search = (await runVaultToolWithPermissions({
+        toolName: "vault_search",
+        userId,
+        storage,
+        input: { query: "secret body", mode: "fulltext", limit: 10 },
+        policy,
+        disclosure,
+      })) as { results: { path: string }[] };
+      expect(search.results.some((r) => r.path.includes("private"))).toBe(false);
+
+      const list = (await runVaultToolWithPermissions({
+        toolName: "vault_list",
+        userId,
+        storage,
+        input: { directory: "", recursive: true },
+        policy,
+        disclosure,
+      })) as { files: string[] };
+      expect(list.files.some((p) => p.includes("private"))).toBe(false);
+      expect(list.files).toContain("ok/note.md");
+    });
+
     test("read-only folder allows read but rejects mutations", () => {
       const policy: AgentPermissionPolicy = {
         ...basePolicy,

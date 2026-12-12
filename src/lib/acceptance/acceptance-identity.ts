@@ -1,10 +1,40 @@
 import { headers } from "next/headers";
 import type { IdentityProvider } from "@/types/identity";
-import { ACCEPTANCE_USER_HEADER, isAcceptanceE2EEnabled } from "./acceptance-mode";
+import {
+  ACCEPTANCE_USER_HEADER,
+  ACCEPTANCE_USER_ID_PREFIX,
+  isAcceptanceE2EEnabled,
+} from "./acceptance-mode";
+
+/**
+ * Parse and validate a synthetic acceptance user id from a header value.
+ * Only `acceptance:…` ids are accepted — never Clerk `user_*`.
+ */
+export function parseAcceptanceUserIdHeader(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length < 3 || trimmed.length > 200) {
+    return null;
+  }
+  if (!trimmed.startsWith(ACCEPTANCE_USER_ID_PREFIX)) {
+    return null;
+  }
+  const rest = trimmed.slice(ACCEPTANCE_USER_ID_PREFIX.length);
+  if (!rest || rest.length < 1) {
+    return null;
+  }
+  // Reject nested Clerk-looking suffixes disguised under the prefix.
+  if (/^user_[A-Za-z0-9_-]+$/.test(rest)) {
+    return null;
+  }
+  return trimmed;
+}
 
 /**
  * Acceptance-only identity: trusts `x-acceptance-user-id` when ACCEPTANCE_E2E is on.
- * Used so two Playwright profiles can authenticate as their local-guest ids without Clerk.
+ * Synthetic ids must use the dedicated `acceptance:` prefix — never Clerk `user_*`.
  */
 export class AcceptanceIdentityProvider implements IdentityProvider {
   readonly id = "acceptance-e2e";
@@ -14,18 +44,7 @@ export class AcceptanceIdentityProvider implements IdentityProvider {
       return null;
     }
     const headerStore = await headers();
-    const raw = headerStore.get(ACCEPTANCE_USER_HEADER)?.trim();
-    if (!raw || raw.length < 3 || raw.length > 200) {
-      return null;
-    }
-    // Allow local-guest:… and stable e2e ids only.
-    if (
-      !raw.startsWith("local-guest:") &&
-      !raw.startsWith("e2e:") &&
-      !/^user_[A-Za-z0-9_-]+$/.test(raw)
-    ) {
-      return null;
-    }
-    return raw;
+    const raw = headerStore.get(ACCEPTANCE_USER_HEADER);
+    return parseAcceptanceUserIdHeader(raw);
   }
 }

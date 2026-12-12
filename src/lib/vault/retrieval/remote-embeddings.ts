@@ -1,3 +1,4 @@
+import { validatePublicHttpsUrl } from "@/lib/inference/credentials/validate-base-url";
 import { normalizeEmbedding, type EmbeddingBackendMeta, type EmbeddingProvider } from "./embeddings";
 
 export class RemoteEmbeddingConsentError extends Error {
@@ -6,6 +7,15 @@ export class RemoteEmbeddingConsentError extends Error {
   constructor(message = "Remote embeddings require explicit user consent before note bodies are sent.") {
     super(message);
     this.name = "RemoteEmbeddingConsentError";
+  }
+}
+
+export class RemoteEmbeddingEndpointError extends Error {
+  readonly code = "REMOTE_EMBEDDING_ENDPOINT_INVALID";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "RemoteEmbeddingEndpointError";
   }
 }
 
@@ -21,10 +31,16 @@ export interface RemoteEmbeddingProviderOptions {
 /**
  * OpenAI-compatible `/v1/embeddings` provider.
  * Never sends note bodies without explicit consent (fail closed).
+ * Endpoint must be a public https URL (SSRF-validated).
  */
 export function createRemoteEmbeddingProvider(
   options: RemoteEmbeddingProviderOptions,
 ): EmbeddingProvider {
+  const endpointCheck = validatePublicHttpsUrl(options.endpoint);
+  if (!endpointCheck.ok) {
+    throw new RemoteEmbeddingEndpointError(endpointCheck.error);
+  }
+  const endpoint = options.endpoint.trim();
   const model = options.model ?? "text-embedding-3-small";
   const meta: EmbeddingBackendMeta = {
     backend: "remote-openai-compatible",
@@ -47,7 +63,7 @@ export function createRemoteEmbeddingProvider(
         throw new Error("fetch is unavailable for remote embeddings");
       }
 
-      const response = await fetchImpl(options.endpoint, {
+      const response = await fetchImpl(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
