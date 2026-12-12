@@ -31,6 +31,7 @@ import {
 import {
   decryptNoteContent,
   isEncryptedNoteEnvelope,
+  peekEnvelopeCipherVersion,
 } from "@/lib/crypto/note-envelope";
 import {
   clearWrappedVaultKey,
@@ -47,11 +48,84 @@ import {
   readRawVaultBlob,
   writeRawVaultBlob,
 } from "@/lib/crypto/note-migration";
+import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import type { VaultStorage } from "@/types/vault";
 import {
   isLocalGuestUserId,
   type AdoptLocalGuestVaultResult,
 } from "./local-guest-identity";
+
+/** Short plaintext collides with envelope prefix / base64 alphabet (e.g. "", "v", "1"). */
+const NONTRIVIAL_PLAINTEXT_LEAK_MIN_CHARS = 8;
+
+type DestinationRevisionSnapshot = {
+  revisionId: string;
+  markdown: string;
+};
+
+type RevisionPatchStorage = VaultStorage & {
+  listAllRevisionsForUser?: (
+    userId: string,
+  ) => Promise<Array<{ revisionId: string; markdown: string | null }>>;
+  patchRevisionMarkdown?: (
+    userId: string,
+    revisionId: string,
+    markdown: string,
+  ) => Promise<unknown>;
+};
+
+async function snapshotDestinationPlaintextRevisions(
+  storage: VaultStorage,
+  userId: string,
+): Promise<DestinationRevisionSnapshot[]> {
+  const underlying = getUnderlyingVaultStorage(storage) as RevisionPatchStorage;
+  const snapshots: DestinationRevisionSnapshot[] = [];
+  if (typeof underlying.listAllRevisionsForUser === "function") {
+    for (const row of await underlying.listAllRevisionsForUser(userId)) {
+      if (row.markdown != null && !isEncryptedNoteEnvelope(row.markdown)) {
+        snapshots.push({ revisionId: row.revisionId, markdown: row.markdown });
+      }
+    }
+    return snapshots;
+  }
+  if (!isRevisionCapableStorage(underlying)) {
+    return snapshots;
+  }
+  for (const head of await underlying.listNoteHeads(userId)) {
+    for (const revision of await underlying.listRevisions(userId, head.noteId)) {
+      if (revision.markdown != null && !isEncryptedNoteEnvelope(revision.markdown)) {
+        snapshots.push({
+          revisionId: revision.revisionId,
+          markdown: revision.markdown,
+        });
+      }
+    }
+  }
+  return snapshots;
+}
+
+async function restoreDestinationRevisionSnapshots(
+  storage: VaultStorage,
+  userId: string,
+  snapshots: DestinationRevisionSnapshot[],
+): Promise<void> {
+  if (snapshots.length === 0) return;
+  const underlying = getUnderlyingVaultStorage(storage) as RevisionPatchStorage;
+  if (typeof underlying.patchRevisionMarkdown !== "function") {
+    return;
+  }
+  for (const snap of snapshots) {
+    try {
+      await underlying.patchRevisionMarkdown(
+        userId,
+        snap.revisionId,
+        snap.markdown,
+      );
+    } catch {
+      // Best-effort restore of previously-plaintext destination revisions.
+    }
+  }
+}
 
 export type EncryptedGuestAdoptionErrorCode =
   | "consent_required"
@@ -203,7 +277,23 @@ export async function verifyAdoptedNoteRawSealedUnderDestination(input: {
       "destination_raw_not_encrypted",
     );
   }
-  if (raw.includes(input.plaintext)) {
+  if (peekEnvelopeCipherVersion(raw) == null) {
+    throw new EncryptedGuestAdoptionError(
+      "raw_storage_verification_failed",
+      "destination_raw_envelope_unparseable",
+    );
+  }
+  if (raw === input.plaintext) {
+    throw new EncryptedGuestAdoptionError(
+      "raw_storage_verification_failed",
+      "destination_raw_stored_as_plaintext",
+    );
+  }
+  // Empty / 1-char plaintext always substring-matches envelope prefix or base64.
+  if (
+    input.plaintext.length >= NONTRIVIAL_PLAINTEXT_LEAK_MIN_CHARS &&
+    raw.includes(input.plaintext)
+  ) {
     throw new EncryptedGuestAdoptionError(
       "raw_storage_verification_failed",
       "destination_raw_plaintext_leak",
@@ -334,18 +424,23 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
     );
   }
 
-  const guestPassphrase = input.guestPassphrase?.trim() ?? "";
+  // Preserve leading/trailing spaces — they are significant for key derivation.
+  const guestPassphrase = input.guestPassphrase ?? "";
   const destinationPassphrase =
-    input.destinationPassphrase?.trim() ||
-    (needs.destinationEncrypted ? "" : guestPassphrase);
+    input.destinationPassphrase !== undefined &&
+    input.destinationPassphrase !== null
+      ? input.destinationPassphrase
+      : needs.destinationEncrypted
+        ? ""
+        : guestPassphrase;
 
-  if (needs.needsGuestPassphrase && !guestPassphrase) {
+  if (needs.needsGuestPassphrase && guestPassphrase.length === 0) {
     throw new EncryptedGuestAdoptionError(
       "guest_decrypt_failed",
       "guest_passphrase_required",
     );
   }
-  if (needs.needsDestinationPassphrase && !destinationPassphrase) {
+  if (needs.needsDestinationPassphrase && destinationPassphrase.length === 0) {
     throw new EncryptedGuestAdoptionError(
       "destination_unlock_failed",
       "destination_passphrase_required",
@@ -364,6 +459,8 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
   const writtenPaths: string[] = [];
   /** Paths whose raw content we mutated in-place (case 3 seal-before-enable). */
   const sealedExistingSnapshots = new Map<string, string>();
+  /** Raw revision markdown snapshotted before sealing (case 3). */
+  let sealedExistingRevisionSnapshots: DestinationRevisionSnapshot[] = [];
   let notesImported = 0;
   let notesSkipped = 0;
   let notesConflicted = 0;
@@ -383,6 +480,11 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
         // Best-effort restore of previously-plaintext destination notes.
       }
     }
+    await restoreDestinationRevisionSnapshots(
+      underlying,
+      input.clerkUserId,
+      sealedExistingRevisionSnapshots,
+    );
     restoreDestinationEncryptionBinding({
       driver: clerkDriver,
       priorWrap: priorDestinationWrap,
@@ -446,14 +548,21 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
         );
       }
 
-      // Snapshot + seal every existing destination plaintext note BEFORE enabling
-      // encryption-on on the destination account.
+      // Snapshot + seal every existing destination plaintext note AND revision
+      // history BEFORE enabling encryption-on on the destination account.
+      // Rollback must restore both; otherwise deleting the dest key leaves
+      // revision history permanently encrypted under a gone key.
       const destPaths = await underlying.list(input.clerkUserId, "", true);
       for (const path of destPaths) {
         const raw = await readRawVaultBlob(underlying, input.clerkUserId, path);
         if (raw == null || isEncryptedNoteEnvelope(raw)) continue;
         sealedExistingSnapshots.set(path, raw);
       }
+      sealedExistingRevisionSnapshots =
+        await snapshotDestinationPlaintextRevisions(
+          underlying,
+          input.clerkUserId,
+        );
       const unlocked = clerkSession.requireUnlocked();
       const sealProgress = await encryptExistingPlaintextAtRest({
         storage: underlying,

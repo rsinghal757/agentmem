@@ -10,7 +10,10 @@ import { useVaultClient } from "@/hooks/useVaultClient";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getTodayDate } from "@/lib/utils";
-import { VaultFileNotFoundError } from "@/lib/vault/errors";
+import {
+  VaultFileNotFoundError,
+  VaultNoteAlreadyExistsError,
+} from "@/lib/vault/errors";
 
 function relativeTime(value: string | null) {
   if (!value) return "just now";
@@ -71,11 +74,20 @@ export function Desk() {
         if (!(error instanceof VaultFileNotFoundError)) {
           throw error;
         }
-        await writeFile(
-          journalPath,
-          `---\ntitle: ${today}\ntype: daily\ntags: []\n---\n\n# ${readableDate}\n\n`,
-        );
-        await refresh();
+        try {
+          await writeFile(
+            journalPath,
+            `---\ntitle: ${today}\ntype: daily\ntags: []\n---\n\n# ${readableDate}\n\n`,
+            { createOnly: true },
+          );
+          await refresh();
+        } catch (createError) {
+          // Concurrent tab / relay pull created the journal first — open the
+          // existing note instead of overwriting it.
+          if (!(createError instanceof VaultNoteAlreadyExistsError)) {
+            throw createError;
+          }
+        }
       }
 
       router.push(`/vault/${journalPath}`);

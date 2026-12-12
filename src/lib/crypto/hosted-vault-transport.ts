@@ -137,6 +137,10 @@ type HostedResealReadableStorage = HostedCasResealStorage & {
     userId: string,
     revisionId: string,
   ): Promise<{ markdown: string | null; noteId?: string } | null>;
+  getNoteHead?(
+    userId: string,
+    path: string,
+  ): Promise<{ currentRevisionId: string | null; noteId: string } | null>;
 };
 
 async function readLiveHeadCiphertext(
@@ -315,12 +319,32 @@ async function tryRecoverAlreadyV2AfterConflict(params: {
   // Asymmetric heal only: tip revision already v2 from an interrupted sequential
   // reseal while the note head is still v1. CAS the note head only onto the live
   // v2 tip — dual CAS cannot express different expected blobs per side.
+  //
+  // Critical: refuse when live head has advanced to a newer revision. Blindly
+  // accepting any live v1 note as the CAS expected value would overwrite a
+  // newer write with the stale tip ciphertext (mismatched AAD) and still
+  // report success.
   if (
     liveHead &&
     peekEnvelopeCipherVersion(liveHead) === 1 &&
     typeof params.storage.compareAndSetNoteContent === "function" &&
     typeof params.storage.getRevision === "function"
   ) {
+    if (typeof params.storage.getNoteHead === "function") {
+      const liveNoteHead = await params.storage.getNoteHead(
+        params.userId,
+        params.path,
+      );
+      if (
+        !liveNoteHead ||
+        liveNoteHead.currentRevisionId !== params.revisionId
+      ) {
+        throw new HostedV2ResealConflictError({
+          status: "conflict",
+          note: "conflict",
+        });
+      }
+    }
     const rev = await params.storage.getRevision(params.userId, params.revisionId);
     const liveRevision = rev?.markdown ?? null;
     if (liveRevision && peekEnvelopeCipherVersion(liveRevision) === 2) {
@@ -335,6 +359,23 @@ async function tryRecoverAlreadyV2AfterConflict(params: {
         });
       } catch {
         return null;
+      }
+      // Re-check head immediately before CAS so a concurrent write cannot race
+      // the earlier getNoteHead check.
+      if (typeof params.storage.getNoteHead === "function") {
+        const headBeforeCas = await params.storage.getNoteHead(
+          params.userId,
+          params.path,
+        );
+        if (
+          !headBeforeCas ||
+          headBeforeCas.currentRevisionId !== params.revisionId
+        ) {
+          throw new HostedV2ResealConflictError({
+            status: "conflict",
+            note: "conflict",
+          });
+        }
       }
       const noteOutcome = await params.storage.compareAndSetNoteContent(
         params.userId,
