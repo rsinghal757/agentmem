@@ -59,6 +59,16 @@ export class MockNostrRelay {
   private readonly requireAuth: boolean;
   /** Max events returned per REQ (simulates relay response caps). */
   readonly reqEventCap: number;
+  /**
+   * When true, a REQ hard-cap does NOT emit a NOTICE (L1 silent-cap ambiguity).
+   * Default false matches realistic relays that advertise truncation.
+   */
+  readonly silentCapWithoutNotice: boolean;
+  /**
+   * Optional NIP-11 `limitation.max_limit` served over HTTP with
+   * `Accept: application/nostr+json`. Null/undefined → no max_limit field.
+   */
+  nip11MaxLimit: number | null;
   /** When set, REQ subscriptions fail with this message (no EOSE). */
   reqFailureMessage: string | null = null;
   /**
@@ -70,9 +80,17 @@ export class MockNostrRelay {
    */
   reqCloseMode: "eose" | "close_without_eose" | "hang" | "drop_socket" = "eose";
 
-  constructor(options?: { requireAuth?: boolean; reqEventCap?: number }) {
+  constructor(options?: {
+    requireAuth?: boolean;
+    reqEventCap?: number;
+    silentCapWithoutNotice?: boolean;
+    nip11MaxLimit?: number | null;
+  }) {
     this.requireAuth = options?.requireAuth ?? false;
     this.reqEventCap = options?.reqEventCap ?? Number.POSITIVE_INFINITY;
+    this.silentCapWithoutNotice = options?.silentCapWithoutNotice ?? false;
+    this.nip11MaxLimit =
+      options?.nip11MaxLimit === undefined ? null : options.nip11MaxLimit;
   }
 
   get url(): string {
@@ -88,6 +106,23 @@ export class MockNostrRelay {
       fetch(req, server) {
         if (server.upgrade(req, { data: { authenticated: !relay.requireAuth } })) {
           return undefined;
+        }
+        const accept = req.headers.get("accept") ?? "";
+        if (accept.includes("application/nostr+json")) {
+          const info: {
+            name: string;
+            limitation?: { max_limit: number };
+          } = { name: "mock-nostr-relay" };
+          if (
+            relay.nip11MaxLimit != null &&
+            Number.isFinite(relay.nip11MaxLimit) &&
+            relay.nip11MaxLimit > 0
+          ) {
+            info.limitation = { max_limit: Math.floor(relay.nip11MaxLimit) };
+          }
+          return Response.json(info, {
+            headers: { "Content-Type": "application/nostr+json" },
+          });
         }
         return new Response("mock nostr relay", { status: 200 });
       },
@@ -189,15 +224,16 @@ export class MockNostrRelay {
           : Number.POSITIVE_INFINITY;
       const pageCap = Math.min(matched.length, requestedLimit, hardCap);
       const limited = matched.slice(0, pageCap);
-      // Realistic silent/hard REQ caps: surface a NOTICE when the relay cuts
-      // below the client-requested limit while more matching events exist.
+      // Realistic hard REQ caps: surface a NOTICE when the relay cuts below the
+      // client-requested limit while more matching events exist — unless the
+      // test explicitly opts into L1 silent-cap (no NOTICE).
       const silentlyCapped =
         Number.isFinite(hardCap) &&
         Number.isFinite(requestedLimit) &&
         hardCap < requestedLimit &&
         limited.length === hardCap &&
         matched.length > hardCap;
-      if (silentlyCapped) {
+      if (silentlyCapped && !this.silentCapWithoutNotice) {
         ws.send(
           JSON.stringify([
             "NOTICE",

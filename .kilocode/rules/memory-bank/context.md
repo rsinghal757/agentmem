@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Hardening follow-up PR 2 — Items 3 & 4 (2026-12-12)
+
+- Branch `cursor/relay-cap-v1v2-reseal-18ab` targeting `dev` @ `55641fe`: (Item 3) NIP-11 `limitation.max_limit` best-effort fetch/cache + explicit pull completeness (`verified_complete` / `unverified_ambiguous` / `incomplete_capped`); L1 silent-cap never claims verified completeness or advances watermarks; soft ambiguous keeps reconciliation eligible without fatal sync phase; uncapped same-second with NIP-11 headroom stays verified. (Item 4) Idempotent/resumable hosted V1→V2 reseal (`resealHostedHeadToV2` recover already-v2 / asymmetric tip heal; `upgradeV1EnvelopesToV2` with interrupt hooks + schema flip); HostedCas 409→outcome; local dual-CAS reseal. Regressions: `relay-nip11.test.ts`, `relay-silent-cap-ambiguity.test.ts`, `hosted-v1-v2-reseal-recovery.test.ts`. Verified: typecheck/lint/drizzle/1123 tests/build/acceptance 15/15.
+
 ## PR #99 re-verification cleanup (2026-12-12)
 
 - Branch `cursor/relay-hardcap-scope-cleanup-0f2b` targeting `dev` @ `2cdcc3d`: surgical fixes from independent re-verification — (P1) stop false `pagination_relay_hard_cap` on uncapped same-second edits (require real truncation/NOTICE/consecutive silent-cap signal); (P2) `syncAccountScopeFromAuth` takes `isCancelled` and guards commits; (P3) restore `onnotice` after each page query; (P3) roadmap header `x-agentmem-local-user-id`. Regressions: uncapped 2-same-second initial+incremental complete + cursor advance; cancelled mid-flight sync does not overwrite account B.

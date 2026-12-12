@@ -3,12 +3,31 @@ import { OXMEM_KIND_REVISION } from "@/lib/nostr/relay/constants";
 import { OXMEM_TAG_VAULT } from "@/lib/nostr/relay/constants";
 import type { RelayPageQueryOutcome, RelayPublisher } from "./relay-publisher";
 import { DEFAULT_RELAY_PAGE_TIMEOUT_MS } from "./relay-publisher";
+import {
+  effectiveRelayPageLimit,
+  lookupRelayMaxLimit,
+} from "./relay-nip11";
 
 export const DEFAULT_RELAY_QUERY_PAGE_SIZE = 200;
 export const DEFAULT_RELAY_QUERY_MAX_PAGES = 500;
 export const PAGINATION_TIMESTAMP_TIE_OVERFLOW = "pagination_timestamp_tie_overflow";
 export const PAGINATION_MAX_PAGES = "pagination_max_pages";
 export const PAGINATION_RELAY_HARD_CAP = "pagination_relay_hard_cap";
+export const PAGINATION_UNVERIFIED_AMBIGUOUS = "pagination_unverified_ambiguous";
+
+/**
+ * Proven completeness of a relay revision pull:
+ * - verified_complete: exhaustion proven (empty page, or strictly fewer than a
+ *   known NIP-11/NOTICE cap with no same-timestamp silent-cap ambiguity)
+ * - unverified_ambiguous: cannot rule out a silent relay cap without NOTICE /
+ *   NIP-11 — must NOT advance complete-sync watermarks, but must NOT be treated
+ *   as a fatal hard-cap that breaks ordinary same-second multi-device sync
+ * - incomplete_capped: known truncation (NOTICE / NIP-11 max_limit hit / hard cap)
+ */
+export type RelayPullCompleteness =
+  | "verified_complete"
+  | "unverified_ambiguous"
+  | "incomplete_capped";
 
 export type RelayRevisionQueryFilter = {
   authors: string[];
@@ -17,7 +36,17 @@ export type RelayRevisionQueryFilter = {
 };
 
 export type RelayPullOutcome =
-  | { status: "complete"; events: Event[] }
+  | {
+      status: "complete";
+      events: Event[];
+      completeness: "verified_complete";
+    }
+  | {
+      status: "incomplete";
+      events: Event[];
+      completeness: "unverified_ambiguous" | "incomplete_capped";
+      error: string;
+    }
   | { status: "error"; events: Event[]; error: string }
   | { status: "timeout"; events: Event[]; error: string };
 
@@ -26,6 +55,13 @@ export type RelayRevisionQueryOptions = {
   pageTimeoutMs?: number;
   /** Safety budget: never mark complete after this many non-empty pages. */
   maxPages?: number;
+  /**
+   * Optional known NIP-11 `limitation.max_limit`. When omitted, a best-effort
+   * non-blocking lookup is attempted (short timeout / graceful fallback).
+   */
+  relayMaxLimit?: number | null;
+  /** Skip NIP-11 network lookup (tests / callers that inject relayMaxLimit). */
+  skipNip11Lookup?: boolean;
 };
 
 function sortNewestFirst(events: Event[]): Event[] {
@@ -105,6 +141,11 @@ async function probeTimestampCardinality(
   };
 }
 
+type DrainFinish =
+  | { kind: "continue"; until: number }
+  | { kind: "overflow"; error: string; completeness: "incomplete_capped" }
+  | { kind: "ambiguous"; error: string; completeness: "unverified_ambiguous" };
+
 async function finishDrainOrOverflow(
   publisher: RelayPublisher,
   params: FilterParams,
@@ -112,43 +153,104 @@ async function finishDrainOrOverflow(
   collected: Event[],
   observedMaxPageSize: number,
   seenTruncatedPage: boolean,
-): Promise<
-  | { kind: "continue"; until: number }
-  | { kind: "overflow"; error: string }
-> {
+  knownMaxLimit: number | null,
+): Promise<DrainFinish> {
   const atTimestamp = countCollectedAtTimestamp(collected, createdAt);
   const probeRequested = params.limit + 1;
   const probe = await probeTimestampCardinality(publisher, params, createdAt);
   if (probe.status === "incomplete") {
-    return { kind: "overflow", error: PAGINATION_TIMESTAMP_TIE_OVERFLOW };
+    return {
+      kind: "overflow",
+      error: PAGINATION_TIMESTAMP_TIE_OVERFLOW,
+      completeness: "incomplete_capped",
+    };
   }
 
-  // Hard-cap / silent-cap ambiguity: a cardinality probe that asks for more than
-  // the largest page we observed still returns exactly that page size. More
-  // same-`created_at` events may exist — never treat as exhausted, and never
-  // step `until` to createdAt-1 (that would skip unseen ties).
+  const knownCap = knownMaxLimit != null && knownMaxLimit > 0 ? knownMaxLimit : null;
+  const probeHitKnownMaxLimit =
+    knownCap != null &&
+    probe.count >= knownCap &&
+    // Hitting the declared max means more same-ts events may exist.
+    atTimestamp >= knownCap;
+
+  // Hard-cap / silent-cap with a known truncation signal: a cardinality probe
+  // that asks for more than the largest page we observed still returns exactly
+  // that page size. More same-`created_at` events may exist — never treat as
+  // exhausted, and never step `until` to createdAt-1 (that would skip unseen ties).
   //
   // Do NOT treat "probe.count === observedMaxPageSize && atTimestamp > 1" alone
   // as a hard cap: ordinary uncapped relays with 2+ same-second events look
   // identical (probe returns the true cardinality). Require a real truncation
-  // signal (NOTICE / truncated flag / consecutive silent-cap pages).
+  // signal (NOTICE / truncated flag / consecutive silent-cap pages / NIP-11).
   const probeHitHardCap =
-    probe.count < probeRequested &&
-    observedMaxPageSize > 0 &&
-    probe.count === observedMaxPageSize &&
-    (seenTruncatedPage || probe.truncated === true);
+    probeHitKnownMaxLimit ||
+    (probe.count < probeRequested &&
+      observedMaxPageSize > 0 &&
+      probe.count === observedMaxPageSize &&
+      (seenTruncatedPage || probe.truncated === true));
 
   if (probeHitHardCap) {
-    return { kind: "overflow", error: PAGINATION_RELAY_HARD_CAP };
+    return {
+      kind: "overflow",
+      error: PAGINATION_RELAY_HARD_CAP,
+      completeness: "incomplete_capped",
+    };
   }
 
   if (probe.count >= probeRequested && atTimestamp < probe.count) {
-    return { kind: "overflow", error: PAGINATION_TIMESTAMP_TIE_OVERFLOW };
+    return {
+      kind: "overflow",
+      error: PAGINATION_TIMESTAMP_TIE_OVERFLOW,
+      completeness: "incomplete_capped",
+    };
   }
-  if (atTimestamp >= probe.count || probe.count < probeRequested) {
+
+  const looksExhausted = atTimestamp >= probe.count || probe.count < probeRequested;
+  if (looksExhausted) {
+    // Known NIP-11 cap: returning strictly fewer than max_limit proves no more
+    // events at this timestamp (relay would have filled up to max_limit).
+    if (knownCap != null && probe.count < knownCap && atTimestamp < knownCap) {
+      return { kind: "continue", until: Math.max(0, createdAt - 1) };
+    }
+
+    // Without a known max_limit, multiple events at one timestamp + a full-looking
+    // short page cannot rule out L1 silent caps (e.g. 5/8 at T, until T-1 empty).
+    // Mark unverified_ambiguous — never claim verified completeness.
+    if (
+      knownCap == null &&
+      atTimestamp >= 2 &&
+      observedMaxPageSize > 0 &&
+      observedMaxPageSize < params.limit &&
+      probe.count === atTimestamp
+    ) {
+      return {
+        kind: "ambiguous",
+        error: PAGINATION_UNVERIFIED_AMBIGUOUS,
+        completeness: "unverified_ambiguous",
+      };
+    }
+
     return { kind: "continue", until: Math.max(0, createdAt - 1) };
   }
-  return { kind: "overflow", error: PAGINATION_TIMESTAMP_TIE_OVERFLOW };
+  return {
+    kind: "overflow",
+    error: PAGINATION_TIMESTAMP_TIE_OVERFLOW,
+    completeness: "incomplete_capped",
+  };
+}
+
+async function resolveKnownMaxLimit(
+  relayUrl: string,
+  options?: RelayRevisionQueryOptions,
+): Promise<number | null> {
+  if (options?.relayMaxLimit !== undefined) {
+    return options.relayMaxLimit;
+  }
+  if (options?.skipNip11Lookup === true) {
+    return null;
+  }
+  const lookup = await lookupRelayMaxLimit(relayUrl);
+  return lookup.maxLimit;
 }
 
 /** Backwards pagination (`until` + `limit`) for kind-78 revision pulls with vault tag filter. */
@@ -158,7 +260,9 @@ export async function pullRevisionEventsFromRelay(
   filter: RelayRevisionQueryFilter,
   options?: RelayRevisionQueryOptions,
 ): Promise<RelayPullOutcome> {
-  const limit = options?.pageSize ?? DEFAULT_RELAY_QUERY_PAGE_SIZE;
+  const requestedLimit = options?.pageSize ?? DEFAULT_RELAY_QUERY_PAGE_SIZE;
+  const knownMaxLimit = await resolveKnownMaxLimit(relayUrl, options);
+  const limit = effectiveRelayPageLimit(requestedLimit, knownMaxLimit);
   const maxPages = options?.maxPages ?? DEFAULT_RELAY_QUERY_MAX_PAGES;
   const seen = new Set<string>();
   const collected: Event[] = [];
@@ -183,7 +287,12 @@ export async function pullRevisionEventsFromRelay(
         };
       }
       const page = pageOutcome.events;
-      if (pageOutcome.truncated === true) {
+      const pageHitKnownMax =
+        knownMaxLimit != null &&
+        page.length >= knownMaxLimit &&
+        // Client asked for at least the declared max — this page is at the cap.
+        limit >= knownMaxLimit;
+      if (pageOutcome.truncated === true || pageHitKnownMax) {
         seenTruncatedPage = true;
       }
       const sorted = sortNewestFirst(page);
@@ -196,7 +305,23 @@ export async function pullRevisionEventsFromRelay(
       }
 
       if (sorted.length === 0) {
-        return { status: "complete", events: collected };
+        // Empty page after a known-cap hit on a prior page still means we may
+        // have missed same-timestamp events if we stepped `until` incorrectly.
+        // Only claim verified completeness when we never hit a known/NOTICE cap
+        // mid-drain, or when the empty page is the first page (nothing to sync).
+        if (seenTruncatedPage && drainBoundaryAt != null) {
+          return {
+            status: "incomplete",
+            events: collected,
+            completeness: "incomplete_capped",
+            error: PAGINATION_RELAY_HARD_CAP,
+          };
+        }
+        return {
+          status: "complete",
+          events: collected,
+          completeness: "verified_complete",
+        };
       }
 
       pagesFetched += 1;
@@ -211,10 +336,8 @@ export async function pullRevisionEventsFromRelay(
       //     (fixed silent REQ cap below the client pageSize)
       // Do NOT mark truncation from a single short same-timestamp page: ordinary
       // uncapped relays with 2+ same-second events look identical and must still
-      // complete (probeHitHardCap requires a real truncation signal).
-      // Fixed silent cap C: two consecutive pages that each advance the drain
-      // with the exact same short length. Do NOT treat an inclusive `until`
-      // re-fetch of already-seen events (newInPage === 0) as a cap signal.
+      // converge (via verified_complete when NIP-11 proves headroom, or soft
+      // unverified_ambiguous when max_limit is unknown — never a fatal hard-cap).
       if (
         previousNonEmptyPageLength != null &&
         newInPage > 0 &&
@@ -239,7 +362,11 @@ export async function pullRevisionEventsFromRelay(
       const newestInPage = sorted[0];
       const oldestInPage = sorted[sorted.length - 1];
       if (!newestInPage || !oldestInPage) {
-        return { status: "complete", events: collected };
+        return {
+          status: "complete",
+          events: collected,
+          completeness: "verified_complete",
+        };
       }
 
       // Do NOT treat sorted.length < limit as complete: relays may hard-cap
@@ -255,11 +382,21 @@ export async function pullRevisionEventsFromRelay(
             collected,
             observedMaxPageSize,
             seenTruncatedPage,
+            knownMaxLimit,
           );
           if (finish.kind === "overflow") {
             return {
-              status: "error",
+              status: "incomplete",
               events: collected,
+              completeness: finish.completeness,
+              error: finish.error,
+            };
+          }
+          if (finish.kind === "ambiguous") {
+            return {
+              status: "incomplete",
+              events: collected,
+              completeness: finish.completeness,
               error: finish.error,
             };
           }
@@ -276,6 +413,20 @@ export async function pullRevisionEventsFromRelay(
       }
 
       if (pageSingleTimestamp) {
+        // L1 fast path: page of same-ts events hits a known NIP-11 max_limit.
+        // More events at this timestamp may exist — never step to T-1 as complete.
+        if (
+          knownMaxLimit != null &&
+          sorted.length >= knownMaxLimit &&
+          limit >= knownMaxLimit
+        ) {
+          return {
+            status: "incomplete",
+            events: collected,
+            completeness: "incomplete_capped",
+            error: PAGINATION_RELAY_HARD_CAP,
+          };
+        }
         drainBoundaryAt = oldestInPage.created_at;
         until = oldestInPage.created_at;
         continue;
@@ -299,4 +450,20 @@ export async function pullRevisionEventsFromRelay(
 
 export function mergeRelayPullEvents(events: Event[]): Event[] {
   return dedupeById(events);
+}
+
+/** True when a pull proved exhaustion and watermarks may advance. */
+export function isVerifiedCompletePull(outcome: RelayPullOutcome): boolean {
+  return outcome.status === "complete" && outcome.completeness === "verified_complete";
+}
+
+/**
+ * Soft incompleteness: events may still be applied, but complete-sync watermarks
+ * must not advance and reconciliation must remain eligible. Must not be treated
+ * as a fatal hard-cap that breaks multi-device sync UX.
+ */
+export function isUnverifiedAmbiguousPull(outcome: RelayPullOutcome): boolean {
+  return (
+    outcome.status === "incomplete" && outcome.completeness === "unverified_ambiguous"
+  );
 }

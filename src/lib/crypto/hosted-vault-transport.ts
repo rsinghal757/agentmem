@@ -11,6 +11,7 @@ import {
 } from "./vault-raw-blob-cas";
 import { normalizeVaultPath } from "@/lib/vault/paths";
 import type { RevisionCapableVaultStorage } from "@/types/vault";
+import { VAULT_NOTE_ENVELOPE_PREFIX } from "./constants";
 
 export class HostedV2ResealConflictError extends Error {
   readonly outcome: VaultDualBlobCasOutcome;
@@ -129,12 +130,49 @@ type HostedCasResealStorage = {
   ): Promise<VaultDualBlobCasOutcome>;
 };
 
+type HostedResealReadableStorage = HostedCasResealStorage & {
+  read?(userId: string, path: string): Promise<string | null>;
+  readCiphertext?(userId: string, path: string): Promise<string | null>;
+  getRevision?(
+    userId: string,
+    revisionId: string,
+  ): Promise<{ markdown: string | null; noteId?: string } | null>;
+};
+
+async function readLiveHeadCiphertext(
+  storage: HostedResealReadableStorage,
+  userId: string,
+  path: string,
+): Promise<string | null> {
+  if (typeof storage.readCiphertext === "function") {
+    return storage.readCiphertext(userId, path);
+  }
+  if (typeof storage.read === "function") {
+    return storage.read(userId, path);
+  }
+  return null;
+}
+
+/** True when ciphertext is already a v2 envelope (never double-encrypt). */
+export function isAlreadyHostedV2Envelope(
+  envelope: string | null | undefined,
+): boolean {
+  if (!envelope || !isEncryptedNoteEnvelope(envelope)) return false;
+  if (!envelope.startsWith(VAULT_NOTE_ENVELOPE_PREFIX)) return false;
+  return peekEnvelopeCipherVersion(envelope) === 2;
+}
+
 /**
  * After a hosted PUT that stored a placeholder envelope, reseal the live head to v2
  * using atomic dual CAS against the expected placeholder ciphertext.
+ *
+ * Idempotent / recoverable:
+ * - Already-v2 live head+revision for the same ids → success (no double-encrypt)
+ * - CAS conflict where live blobs are already the target v2 → success
+ * - Never encrypts an existing v2 envelope as plaintext
  */
 export async function resealHostedHeadToV2(params: {
-  storage: HostedCasResealStorage;
+  storage: HostedResealReadableStorage;
   session: UnlockedVaultSession;
   userId: string;
   path: string;
@@ -144,6 +182,30 @@ export async function resealHostedHeadToV2(params: {
   expectedPlaceholder: string;
 }): Promise<string> {
   const path = normalizeVaultPath(params.path);
+
+  // Idempotent short-circuit: live head already v2 and readable under target ids.
+  const liveHead = await readLiveHeadCiphertext(params.storage, params.userId, path);
+  if (liveHead && peekEnvelopeCipherVersion(liveHead) === 2) {
+    try {
+      await decryptHostedVaultBody({
+        session: params.session,
+        userId: params.userId,
+        path,
+        content: liveHead,
+        noteId: params.noteId,
+        revisionId: params.revisionId,
+      });
+      return liveHead;
+    } catch {
+      // Fall through — wrong binding / corrupt; attempt reseal from plaintext.
+    }
+  }
+
+  // Never treat an already-v2 blob as plaintext input to encrypt again.
+  if (peekEnvelopeCipherVersion(params.expectedPlaceholder) === 2) {
+    return params.expectedPlaceholder;
+  }
+
   const envelopeV2 = await encryptHostedVaultBody({
     session: params.session,
     userId: params.userId,
@@ -174,6 +236,17 @@ export async function resealHostedHeadToV2(params: {
       envelopeV2,
     );
     if (revisionOutcome !== "written") {
+      // Recoverable: revision may already be v2 from a prior interrupted attempt.
+      const recovered = await tryRecoverAlreadyV2AfterConflict({
+        storage: params.storage,
+        session: params.session,
+        userId: params.userId,
+        path,
+        noteId: params.noteId,
+        revisionId: params.revisionId,
+        envelopeV2,
+      });
+      if (recovered) return recovered;
       throw new HostedV2ResealConflictError({
         status: revisionOutcome === "missing" ? "missing" : "conflict",
         revision: revisionOutcome as "conflict" | "missing",
@@ -186,6 +259,16 @@ export async function resealHostedHeadToV2(params: {
       envelopeV2,
     );
     if (noteOutcome !== "written") {
+      const recovered = await tryRecoverAlreadyV2AfterConflict({
+        storage: params.storage,
+        session: params.session,
+        userId: params.userId,
+        path,
+        noteId: params.noteId,
+        revisionId: params.revisionId,
+        envelopeV2,
+      });
+      if (recovered) return recovered;
       throw new HostedV2ResealConflictError({
         status:
           noteOutcome === "missing" || noteOutcome === "deleted"
@@ -198,9 +281,88 @@ export async function resealHostedHeadToV2(params: {
     dual = { status: "written" };
   }
   if (dual.status !== "written") {
+    const recovered = await tryRecoverAlreadyV2AfterConflict({
+      storage: params.storage,
+      session: params.session,
+      userId: params.userId,
+      path,
+      noteId: params.noteId,
+      revisionId: params.revisionId,
+      envelopeV2,
+    });
+    if (recovered) return recovered;
     throw new HostedV2ResealConflictError(dual);
   }
   return envelopeV2;
+}
+
+async function tryRecoverAlreadyV2AfterConflict(params: {
+  storage: HostedResealReadableStorage;
+  session: UnlockedVaultSession;
+  userId: string;
+  path: string;
+  noteId: string;
+  revisionId: string;
+  envelopeV2: string;
+}): Promise<string | null> {
+  void params.envelopeV2;
+  const liveHead = await readLiveHeadCiphertext(
+    params.storage,
+    params.userId,
+    params.path,
+  );
+
+  // Asymmetric heal only: tip revision already v2 from an interrupted sequential
+  // reseal while the note head is still v1. CAS the note head only onto the live
+  // v2 tip — dual CAS cannot express different expected blobs per side.
+  if (
+    liveHead &&
+    peekEnvelopeCipherVersion(liveHead) === 1 &&
+    typeof params.storage.compareAndSetNoteContent === "function" &&
+    typeof params.storage.getRevision === "function"
+  ) {
+    const rev = await params.storage.getRevision(params.userId, params.revisionId);
+    const liveRevision = rev?.markdown ?? null;
+    if (liveRevision && peekEnvelopeCipherVersion(liveRevision) === 2) {
+      try {
+        await decryptHostedVaultBody({
+          session: params.session,
+          userId: params.userId,
+          path: params.path,
+          content: liveRevision,
+          noteId: params.noteId,
+          revisionId: params.revisionId,
+        });
+      } catch {
+        return null;
+      }
+      const noteOutcome = await params.storage.compareAndSetNoteContent(
+        params.userId,
+        params.path,
+        liveHead,
+        liveRevision,
+      );
+      if (noteOutcome === "written") return liveRevision;
+    }
+    return null;
+  }
+
+  if (!liveHead || peekEnvelopeCipherVersion(liveHead) !== 2) {
+    return null;
+  }
+  try {
+    await decryptHostedVaultBody({
+      session: params.session,
+      userId: params.userId,
+      path: params.path,
+      content: liveHead,
+      noteId: params.noteId,
+      revisionId: params.revisionId,
+    });
+    return liveHead;
+  } catch {
+    return null;
+  }
 }
 
 export async function decryptHostedVaultBody(params: {

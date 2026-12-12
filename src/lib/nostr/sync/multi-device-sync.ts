@@ -30,7 +30,12 @@ import {
   markRelaySyncOffline,
   patchRelaySyncRuntime,
 } from "./sync-runtime-state";
-import { pullRevisionEventsFromRelay } from "./relay-revision-query";
+import {
+  isUnverifiedAmbiguousPull,
+  isVerifiedCompletePull,
+  pullRevisionEventsFromRelay,
+  type RelayPullCompleteness,
+} from "./relay-revision-query";
 
 export const RELAY_SYNC_CYCLE_LOCK = "agentmem-relay-sync-cycle";
 
@@ -43,13 +48,23 @@ export type RelaySyncCycleResult = {
   syncComplete: boolean;
 };
 
+export type RelayPullIncompleteReason = {
+  relayUrl: string;
+  error: string;
+  completeness?: RelayPullCompleteness;
+};
+
 export type RelayPullWithCursorsResult = {
   ingested: number;
   appliedPaths: string[];
   eventsByRelay: Map<string, Event[]>;
-  /** True only when every configured relay pull finished with status `complete`. */
+  /**
+   * True only when every configured relay pull finished with
+   * `verified_complete`. Never true for `unverified_ambiguous` or
+   * `incomplete_capped` (watermarks must not advance in those cases).
+   */
   complete: boolean;
-  incompleteRelays: Array<{ relayUrl: string; error: string }>;
+  incompleteRelays: RelayPullIncompleteReason[];
 };
 
 let activeCyclePublisher: RelayPublisher | null = null;
@@ -92,6 +107,9 @@ type RelayPullDiagnostics = {
   events: Event[];
   pullComplete: boolean;
   pullError: string | null;
+  pullCompleteness?: RelayPullCompleteness;
+  /** Soft silent-cap ambiguity: keep reconciliation eligible, no fatal sync error. */
+  softAmbiguous?: boolean;
   decryptFailures: number;
   oldestDecryptFailureCreatedAt: number | null;
 };
@@ -193,14 +211,32 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
       input.publisher,
       relayUrl,
       { authors: [pubkey], vaultId: input.vaultId, since },
-      { pageSize: input.relayQueryPageSize, pageTimeoutMs: input.relayPageTimeoutMs },
+      {
+        pageSize: input.relayQueryPageSize,
+        pageTimeoutMs: input.relayPageTimeoutMs,
+      },
     );
     eventsByRelay.set(relayUrl, outcome.events);
+    const verified = isVerifiedCompletePull(outcome);
+    const pullError =
+      outcome.status === "complete"
+        ? null
+        : outcome.status === "incomplete" ||
+            outcome.status === "error" ||
+            outcome.status === "timeout"
+          ? outcome.error
+          : "relay_pull_incomplete";
     diagnostics.push({
       relayUrl,
       events: outcome.events,
-      pullComplete: outcome.status === "complete",
-      pullError: outcome.status === "complete" ? null : outcome.error,
+      pullComplete: verified,
+      pullError,
+      pullCompleteness: verified
+        ? "verified_complete"
+        : outcome.status === "incomplete"
+          ? outcome.completeness
+          : undefined,
+      softAmbiguous: isUnverifiedAmbiguousPull(outcome),
       decryptFailures: 0,
       oldestDecryptFailureCreatedAt: null,
     });
@@ -231,10 +267,12 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
     .map((diag) => ({
       relayUrl: diag.relayUrl,
       error: diag.pullError ?? "relay_pull_incomplete",
+      ...(diag.pullCompleteness ? { completeness: diag.pullCompleteness } : {}),
     }));
   const allPullsComplete = incompleteRelays.length === 0;
 
-  // Never advance the full-reconciliation checkpoint unless every relay completed.
+  // Never advance the full-reconciliation checkpoint unless every relay verified
+  // complete. Soft ambiguous / capped pulls stay reconciliation-eligible.
   if (input.forceFullHistory === true && allPullsComplete) {
     await input.cursors.setReconcileMeta({
       userId: input.userId,
@@ -245,6 +283,8 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
 
   for (const diag of diagnostics) {
     const prior = await input.cursors.getCursor(input.userId, input.vaultId, diag.relayUrl);
+    // CRITICAL: never advance complete-sync watermarks for incomplete_capped or
+    // unverified_ambiguous — missing events may still exist on the relay.
     if (!diag.pullComplete || diag.pullError != null) {
       continue;
     }
@@ -427,8 +467,25 @@ export async function runRelaySyncCycle(input: {
     const pendingOutboxCount = await countPendingOutboxEntries(input.userId, outbox);
     const divergence = await summarizeSyncDivergence(input.storage, input.userId);
     const syncComplete = pull.complete;
+    const onlySoftAmbiguous =
+      !syncComplete &&
+      pull.incompleteRelays.length > 0 &&
+      pull.incompleteRelays.every(
+        (row) => row.completeness === "unverified_ambiguous",
+      );
 
-    if (!syncComplete) {
+    if (!syncComplete && onlySoftAmbiguous) {
+      // Soft silent-cap ambiguity: events were applied, watermarks were NOT
+      // advanced, reconciliation stays eligible. Do NOT treat as a fatal sync
+      // error — ordinary uncapped same-second convergence must keep working.
+      patchRelaySyncRuntime({
+        phase: pendingOutboxCount > 0 ? "syncing" : "idle",
+        lastError: null,
+        pendingOutboxCount,
+        archivedBranchCount: divergence.archivedBranchCount,
+        affectedNoteIds: divergence.affectedNoteIds,
+      });
+    } else if (!syncComplete) {
       const detail =
         pull.incompleteRelays
           .map((row) => `${row.relayUrl}: ${row.error}`)
