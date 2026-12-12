@@ -111,6 +111,15 @@ export function RelaySyncStatusPanel({ settings: controlledSettings }: RelaySync
             </dd>
           </div>
         ) : null}
+        {snapshot.decryptFailureCount > 0 ? (
+          <div className="sm:col-span-2">
+            <dt>Decrypt failures</dt>
+            <dd className="text-amber-700 dark:text-amber-400" data-testid="decrypt-failure-badge">
+              {snapshot.decryptFailureCount} revision event(s) could not be decrypted — sync cursor
+              was not advanced past them
+            </dd>
+          </div>
+        ) : null}
       </dl>
       {snapshot.archivedBranchCount > 0 ? (
         <ConflictResolutionPanel

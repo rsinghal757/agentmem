@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
 
 jobs:
@@ -16,5 +16,11 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run lint
-      - run: bun test
-      - run: bun run build
+      - run: CI=true bun test
+      - run: bunx drizzle-kit check
+      - run: |
+          OUTPUT="$(bunx drizzle-kit generate 2>&1)"
+          echo "$OUTPUT"
+          echo "$OUTPUT" | grep -q "No schema changes, nothing to migrate"
+      - run: SW_BUILD_ID="${{ github.sha }}" bun run build
+      - run: test -z "$(git status --porcelain public/sw.js src/lib/pwa/generated-sw-precache.ts src/lib/pwa/generated-sw-build-id.ts)"

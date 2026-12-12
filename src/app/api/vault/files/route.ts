@@ -85,7 +85,7 @@ export async function PUT(request: Request) {
 
   const { path, content } = await request.json();
 
-  if (!path || !content) {
+  if (!path || typeof content !== "string") {
     return NextResponse.json(
       { error: "Path and content are required" },
       { status: 400 },

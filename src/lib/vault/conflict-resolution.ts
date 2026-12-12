@@ -1,6 +1,9 @@
 import type { NoteHead, RevisionCapableVaultStorage } from "@/types/vault";
 import type { MergeRevisionCommit } from "@/lib/vault/revision-cas";
-import { resolveHostedCopyDestination } from "@/lib/vault/client/import-conflict-path";
+import {
+  guaranteedUniqueConflictCopyPath,
+  resolveHostedCopyDestination,
+} from "@/lib/vault/client/import-conflict-path";
 import { findHeadRevision } from "@/lib/vault/note-revision-engine";
 import { activeBranchTips } from "@/lib/vault/revision-ancestry";
 import { normalizeVaultPath } from "@/lib/vault/paths";
@@ -185,10 +188,19 @@ export async function resolvePathCollision(
   if (input.kind === "accept_remote") {
     const localBody = (await storage.read(userId, path)) ?? "";
     const hosted = await resolveHostedCopyDestination(storage, userId, path, localBody);
+    let displacedCopyPath: string | undefined;
     if (hosted.action === "write") {
       await storage.moveNote(userId, path, hosted.path);
-    } else {
+      displacedCopyPath = hosted.path;
+    } else if (hosted.action === "skip" && hosted.reason === "already_imported") {
       await storage.delete(userId, path);
+    } else if (hosted.action === "skip" && hosted.reason === "no_safe_path") {
+      const fallback = guaranteedUniqueConflictCopyPath(path);
+      await storage.write(userId, fallback, localBody);
+      await storage.delete(userId, path);
+      displacedCopyPath = fallback;
+    } else {
+      throw new Error("conflict_accept_remote_path_blocked");
     }
     const commit: MergeRevisionCommit = {
       noteId: input.orphanNoteId,
@@ -199,7 +211,7 @@ export async function resolvePathCollision(
       meta: {
         conflictResolution: "path_collision_accept_remote",
         displacedLocalNoteId: localHead.noteId,
-        displacedCopyPath: hosted.action === "write" ? hosted.path : undefined,
+        displacedCopyPath,
         orphanRevisionId: input.orphanRevisionId,
       },
     };

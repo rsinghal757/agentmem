@@ -11,6 +11,8 @@ export type RelaySyncRuntimeSnapshotV1 = {
   pendingOutboxCount: number;
   archivedBranchCount: number;
   affectedNoteIds: string[];
+  /** Inbound revisions that failed NIP-44 decrypt during the last complete relay pull. */
+  decryptFailureCount: number;
 };
 
 const OFFLINE_PHASE: RelaySyncRuntimeSnapshotV1 = {
@@ -20,6 +22,7 @@ const OFFLINE_PHASE: RelaySyncRuntimeSnapshotV1 = {
   pendingOutboxCount: 0,
   archivedBranchCount: 0,
   affectedNoteIds: [],
+  decryptFailureCount: 0,
 };
 
 let snapshot: RelaySyncRuntimeSnapshotV1 = { ...OFFLINE_PHASE, phase: "idle" };

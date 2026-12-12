@@ -2,7 +2,6 @@ import type { Event } from "nostr-tools";
 import type { RevisionCapableVaultStorage } from "@/types/vault";
 import type { NostrSigner } from "@/types/nostr-signer";
 import type { RelaySettingsV1 } from "@/lib/nostr/relay/relay-settings";
-import { OXMEM_KIND_REVISION } from "@/lib/nostr/relay/constants";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import {
   ensureSyncOutboxAncestors,
@@ -25,6 +24,10 @@ import {
   markRelaySyncOffline,
   patchRelaySyncRuntime,
 } from "./sync-runtime-state";
+import {
+  mergeRelayPullEvents,
+  pullRevisionEventsFromRelay,
+} from "./relay-revision-query";
 
 export const RELAY_SYNC_CYCLE_LOCK = "agentmem-relay-sync-cycle";
 
@@ -66,12 +69,55 @@ function sortEventsForIngest(events: Event[]): Event[] {
   });
 }
 
-function dedupeEventsById(events: Event[]): Event[] {
-  const byId = new Map<string, Event>();
-  for (const event of events) {
-    if (!byId.has(event.id)) byId.set(event.id, event);
+type RelayPullDiagnostics = {
+  relayUrl: string;
+  events: Event[];
+  pullComplete: boolean;
+  pullError: string | null;
+  decryptFailures: number;
+  oldestDecryptFailureCreatedAt: number | null;
+};
+
+async function pullAndIngestRelayEvents(input: {
+  relayUrl: string;
+  events: Event[];
+  pullComplete: boolean;
+  signer: NostrSigner;
+  pubkey: string;
+  vaultId: string;
+}): Promise<{
+  revisions: Awaited<ReturnType<typeof decryptRevisionEvent>>[];
+  decryptFailures: number;
+  oldestDecryptFailureCreatedAt: number | null;
+}> {
+  const revisions = [];
+  let decryptFailures = 0;
+  let oldestDecryptFailureCreatedAt: number | null = null;
+
+  for (const event of sortEventsForIngest(input.events)) {
+    const taggedVaultId = readRevisionVaultTag(event);
+    if (!taggedVaultId || taggedVaultId !== input.vaultId) continue;
+    try {
+      revisions.push(
+        await decryptRevisionEvent({
+          signer: input.signer,
+          authorPubkeyHex: input.pubkey,
+          event,
+          expectedVaultId: input.vaultId,
+        }),
+      );
+    } catch {
+      if (input.pullComplete) {
+        decryptFailures += 1;
+        oldestDecryptFailureCreatedAt =
+          oldestDecryptFailureCreatedAt == null
+            ? event.created_at
+            : Math.min(oldestDecryptFailureCreatedAt, event.created_at);
+      }
+    }
   }
-  return [...byId.values()];
+
+  return { revisions, decryptFailures, oldestDecryptFailureCreatedAt };
 }
 
 export async function pullRevisionsFromRelaysWithCursors(input: {
@@ -84,6 +130,8 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
   cursors: SyncCursorStorage;
   /** Skip cursor `since` and pull full history from every relay (cold-start hydration). */
   forceFullHistory?: boolean;
+  /** Relay REQ page size (tests may lower to simulate capped relays). */
+  relayQueryPageSize?: number;
 }): Promise<{ ingested: number; appliedPaths: string[]; eventsByRelay: Map<string, Event[]> }> {
   const empty = {
     ingested: 0,
@@ -94,6 +142,7 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
 
   const pubkey = await input.signer.getPublicKey();
   const eventsByRelay = new Map<string, Event[]>();
+  const diagnostics: RelayPullDiagnostics[] = [];
 
   for (const relayUrl of input.settings.relayUrls) {
     const cursor = await input.cursors.getCursor(input.userId, input.vaultId, relayUrl);
@@ -101,36 +150,43 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
       input.forceFullHistory === true
         ? undefined
         : sinceFromSyncCursor(cursor ?? null);
-    const relayEvents = await input.publisher.queryEvents([relayUrl], {
-      kinds: [OXMEM_KIND_REVISION],
-      authors: [pubkey],
-      since,
+    const outcome = await pullRevisionEventsFromRelay(
+      input.publisher,
+      relayUrl,
+      { authors: [pubkey], vaultId: input.vaultId, since },
+      { pageSize: input.relayQueryPageSize },
+    );
+    eventsByRelay.set(relayUrl, outcome.events);
+    diagnostics.push({
+      relayUrl,
+      events: outcome.events,
+      pullComplete: outcome.status === "complete",
+      pullError: outcome.status === "complete" ? null : outcome.error,
+      decryptFailures: 0,
+      oldestDecryptFailureCreatedAt: null,
     });
-    eventsByRelay.set(relayUrl, relayEvents);
   }
 
-  const merged = dedupeEventsById(
-    [...eventsByRelay.values()].flat(),
-  );
-  const revisions = [];
-  for (const event of sortEventsForIngest(merged)) {
-    const taggedVaultId = readRevisionVaultTag(event);
-    if (!taggedVaultId || taggedVaultId !== input.vaultId) continue;
-    try {
-      revisions.push(
-        await decryptRevisionEvent({
-          signer: input.signer,
-          authorPubkeyHex: pubkey,
-          event,
-          expectedVaultId: input.vaultId,
-        }),
-      );
-    } catch {
-      // Skip invalid ciphertext / schema events without aborting the batch.
-    }
+  const merged = mergeRelayPullEvents([...eventsByRelay.values()].flat());
+  let totalDecryptFailures = 0;
+
+  const allRevisions = [];
+  for (const diag of diagnostics) {
+    const ingested = await pullAndIngestRelayEvents({
+      relayUrl: diag.relayUrl,
+      events: diag.events,
+      pullComplete: diag.pullComplete,
+      signer: input.signer,
+      pubkey,
+      vaultId: input.vaultId,
+    });
+    diag.decryptFailures = ingested.decryptFailures;
+    diag.oldestDecryptFailureCreatedAt = ingested.oldestDecryptFailureCreatedAt;
+    totalDecryptFailures += ingested.decryptFailures;
+    allRevisions.push(...ingested.revisions);
   }
 
-  const counts = await ingestRevisionBatch(input.storage, input.userId, revisions);
+  const counts = await ingestRevisionBatch(input.storage, input.userId, allRevisions);
 
   if (input.forceFullHistory === true) {
     await input.cursors.setReconcileMeta({
@@ -140,20 +196,40 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
     });
   }
 
-  for (const [relayUrl, relayEvents] of eventsByRelay) {
-    const prior = await input.cursors.getCursor(input.userId, input.vaultId, relayUrl);
+  for (const diag of diagnostics) {
+    const prior = await input.cursors.getCursor(input.userId, input.vaultId, diag.relayUrl);
+    const canAdvanceCursor =
+      diag.pullComplete && diag.pullError == null && diag.decryptFailures === 0;
+
+    if (!canAdvanceCursor) {
+      continue;
+    }
+
+    const relayEvents = diag.events;
     const maxCreatedAt = relayEvents.reduce(
       (max, event) => Math.max(max, event.created_at),
       prior?.lastSeenCreatedAt ?? 0,
     );
+    let lastSeenCreatedAt = maxCreatedAt;
+    if (diag.oldestDecryptFailureCreatedAt != null) {
+      lastSeenCreatedAt = Math.min(
+        lastSeenCreatedAt,
+        Math.max(0, diag.oldestDecryptFailureCreatedAt - 1),
+      );
+    }
+
     await input.cursors.upsertCursor({
       userId: input.userId,
       vaultId: input.vaultId,
-      relayUrl,
-      lastSeenCreatedAt: maxCreatedAt,
+      relayUrl: diag.relayUrl,
+      lastSeenCreatedAt,
       hydrated: true,
     });
   }
+
+  patchRelaySyncRuntime({
+    decryptFailureCount: totalDecryptFailures === 0 ? 0 : totalDecryptFailures,
+  });
 
   return {
     ingested: counts.applied + counts.stored,

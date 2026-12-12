@@ -1,7 +1,7 @@
 /** Seconds subtracted from stored cursor when issuing relay `since` (clock skew + reorder). */
 export const SYNC_CURSOR_OVERLAP_SECONDS = 120;
 
-/** Periodic full-history pull interval (offline edits use revision timestamps, not publish time). */
+/** Periodic full-history pull interval (incremental pulls use relay publish `created_at`). */
 export const SYNC_FULL_RECONCILE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 let reconcileIntervalOverrideMs: number | null = null;
