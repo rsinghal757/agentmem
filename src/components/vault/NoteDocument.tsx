@@ -302,7 +302,8 @@ export function NoteDocument({
     );
   }
 
-  if (error || !content) {
+  // Empty string "" is a valid existing note; only undefined means not loaded / missing.
+  if (error || content === undefined) {
     return (
       <div className="flex h-full flex-col items-center justify-center px-6 text-center">
         <FileQuestion className="h-7 w-7 text-[var(--text-faint)]" strokeWidth={1.25} />

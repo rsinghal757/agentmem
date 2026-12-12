@@ -876,7 +876,7 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     const revisions = await this.listAllRevisionsForUser(userId);
     let purged = 0;
     for (const revision of revisions) {
-      if (!revision.markdown || isEncryptedNoteEnvelope(revision.markdown)) {
+      if (isEncryptedNoteEnvelope(revision.markdown)) {
         continue;
       }
       if (protectedHeadRevisionIds.has(revision.revisionId)) {

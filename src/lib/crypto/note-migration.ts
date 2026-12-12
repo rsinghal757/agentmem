@@ -529,13 +529,13 @@ export async function countUnencryptedAtRest(
   const paths = await getUnderlyingVaultStorage(storage).list(userId, "", true);
   for (const path of paths) {
     const raw = await readRawVaultBlob(storage, userId, path);
-    if (raw && !isEncryptedNoteEnvelope(raw)) {
+    if (raw !== null && !isEncryptedNoteEnvelope(raw)) {
       heads += 1;
     }
   }
   const revisionRows = await listRawRevisionBlobs(storage, userId);
   for (const revision of revisionRows) {
-    if (revision.markdown && !isEncryptedNoteEnvelope(revision.markdown)) {
+    if (revision.markdown !== null && !isEncryptedNoteEnvelope(revision.markdown)) {
       revisions += 1;
     }
   }
@@ -551,7 +551,7 @@ async function sealPlaintextHead(params: {
   session: UnlockedVaultSession;
 }): Promise<SealPlaintextOutcome> {
   const raw = await readRawVaultBlob(params.storage, params.userId, params.path);
-  if (!raw) return "skipped";
+  if (raw === null) return "skipped";
   if (isEncryptedNoteEnvelope(raw)) return "skipped";
   const snapshot = raw;
   const binding = await resolveHeadBinding(params.storage, params.userId, params.path);
@@ -590,7 +590,7 @@ async function sealPlaintextRevision(params: {
   session: UnlockedVaultSession;
 }): Promise<SealPlaintextOutcome> {
   const { revisionId, path, markdown, noteId } = params.revision;
-  if (!markdown || isEncryptedNoteEnvelope(markdown)) return "skipped";
+  if (markdown === null || isEncryptedNoteEnvelope(markdown)) return "skipped";
   const snapshot = markdown;
   try {
     const envelope = await encryptNoteContent({

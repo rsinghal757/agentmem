@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 2 / P1-5 Empty notes vs missing files (2026-12-12)
+
+- Branch `cursor/empty-vs-missing-p1-5-f989` targeting `dev`: empty note content (`""`) is strictly distinct from missing notes (`null` / 404). Fixed truthiness conflation in hosted POST `/api/vault/files`, local `vaultClientReadFile`, agent `vault_read`/`vault_link`, `NoteDocument`, encrypted move, revision CAS fallback, sealing/count/purge paths, Desk journal seeding (`VaultFileNotFoundError` only), and conflict merge empty drafts. Permanent regression suite `src/lib/vault/empty-vs-missing.test.ts` + `route.post.test.ts`. **891** tests.
+
 ## Wave 2 / P1-1 Relay sync completeness (2026-12-12)
 
 - Branch `cursor/relay-sync-completeness-2715` targeting `dev`: harden Nostr relay pull so premature CLOSE, missing EOSE (timeout), pagination truncation, and partial multi-relay hydration never advance `lastSyncedAt`, reconcile checkpoints, or report success. `querySingleRelayPage` defers EOSE vs CLOSE (nostr-tools pool conflates them) and keeps synthetic EOSE beyond the page timeout; `pullRevisionsFromRelaysWithCursors` / `runRelaySyncCycle` expose `complete` / `syncComplete` and skip checkpoints on incomplete pulls. Permanent regressions in `relay-sync-completeness.test.ts`.

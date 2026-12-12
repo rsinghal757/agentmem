@@ -35,3 +35,14 @@ export class VaultPersistenceUnavailableError extends Error {
     this.name = "VaultPersistenceUnavailableError";
   }
 }
+
+/**
+ * Thrown when a note path has no blob. Distinct from an existing note whose
+ * content is the empty string `""`.
+ */
+export class VaultFileNotFoundError extends Error {
+  constructor(public readonly path: string) {
+    super("File not found");
+    this.name = "VaultFileNotFoundError";
+  }
+}

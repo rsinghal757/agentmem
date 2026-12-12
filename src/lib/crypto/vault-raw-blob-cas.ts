@@ -97,7 +97,7 @@ export async function compareAndSetRawRevisionMarkdown(
     return "missing";
   }
   const row = await rev.getRevision(userId, revisionId);
-  if (!row?.markdown) {
+  if (row == null) {
     return "missing";
   }
   if (row.markdown !== expectedMarkdown) {
