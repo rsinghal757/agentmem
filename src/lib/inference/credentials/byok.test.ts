@@ -265,7 +265,7 @@ describe("P2-3 BYOK inference credentials", () => {
         apiKey: "sk-fake",
       },
       (async () =>
-        new Response("unauthorized", { status: 401 })) as typeof fetch,
+        new Response("unauthorized", { status: 401 })) as unknown as typeof fetch,
     );
     expect(rejected).toEqual({
       ok: false,
@@ -283,7 +283,7 @@ describe("P2-3 BYOK inference credentials", () => {
         const err = new Error("The operation was aborted.");
         err.name = "AbortError";
         throw err;
-      }) as typeof fetch,
+      }) as unknown as typeof fetch,
     );
     expect(aborted).toEqual({
       ok: false,
