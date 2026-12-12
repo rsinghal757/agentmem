@@ -9,7 +9,17 @@ import { test, expect, type BrowserContext, type Page, type Response } from "@pl
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { AcceptanceStepLog } from "../harness/step-log";
-import { CHAT_IDB_NAME, CHAT_THREADS_STORE } from "@/lib/chat/indexeddb-storage";
+import {
+  CHAT_IDB_NAME,
+  CHAT_IDB_VERSION,
+  CHAT_THREADS_STORE,
+} from "@/lib/chat/indexeddb-storage";
+import { VAULT_NOTE_ENVELOPE_PREFIX } from "@/lib/crypto/constants";
+import {
+  VAULT_IDB_NAME,
+  VAULT_IDB_STORE,
+  VAULT_IDB_VERSION,
+} from "@/lib/vault/indexeddb-vault-schema";
 
 const ARTIFACTS = join(process.cwd(), "artifacts");
 const STEP_LOG = join(ARTIFACTS, "production-hardening-acceptance.log.md");
@@ -17,6 +27,11 @@ const PASSPHRASE = "hardening-offline-passphrase-item8";
 const SECRET_NOTE_PATH = "encrypted/offline-cold-start.md";
 const SECRET_PLAINTEXT =
   "HARDENING_SECRET_PLAINTEXT_NEVER_EXPOSE_WHILE_LOCKED_item8_xyz";
+const COLLISION_NOTE_PATH = "collision/keep-original.md";
+const COLLISION_ORIGINAL =
+  "COLLISION_ORIGINAL_CONTENT_MUST_SURVIVE_raw_idb_xyz";
+const COLLISION_OVERWRITE =
+  "SHOULD_NOT_OVERWRITE_COLLISION_via_create_only_xyz";
 
 function trackHttp500s(page: Page): { failures: string[]; dispose: () => void } {
   const failures: string[] = [];
@@ -87,11 +102,35 @@ async function waitForServiceWorkerReady(page: Page) {
 
 /** Client-side nav keeps the in-memory vault key; `page.goto` clears it. */
 async function spaGoHome(page: Page) {
+  if (new URL(page.url()).pathname === "/") {
+    await dismissOnboarding(page);
+    return;
+  }
   const brand = page.getByRole("link", { name: /GizzNote/i }).first();
+  const homeLink = page.locator('a[href="/"]').first();
   if (await brand.isVisible().catch(() => false)) {
     await brand.click();
+  } else if (await homeLink.isVisible().catch(() => false)) {
+    await homeLink.click();
   } else {
-    await page.locator('a[href="/"]').first().click();
+    // Offline / constrained shells may omit the brand link; soft-nav via history
+    // when possible, otherwise accept a full navigation (session may clear).
+    const navigated = await page.evaluate(() => {
+      if (typeof window !== "undefined" && window.history.length > 1) {
+        // Prefer Next.js client router when available.
+        const nextLink = document.querySelector(
+          'a[href="/"]',
+        ) as HTMLAnchorElement | null;
+        if (nextLink) {
+          nextLink.click();
+          return true;
+        }
+      }
+      return false;
+    });
+    if (!navigated) {
+      await page.goto("/");
+    }
   }
   await page.waitForURL((url) => url.pathname === "/", { timeout: 15_000 });
   await dismissOnboarding(page);
@@ -205,6 +244,188 @@ async function unlockVault(page: Page, passphrase: string) {
   await expect(panel).toBeHidden({ timeout: 180_000 });
 }
 
+/** Read a note row directly from the app's vault IndexedDB (not via UI decrypt). */
+async function inspectRawVaultNote(page: Page, path: string) {
+  return page.evaluate(
+    async ({ dbName, version, storeName, notePath, envelopePrefix }) => {
+      const userId = localStorage.getItem("agentmem:last-vault-user-id");
+      if (!userId) {
+        return { ok: false as const, reason: "missing_user" };
+      }
+      const key = `${userId}\0${notePath}`;
+      const record = await new Promise<Record<string, unknown> | null>(
+        (resolve, reject) => {
+          const open = indexedDB.open(dbName, version);
+          open.onerror = () => reject(open.error ?? new Error("idb_open"));
+          open.onsuccess = () => {
+            const db = open.result;
+            if (!db.objectStoreNames.contains(storeName)) {
+              db.close();
+              resolve(null);
+              return;
+            }
+            const tx = db.transaction(storeName, "readonly");
+            const req = tx.objectStore(storeName).get(key);
+            req.onsuccess = () => {
+              db.close();
+              resolve((req.result as Record<string, unknown>) ?? null);
+            };
+            req.onerror = () => reject(req.error ?? new Error("idb_get"));
+          };
+        },
+      );
+      const content =
+        typeof record?.content === "string" ? record.content : null;
+      return {
+        ok: true as const,
+        userId,
+        key,
+        found: record != null,
+        content,
+        isEnvelope: Boolean(content?.startsWith(envelopePrefix)),
+        contentLength: content?.length ?? 0,
+      };
+    },
+    {
+      dbName: VAULT_IDB_NAME,
+      version: VAULT_IDB_VERSION,
+      storeName: VAULT_IDB_STORE,
+      notePath: path,
+      envelopePrefix: VAULT_NOTE_ENVELOPE_PREFIX,
+    },
+  );
+}
+
+async function openAgentDock(page: Page) {
+  const composer = page.getByPlaceholder(/Ask about your notes/i);
+  if (await composer.isVisible().catch(() => false)) {
+    return;
+  }
+  const toggle = page.getByRole("button", { name: /Show agent|Open agent/i });
+  await expect(toggle).toBeVisible({ timeout: 15_000 });
+  await toggle.click();
+  await expect(composer).toBeVisible({ timeout: 15_000 });
+}
+
+/** List raw chat_threads rows from the app's real chat IndexedDB. */
+async function inspectRawChatThreads(page: Page) {
+  return page.evaluate(
+    async ({ dbName, version, storeName }) => {
+      const userId = localStorage.getItem("agentmem:last-vault-user-id");
+      const mode =
+        localStorage.getItem("agentmem:vault-persistence-mode") ?? "local";
+      const expectedScopeId = userId ? `${userId}\0${mode}` : null;
+      const rows = await new Promise<
+        Array<{
+          pk: string;
+          scopeId: string;
+          id: string;
+          title: string;
+          preview: string | null;
+        }>
+      >((resolve, reject) => {
+        const open = indexedDB.open(dbName, version);
+        open.onerror = () => reject(open.error ?? new Error("idb_open"));
+        open.onsuccess = () => {
+          const db = open.result;
+          if (!db.objectStoreNames.contains(storeName)) {
+            db.close();
+            resolve([]);
+            return;
+          }
+          const tx = db.transaction(storeName, "readonly");
+          const req = tx.objectStore(storeName).getAll();
+          req.onsuccess = () => {
+            db.close();
+            const all = (req.result as Array<Record<string, unknown>>) ?? [];
+            resolve(
+              all.map((row) => ({
+                pk: String(row.pk ?? ""),
+                scopeId: String(row.scopeId ?? ""),
+                id: String(row.id ?? ""),
+                title: String(row.title ?? ""),
+                preview:
+                  typeof row.preview === "string" ? row.preview : null,
+              })),
+            );
+          };
+          req.onerror = () => reject(req.error ?? new Error("idb_getAll"));
+        };
+      });
+      const scoped = expectedScopeId
+        ? rows.filter((row) => row.scopeId === expectedScopeId)
+        : [];
+      const foreign = expectedScopeId
+        ? rows.filter((row) => row.scopeId !== expectedScopeId)
+        : rows;
+      return {
+        userId,
+        mode,
+        expectedScopeId,
+        allCount: rows.length,
+        scoped,
+        foreign,
+      };
+    },
+    {
+      dbName: CHAT_IDB_NAME,
+      version: CHAT_IDB_VERSION,
+      storeName: CHAT_THREADS_STORE,
+    },
+  );
+}
+
+/** Confirm a thread id is absent under a forged foreign account scope. */
+async function inspectChatThreadUnderForeignScope(
+  page: Page,
+  threadId: string,
+) {
+  return page.evaluate(
+    async ({ dbName, version, storeName, threadId: tid }) => {
+      const userId = localStorage.getItem("agentmem:last-vault-user-id");
+      const foreignScopeId = `foreign-guest:isolation-probe\0local`;
+      const foreignPk = `${foreignScopeId}\0${tid}`;
+      const ownScopeId = userId ? `${userId}\0local` : null;
+      const ownPk = ownScopeId ? `${ownScopeId}\0${tid}` : null;
+      const lookup = (pk: string | null) =>
+        new Promise<boolean>((resolve, reject) => {
+          if (!pk) {
+            resolve(false);
+            return;
+          }
+          const open = indexedDB.open(dbName, version);
+          open.onerror = () => reject(open.error ?? new Error("idb_open"));
+          open.onsuccess = () => {
+            const db = open.result;
+            if (!db.objectStoreNames.contains(storeName)) {
+              db.close();
+              resolve(false);
+              return;
+            }
+            const tx = db.transaction(storeName, "readonly");
+            const req = tx.objectStore(storeName).get(pk);
+            req.onsuccess = () => {
+              db.close();
+              resolve(req.result != null);
+            };
+            req.onerror = () => reject(req.error ?? new Error("idb_get"));
+          };
+        });
+      return {
+        foreignScopeId,
+        foundUnderForeignScope: await lookup(foreignPk),
+        foundUnderOwnScope: await lookup(ownPk),
+      };
+    },
+    {
+      dbName: CHAT_IDB_NAME,
+      version: CHAT_IDB_VERSION,
+      storeName: CHAT_THREADS_STORE,
+      threadId,
+    },
+  );
+}
+
 test.describe.configure({ mode: "serial" });
 
 test("Hardening Item 8 — production build, real SW, encrypted offline cold-start", async ({
@@ -214,7 +435,7 @@ test("Hardening Item 8 — production build, real SW, encrypted offline cold-sta
   const log = new AcceptanceStepLog(STEP_LOG, {
     title:
       "0xMem Hardening Item 8 — production / real SW / encrypted offline cold-start",
-    expectedTotal: 8,
+    expectedTotal: 9,
   });
 
   let context: BrowserContext | null = null;
@@ -376,7 +597,7 @@ test("Hardening Item 8 — production build, real SW, encrypted offline cold-sta
 
     await log.run(
       5,
-      "Enable local vault encryption + save encrypted note",
+      "Enable local vault encryption + save encrypted note (raw IDB ciphertext)",
       async () => {
         await enableVaultEncryption(page, PASSPHRASE);
         // Still unlocked on /settings — SPA to desk and create while session is live.
@@ -403,6 +624,16 @@ test("Hardening Item 8 — production build, real SW, encrypted offline cold-sta
         expect(binding.userId).toMatch(/^local-guest:/);
         expect(binding.wrapPresent).toBe(true);
         expect(binding.enabled).toBe("1");
+
+        // Raw IndexedDB inspection of the app-written note record: ciphertext
+        // envelope only — never the plaintext body at rest.
+        const raw = await inspectRawVaultNote(page, SECRET_NOTE_PATH);
+        expect(raw.ok).toBe(true);
+        if (!raw.ok) throw new Error(raw.reason);
+        expect(raw.found).toBe(true);
+        expect(raw.isEnvelope).toBe(true);
+        expect(raw.content?.startsWith(VAULT_NOTE_ENVELOPE_PREFIX)).toBe(true);
+        expect(raw.content?.includes(SECRET_PLAINTEXT)).toBe(false);
         expect(httpProbe.failures).toEqual([]);
       },
     );
@@ -513,75 +744,62 @@ test("Hardening Item 8 — production build, real SW, encrypted offline cold-sta
 
     await log.run(
       8,
-      "Durable local chats persist in IndexedDB across reload (keyless build)",
+      "App-written durable local chats persist in real IndexedDB (scoped)",
       async () => {
         // Keyless accountless build has no multi-account Clerk switch UI.
-        // This step verifies durable local chat rows survive reload + runtime
-        // secret teardown in the real browser (IndexedDB), which is the
-        // accountless equivalent of logout/scope-switch durability.
+        // Write a chat through the app AgentDock UI (not a synthetic IDB put),
+        // then inspect the app's real agentmem-chat store across reload + lock.
+        // Full navigation is intentional: offline TopBar has no SPA home link,
+        // and thread creation does not require an unlocked vault session.
         await context!.setOffline(false);
         await page.goto("/", { waitUntil: "domcontentloaded" });
         await dismissOnboarding(page);
+        await openAgentDock(page);
 
-        const marker = `HARDENING_DURABLE_CHAT_${Date.now()}`;
-        const seeded = await page.evaluate(
-          async ({ dbName, storeName, markerText }) => {
-            const userId = localStorage.getItem("agentmem:last-vault-user-id");
-            if (!userId || !userId.startsWith("local-guest:")) {
-              return { ok: false as const, reason: "missing_guest" };
-            }
-            // Matches chatPersistenceScopeId(userId, "local") → `${userId}\0local`
-            const scopeId = `${userId}\0local`;
-            const threadId = crypto.randomUUID();
-            const pk = `${scopeId}\0${threadId}`;
-            await new Promise<void>((resolve, reject) => {
-              const open = indexedDB.open(dbName, 1);
-              open.onupgradeneeded = () => {
-                const db = open.result;
-                if (!db.objectStoreNames.contains(storeName)) {
-                  // Mirror IndexedDbChatStorage: keyPath "pk".
-                  db.createObjectStore(storeName, { keyPath: "pk" });
-                }
-              };
-              open.onerror = () => reject(open.error ?? new Error("idb_open"));
-              open.onsuccess = () => {
-                const db = open.result;
-                if (!db.objectStoreNames.contains(storeName)) {
-                  db.close();
-                  reject(new Error("missing_threads_store"));
-                  return;
-                }
-                const tx = db.transaction(storeName, "readwrite");
-                tx.objectStore(storeName).put({
-                  pk,
-                  scopeId,
-                  id: threadId,
-                  title: markerText,
-                  preview: markerText,
-                  createdAt: new Date().toISOString(),
-                  updatedAt: new Date().toISOString(),
-                });
-                tx.oncomplete = () => {
-                  db.close();
-                  resolve();
-                };
-                tx.onerror = () => reject(tx.error ?? new Error("idb_put"));
-              };
-            });
-            return { ok: true as const, userId, scopeId, threadId, markerText };
-          },
-          {
-            dbName: CHAT_IDB_NAME,
-            storeName: CHAT_THREADS_STORE,
-            markerText: marker,
-          },
+        const before = await inspectRawChatThreads(page);
+        expect(before.userId).toMatch(/^local-guest:/);
+        expect(before.expectedScopeId).toMatch(/\0local$/);
+        const beforeIds = new Set(before.scoped.map((t) => t.id));
+
+        await page.getByRole("button", { name: "New conversation" }).click();
+
+        let createdThreadId: string | null = null;
+        await expect
+          .poll(
+            async () => {
+              const after = await inspectRawChatThreads(page);
+              const created = after.scoped.filter((t) => !beforeIds.has(t.id));
+              if (created.length === 0) return null;
+              createdThreadId = created[0]!.id;
+              return created[0]!.id;
+            },
+            { timeout: 20_000, intervals: [200, 500, 1000] },
+          )
+          .toBeTruthy();
+        expect(createdThreadId).toBeTruthy();
+
+        // Composer is present (app chat UI path), but we do not Send here:
+        // vault encryption is configured and the session is locked after the
+        // offline cold-start, so chat message writes refuse plaintext; the
+        // hardening bake also has no LLM stub. Thread creation via
+        // "New conversation" is the app-written durability proof.
+        await expect(
+          page.getByPlaceholder(/Ask about your notes/i),
+        ).toBeVisible({ timeout: 10_000 });
+
+        const mid = await inspectRawChatThreads(page);
+        const created = mid.scoped.find((t) => t.id === createdThreadId);
+        expect(created).toBeTruthy();
+        expect(created!.scopeId).toBe(mid.expectedScopeId);
+        expect(created!.title.length).toBeGreaterThan(0);
+        // Account-scope isolation: thread is absent under a forged foreign scope.
+        const isolation = await inspectChatThreadUnderForeignScope(
+          page,
+          createdThreadId!,
         );
-        expect(seeded.ok).toBe(true);
-        if (!seeded.ok) {
-          throw new Error(seeded.reason);
-        }
-        const seededScopeId = seeded.scopeId;
-        const seededThreadId = seeded.threadId;
+        expect(isolation.foundUnderOwnScope).toBe(true);
+        expect(isolation.foundUnderForeignScope).toBe(false);
+        expect(mid.foreign).toEqual([]);
 
         // Tear down in-memory runtime secrets (lock vault session if present).
         await page.goto("/settings");
@@ -589,59 +807,121 @@ test("Hardening Item 8 — production build, real SW, encrypted offline cold-sta
         const lockBtn = page.getByTestId("lock-vault-session");
         if (await lockBtn.isVisible().catch(() => false)) {
           await lockBtn.click();
+          await expect(page.getByTestId("vault-unlock-panel")).toBeVisible({
+            timeout: 15_000,
+          });
         }
 
         await page.reload({ waitUntil: "domcontentloaded" });
         await dismissOnboarding(page);
 
-        const persisted = await page.evaluate(
-          async ({ dbName, storeName, scopeId, threadId, markerText }) => {
-            const pk = `${scopeId}\0${threadId}`;
-            const thread = await new Promise<Record<string, unknown> | null>(
-              (resolve, reject) => {
-                const open = indexedDB.open(dbName, 1);
-                open.onerror = () => reject(open.error ?? new Error("idb_open"));
-                open.onsuccess = () => {
-                  const db = open.result;
-                  if (!db.objectStoreNames.contains(storeName)) {
-                    db.close();
-                    resolve(null);
-                    return;
-                  }
-                  const tx = db.transaction(storeName, "readonly");
-                  const req = tx.objectStore(storeName).get(pk);
-                  req.onsuccess = () => {
-                    db.close();
-                    resolve((req.result as Record<string, unknown>) ?? null);
-                  };
-                  req.onerror = () => reject(req.error ?? new Error("idb_get"));
-                };
-              },
-            );
-            return {
-              found: thread != null,
-              title: typeof thread?.title === "string" ? thread.title : null,
-              preview:
-                typeof thread?.preview === "string" ? thread.preview : null,
-              matches: thread?.title === markerText,
-              userId: localStorage.getItem("agentmem:last-vault-user-id"),
-              mode: localStorage.getItem("agentmem:vault-persistence-mode"),
-            };
-          },
-          {
-            dbName: CHAT_IDB_NAME,
-            storeName: CHAT_THREADS_STORE,
-            scopeId: seededScopeId,
-            threadId: seededThreadId,
-            markerText: marker,
-          },
-        );
-
-        expect(persisted.found).toBe(true);
-        expect(persisted.matches).toBe(true);
-        expect(persisted.title).toBe(marker);
+        const persisted = await inspectRawChatThreads(page);
         expect(persisted.userId).toMatch(/^local-guest:/);
         expect(persisted.mode).toBe("local");
+        expect(persisted.expectedScopeId).toBe(
+          `${persisted.userId}\0local`,
+        );
+        const stillThere = persisted.scoped.find(
+          (t) => t.id === createdThreadId,
+        );
+        expect(stillThere).toBeTruthy();
+        expect(stillThere!.scopeId).toBe(persisted.expectedScopeId);
+        expect(persisted.foreign).toEqual([]);
+
+        const isolationAfter = await inspectChatThreadUnderForeignScope(
+          page,
+          createdThreadId!,
+        );
+        expect(isolationAfter.foundUnderOwnScope).toBe(true);
+        expect(isolationAfter.foundUnderForeignScope).toBe(false);
+      },
+    );
+
+    await log.run(
+      9,
+      "Create-only collision: Open existing / Choose another name (raw IDB intact)",
+      async () => {
+        await unlockAndStayInSpa(page, PASSPHRASE);
+        await spaGoHome(page);
+
+        await createNoteViaRail(page, COLLISION_NOTE_PATH, COLLISION_ORIGINAL, {
+          preserveSession: true,
+        });
+        await expect(page.getByText(COLLISION_ORIGINAL).first()).toBeVisible({
+          timeout: 20_000,
+        });
+
+        const beforeRaw = await inspectRawVaultNote(page, COLLISION_NOTE_PATH);
+        expect(beforeRaw.ok).toBe(true);
+        if (!beforeRaw.ok) throw new Error(beforeRaw.reason);
+        expect(beforeRaw.found).toBe(true);
+        expect(beforeRaw.isEnvelope).toBe(true);
+        expect(beforeRaw.content?.includes(COLLISION_ORIGINAL)).toBe(false);
+        expect(beforeRaw.content?.includes(COLLISION_OVERWRITE)).toBe(false);
+        const sealedBefore = beforeRaw.content;
+        expect(sealedBefore).toBeTruthy();
+
+        // Attempt create-only at the same path via the desk UI.
+        await spaGoHome(page);
+        await expect(page.getByText(/Vault encryption session is locked/i)).toHaveCount(
+          0,
+        );
+        const deskInput = page.locator("#desk-new-note");
+        if (await deskInput.isVisible().catch(() => false)) {
+          await deskInput.fill(COLLISION_NOTE_PATH);
+          await page.getByRole("button", { name: "Create note" }).first().click();
+        } else {
+          await page.getByRole("button", { name: "New note" }).click();
+          await page.getByLabel("New note path").fill(COLLISION_NOTE_PATH);
+          await page.getByRole("button", { name: "Create note" }).click();
+        }
+
+        const collision = page.getByTestId("note-create-collision");
+        await expect(collision).toBeVisible({ timeout: 15_000 });
+        await expect(
+          page.getByTestId("note-create-open-existing"),
+        ).toBeVisible();
+        await expect(
+          page.getByTestId("note-create-choose-another"),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("button", { name: "Open existing note" }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("button", { name: "Choose another name" }),
+        ).toBeVisible();
+
+        await page.getByTestId("note-create-choose-another").click();
+        await expect(collision).toHaveCount(0);
+
+        // Raw IDB: existing encrypted note must be byte-identical (not overwritten).
+        const afterRaw = await inspectRawVaultNote(page, COLLISION_NOTE_PATH);
+        expect(afterRaw.ok).toBe(true);
+        if (!afterRaw.ok) throw new Error(afterRaw.reason);
+        expect(afterRaw.found).toBe(true);
+        expect(afterRaw.content).toBe(sealedBefore);
+        expect(afterRaw.content?.includes(COLLISION_OVERWRITE)).toBe(false);
+        expect(afterRaw.content?.includes(COLLISION_ORIGINAL)).toBe(false);
+        expect(afterRaw.isEnvelope).toBe(true);
+
+        // Re-trigger collision and use Open existing note — UI decrypts original.
+        if (await deskInput.isVisible().catch(() => false)) {
+          await deskInput.fill(COLLISION_NOTE_PATH);
+          await page.getByRole("button", { name: "Create note" }).first().click();
+        } else {
+          await page.getByRole("button", { name: "New note" }).click();
+          await page.getByLabel("New note path").fill(COLLISION_NOTE_PATH);
+          await page.getByRole("button", { name: "Create note" }).click();
+        }
+        await expect(page.getByTestId("note-create-collision")).toBeVisible({
+          timeout: 15_000,
+        });
+        await page.getByTestId("note-create-open-existing").click();
+        await page.waitForURL(/\/vault\//, { timeout: 30_000 });
+        await expect(page.getByText(COLLISION_ORIGINAL).first()).toBeVisible({
+          timeout: 20_000,
+        });
+        expect(httpProbe.failures).toEqual([]);
       },
     );
 
