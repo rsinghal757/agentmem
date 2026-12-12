@@ -17,13 +17,23 @@ function readGitHeadShort(): string | null {
   }
 }
 
+function readCommittedBuildId(): string | null {
+  const generatedPath = resolve(root, "src/lib/pwa/generated-sw-build-id.ts");
+  if (!existsSync(generatedPath)) return null;
+  const match = readFileSync(generatedPath, "utf8").match(/SW_BUILD_ID = "([^"]+)"/);
+  return match?.[1] ?? null;
+}
+
 function normalizeSwBuildId(raw: string): string {
   const trimmed = raw.trim();
   return trimmed.length > 12 ? trimmed.slice(0, 12) : trimmed;
 }
 
 const buildId = normalizeSwBuildId(
-  process.env.SW_BUILD_ID ?? readGitHeadShort() ?? resolveSwBuildId(),
+  process.env.SW_BUILD_ID ??
+    readCommittedBuildId() ??
+    readGitHeadShort() ??
+    resolveSwBuildId(),
 );
 
 function writeIfChanged(path: string, content: string): void {
