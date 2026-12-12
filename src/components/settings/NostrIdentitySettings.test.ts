@@ -68,14 +68,14 @@ describe("NostrIdentitySettings", () => {
     globalThis.fetch = originalFetch;
   });
 
-  test("renders signer panel and plaintext storage warning", async () => {
+  test("renders signer panel and wrapped storage warning", async () => {
     await act(async () => {
       root.render(createElement(NostrIdentitySettings));
     });
     const text = mountTarget.textContent ?? "";
     expect(text).toContain("Nostr signer");
     expect(text).toContain("never uploaded");
-    expect(text).toContain("Plaintext storage");
+    expect(text).toContain("Wrapped local storage");
   });
 
   test("prompts replace confirmation when generating over stored key", async () => {
