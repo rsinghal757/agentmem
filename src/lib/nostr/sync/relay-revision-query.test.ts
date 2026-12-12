@@ -1,0 +1,128 @@
+import { describe, expect, test } from "bun:test";
+import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
+import { MemoryNostrSigner } from "@/lib/nostr/signers/memory-signer";
+import { queryMockRelayEvents } from "@/lib/nostr/test/mock-relay";
+import { buildSignedRevisionEvent } from "@/lib/nostr/relay/event-builder";
+import { createNoteRevision } from "@/lib/vault/note-revision-engine";
+import type { Event } from "nostr-tools";
+import type { RelayPublisher } from "./relay-publisher";
+import {
+  PAGINATION_TIMESTAMP_TIE_OVERFLOW,
+  pullRevisionEventsFromRelay,
+} from "./relay-revision-query";
+
+function cappedPublisher(events: Event[], reqCap: number): RelayPublisher {
+  return {
+    async queryEvents(_relays, filter) {
+      const page = queryMockRelayEvents(events, [filter as Parameters<typeof queryMockRelayEvents>[1][0]]);
+      const cap = Math.min(
+        typeof filter.limit === "number" ? filter.limit : page.length,
+        reqCap,
+      );
+      return page.slice(0, cap);
+    },
+    async publish() {
+      return [];
+    },
+    destroy() {},
+  };
+}
+
+async function seedEvents(input: {
+  signer: MemoryNostrSigner;
+  pubkey: string;
+  vaultId: string;
+  rows: { createdAt: number; path: string }[];
+}): Promise<Event[]> {
+  const out: Event[] = [];
+  for (const row of input.rows) {
+    const revision = createNoteRevision({
+      noteId: crypto.randomUUID(),
+      revisionId: crypto.randomUUID(),
+      path: row.path,
+      markdown: row.path,
+      operation: "create",
+      parentRevisionIds: [],
+      timestamp: row.createdAt * 1000,
+    });
+    const { event } = await buildSignedRevisionEvent({
+      signer: input.signer,
+      authorPubkeyHex: input.pubkey,
+      vaultId: input.vaultId,
+      revision,
+      created_at: row.createdAt,
+    });
+    out.push(event);
+  }
+  return out;
+}
+
+describe("pullRevisionEventsFromRelay pagination boundaries", () => {
+  const vaultId = "vault-pagination";
+  const relayUrl = "ws://mock";
+  const secret = generateSecretKey();
+  const signer = new MemoryNostrSigner(secret);
+  const pubkey = getPublicKey(secret);
+
+  test("retrieves all events when a timestamp tie splits across pages (< limit at boundary)", async () => {
+    const rows: { createdAt: number; path: string }[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      rows.push({ createdAt: 3_000, path: `hi-${index}.md` });
+    }
+    for (let index = 0; index < 3; index += 1) {
+      rows.push({ createdAt: 2_000, path: `mid-${index}.md` });
+    }
+    for (let index = 0; index < 3; index += 1) {
+      rows.push({ createdAt: 1_000, path: `lo-${index}.md` });
+    }
+    const events = await seedEvents({ signer, pubkey, vaultId, rows });
+    const publisher = cappedPublisher(events, Number.POSITIVE_INFINITY);
+    const pull = await pullRevisionEventsFromRelay(
+      publisher,
+      relayUrl,
+      { authors: [pubkey], vaultId },
+      { pageSize: 5 },
+    );
+    expect(pull.status).toBe("complete");
+    expect(pull.events).toHaveLength(10);
+  });
+
+  test("errors when more than limit events share the same created_at", async () => {
+    const rows = Array.from({ length: 8 }, (_, index) => ({
+      createdAt: 3_000,
+      path: `tie-${index}.md`,
+    }));
+    const events = await seedEvents({ signer, pubkey, vaultId, rows });
+    const publisher = cappedPublisher(events, Number.POSITIVE_INFINITY);
+    const pull = await pullRevisionEventsFromRelay(
+      publisher,
+      relayUrl,
+      { authors: [pubkey], vaultId },
+      { pageSize: 5 },
+    );
+    expect(pull.status).toBe("error");
+    if (pull.status === "error") {
+      expect(pull.error).toBe(PAGINATION_TIMESTAMP_TIE_OVERFLOW);
+    }
+    expect(pull.events.length).toBeLessThan(8);
+  });
+
+  test("tie overflow with limit 200 and 205 events at one timestamp", async () => {
+    const rows = Array.from({ length: 205 }, (_, index) => ({
+      createdAt: 9_000,
+      path: `bulk-${index}.md`,
+    }));
+    const events = await seedEvents({ signer, pubkey, vaultId, rows });
+    const publisher = cappedPublisher(events, Number.POSITIVE_INFINITY);
+    const pull = await pullRevisionEventsFromRelay(
+      publisher,
+      relayUrl,
+      { authors: [pubkey], vaultId },
+      { pageSize: 200 },
+    );
+    expect(pull.status).toBe("error");
+    if (pull.status === "error") {
+      expect(pull.error).toBe(PAGINATION_TIMESTAMP_TIE_OVERFLOW);
+    }
+  });
+});

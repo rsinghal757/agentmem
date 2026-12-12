@@ -4,6 +4,7 @@ import { OXMEM_TAG_VAULT } from "@/lib/nostr/relay/constants";
 import type { RelayPublisher } from "./relay-publisher";
 
 export const DEFAULT_RELAY_QUERY_PAGE_SIZE = 200;
+export const PAGINATION_TIMESTAMP_TIE_OVERFLOW = "pagination_timestamp_tie_overflow";
 
 export type RelayRevisionQueryFilter = {
   authors: string[];
@@ -35,6 +36,65 @@ function dedupeById(events: Event[]): Event[] {
   return [...byId.values()];
 }
 
+function countCollectedAtTimestamp(events: Event[], createdAt: number): number {
+  let count = 0;
+  for (const event of events) {
+    if (event.created_at === createdAt) count += 1;
+  }
+  return count;
+}
+
+type FilterParams = RelayRevisionQueryFilter & {
+  relayUrl: string;
+  limit: number;
+};
+
+async function queryRelayPage(
+  publisher: RelayPublisher,
+  params: FilterParams,
+  extra?: { since?: number; until?: number; limit?: number },
+): Promise<Event[]> {
+  const tagFilter: Record<string, string[]> = {
+    [`#${OXMEM_TAG_VAULT}`]: [params.vaultId],
+  };
+  return publisher.queryEvents([params.relayUrl], {
+    kinds: [OXMEM_KIND_REVISION],
+    authors: params.authors,
+    since: extra?.since ?? params.since,
+    until: extra?.until,
+    limit: extra?.limit ?? params.limit,
+    ...tagFilter,
+  });
+}
+
+/** Relay-visible count at an exact `created_at`, capped at `limit + 1` for tie detection. */
+async function probeTimestampCardinality(
+  publisher: RelayPublisher,
+  params: FilterParams,
+  createdAt: number,
+): Promise<number> {
+  const page = await queryRelayPage(publisher, params, {
+    since: createdAt,
+    until: createdAt,
+    limit: params.limit + 1,
+  });
+  return page.length;
+}
+
+async function finishDrainOrOverflow(
+  publisher: RelayPublisher,
+  params: FilterParams,
+  createdAt: number,
+  collected: Event[],
+): Promise<{ kind: "continue"; until: number } | { kind: "overflow" }> {
+  const atTimestamp = countCollectedAtTimestamp(collected, createdAt);
+  const probeCount = await probeTimestampCardinality(publisher, params, createdAt);
+  if (probeCount <= params.limit || atTimestamp >= probeCount) {
+    return { kind: "continue", until: Math.max(0, createdAt - 1) };
+  }
+  return { kind: "overflow" };
+}
+
 /** Backwards pagination (`until` + `limit`) for kind-78 revision pulls with vault tag filter. */
 export async function pullRevisionEventsFromRelay(
   publisher: RelayPublisher,
@@ -46,22 +106,13 @@ export async function pullRevisionEventsFromRelay(
   const seen = new Set<string>();
   const collected: Event[] = [];
   let until: number | undefined = undefined;
+  let drainBoundaryAt: number | null = null;
 
-  const tagFilter: Record<string, string[]> = {
-    [`#${OXMEM_TAG_VAULT}`]: [filter.vaultId],
-  };
+  const params: FilterParams = { ...filter, relayUrl, limit };
 
   try {
     for (;;) {
-      const page = await publisher.queryEvents([relayUrl], {
-        kinds: [OXMEM_KIND_REVISION],
-        authors: filter.authors,
-        since: filter.since,
-        until,
-        limit,
-        ...tagFilter,
-      });
-
+      const page = await queryRelayPage(publisher, params, { until });
       const sorted = sortNewestFirst(page);
       let newInPage = 0;
       for (const event of sorted) {
@@ -75,16 +126,36 @@ export async function pullRevisionEventsFromRelay(
         return { status: "complete", events: collected };
       }
 
+      const newestInPage = sorted[0];
       const oldestInPage = sorted[sorted.length - 1];
-      if (!oldestInPage) {
+      if (!newestInPage || !oldestInPage) {
         return { status: "complete", events: collected };
       }
 
       if (sorted.length < limit) {
+        drainBoundaryAt = null;
         return { status: "complete", events: collected };
       }
 
       if (newInPage === 0) {
+        if (drainBoundaryAt != null) {
+          const finish = await finishDrainOrOverflow(
+            publisher,
+            params,
+            drainBoundaryAt,
+            collected,
+          );
+          if (finish.kind === "overflow") {
+            return {
+              status: "error",
+              events: collected,
+              error: PAGINATION_TIMESTAMP_TIE_OVERFLOW,
+            };
+          }
+          until = finish.until;
+          drainBoundaryAt = null;
+          continue;
+        }
         return {
           status: "error",
           events: collected,
@@ -92,12 +163,17 @@ export async function pullRevisionEventsFromRelay(
         };
       }
 
-      const nextUntil =
-        oldestInPage.created_at > 0 ? oldestInPage.created_at - 1 : 0;
-      if (until !== undefined && nextUntil >= until) {
-        return { status: "complete", events: collected };
+      const pageSingleTimestamp =
+        newestInPage.created_at === oldestInPage.created_at;
+
+      if (pageSingleTimestamp) {
+        drainBoundaryAt = oldestInPage.created_at;
+        until = oldestInPage.created_at;
+        continue;
       }
-      until = nextUntil;
+
+      drainBoundaryAt = oldestInPage.created_at;
+      until = oldestInPage.created_at;
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

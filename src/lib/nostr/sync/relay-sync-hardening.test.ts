@@ -26,6 +26,10 @@ import { createTestSyncOutboxStorage } from "./outbox-storage";
 import type { RelayPublisher } from "./relay-publisher";
 import { resetRelaySyncRuntimeForTests, readRelaySyncRuntimeSnapshot } from "./sync-runtime-state";
 import { OXMEM_TAG_VAULT } from "@/lib/nostr/relay/constants";
+import {
+  PAGINATION_TIMESTAMP_TIE_OVERFLOW,
+  pullRevisionEventsFromRelay,
+} from "./relay-revision-query";
 
 bindNostrPoolWebSocket(globalThis.WebSocket);
 
@@ -135,6 +139,81 @@ describe("relay sync hardening", () => {
         }
       } finally {
         publisher.destroy();
+      }
+    } finally {
+      relay.stop();
+    }
+  });
+
+  test("timestamp tie overflow does not hydrate relay cursor", async () => {
+    const relay = new MockNostrRelay();
+    relay.start();
+    try {
+      const secret = generateSecretKey();
+      const signer = new MemoryNostrSigner(secret);
+      const pubkey = getPublicKey(secret);
+      const userId = `tie-${randomUUID()}`;
+      const cursors = createTestSyncCursorStorage(indexedDB, `tie-cursor-${randomUUID()}`);
+      const outbox = createTestSyncOutboxStorage(indexedDB, `tie-outbox-${randomUUID()}`);
+      const vaultId = (await reconcileSyncVaultIdentity({ userId, outbox, signer }))!;
+      const storage = new IndexedDbVaultStorage(indexedDB, `tie-${randomUUID()}`);
+
+      for (let index = 0; index < 8; index += 1) {
+        const revision = createNoteRevision({
+          noteId: randomUUID(),
+          revisionId: randomUUID(),
+          path: `tie-${index}.md`,
+          markdown: `body-${index}`,
+          operation: "create",
+          parentRevisionIds: [],
+          timestamp: 9_000_000 * 1000,
+        });
+        const { event } = await buildSignedRevisionEvent({
+          signer,
+          authorPubkeyHex: pubkey,
+          vaultId,
+          revision,
+          created_at: 9_000_000,
+        });
+        relay.events.push(event);
+      }
+
+      const publisher: RelayPublisher = {
+        async queryEvents(_relays, filter) {
+          return queryMockRelayEvents(relay.events, [
+            filter as Parameters<typeof queryMockRelayEvents>[1][0],
+          ]);
+        },
+        async publish() {
+          return [];
+        },
+        destroy() {},
+      };
+
+      await pullRevisionsFromRelaysWithCursors({
+        userId,
+        signer,
+        settings: { version: 1, syncEnabled: true, relayUrls: [relay.url] },
+        storage,
+        vaultId,
+        publisher,
+        cursors,
+        forceFullHistory: true,
+        relayQueryPageSize: 5,
+      });
+
+      const cursor = await cursors.getCursor(userId, vaultId, relay.url);
+      expect(cursor?.hydrated).not.toBe(true);
+
+      const pull = await pullRevisionEventsFromRelay(
+        publisher,
+        relay.url,
+        { authors: [pubkey], vaultId },
+        { pageSize: 5 },
+      );
+      expect(pull.status).toBe("error");
+      if (pull.status === "error") {
+        expect(pull.error).toBe(PAGINATION_TIMESTAMP_TIE_OVERFLOW);
       }
     } finally {
       relay.stop();
