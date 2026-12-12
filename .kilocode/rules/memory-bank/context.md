@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 3 Final Acceptance & Roadmap (2026-12-12)
+
+- Branch `cursor/wave3-acceptance-roadmap-096d` targeting `dev`: repeatable 15-step two-profile multi-relay Playwright E2E (`e2e/`, `bun run test:e2e:acceptance`), acceptance identity/inference stubs, keyless local-guest hardening, sync force-full + stale sync-status fixes, roadmap honesty docs (`docs/roadmap/17-wave3-acceptance-and-roadmap.md`, updated `09`/`10`). Full clean validation + **15/15** E2E pass logged under `/opt/cursor/artifacts/mvp-15-step-acceptance.log.md`. Outstanding: `main` cut, production deploy, live Clerk/Stripe/public-relay smoke.
+
 ## Wave 3 / P2-4 Folder-level agent permissions & note exclusions (2026-12-12)
 
 - Branch `cursor/folder-agent-permissions-6366` targeting `dev`: per-folder agent levels (`read-write` / `read-only` / `ask` / `deny`) with most-specific-prefix precedence; hard note/path exclusions (prefixes + simple globs) enforced on read/write/search/list/context; account-scoped settings via `0xmem.agent.settings.v1` + `getAccountScopedStorageDriver`; Settings UI to add/edit/remove folder rules and exclusions; typed `denialCode` on `AgentPermissionDeniedError`. Permanent regressions in `src/lib/agent/permissions/folder-permissions.test.ts`.

@@ -14,7 +14,12 @@ export function agentSettingsSwrKey(userId: string | null): string | null {
 async function loadAgentSettings(userId: string): Promise<AgentSettings> {
   const local = readClientAgentSettings(userId);
   try {
-    const res = await fetch("/api/settings/agent-permissions");
+    const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
+    const res = await acceptanceFetch(
+      "/api/settings/agent-permissions",
+      undefined,
+      userId,
+    );
     if (!res.ok) {
       return local;
     }
@@ -43,7 +48,14 @@ export function useAgentSettings(userId: string | null) {
         async () => {
           const local = readClientAgentSettings(userId);
           try {
-            const res = await fetch("/api/settings/agent-permissions");
+            const { acceptanceFetch } = await import(
+              "@/lib/acceptance/acceptance-fetch"
+            );
+            const res = await acceptanceFetch(
+              "/api/settings/agent-permissions",
+              undefined,
+              userId,
+            );
             if (res.ok) {
               const json = (await res.json()) as { settings?: AgentSettings };
               return json.settings ?? local;

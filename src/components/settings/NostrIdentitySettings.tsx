@@ -11,6 +11,7 @@ import {
   resolveAccountLocalStorageDriver,
 } from "@/lib/account/resolve-account-storage";
 import { getActiveAccountUserId } from "@/lib/account/account-scope";
+import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
 import { Nip07NostrSigner } from "@/lib/nostr/signers/nip07-signer";
 import { LocalKeyNostrSigner } from "@/lib/nostr/signers/local-key-signer";
 import { Nip46NostrSigner } from "@/lib/nostr/signers/nip46-signer";
@@ -79,7 +80,9 @@ export function NostrIdentitySettings() {
 
   const syncActiveSigner = useCallback(async (signer: NostrSigner | null) => {
     setActiveSigner(signer);
-    setNostrSigner(signer, getActiveAccountUserId());
+    const owner =
+      getActiveAccountUserId() ?? readOfflineVaultUserId() ?? undefined;
+    setNostrSigner(signer, owner);
     if (!signer) {
       setNpub(null);
       return;

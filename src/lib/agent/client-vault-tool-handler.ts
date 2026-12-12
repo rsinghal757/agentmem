@@ -581,7 +581,7 @@ export function createClientVaultToolOnToolCall({
           storage,
           preMutationRef.noteId,
         );
-        void recordAgentEditAudit({
+        await recordAgentEditAudit({
           userId,
           threadId,
           toolCallId: toolCall.toolCallId,
@@ -732,7 +732,7 @@ export async function executeApprovedLocalVaultTool(options: {
         storage,
         preMutationRef.noteId,
       );
-      void recordAgentEditAudit({
+      await recordAgentEditAudit({
         userId: options.userId,
         threadId: options.threadId,
         toolCallId: options.toolCallId,

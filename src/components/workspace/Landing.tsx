@@ -24,6 +24,7 @@ import { ThemeToggle } from "@/components/workspace/ThemeToggle";
 import { Button } from "@/components/ui/button";
 import { startAccountlessLocalWorkspace } from "@/lib/account/local-guest-identity";
 import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
+import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
 
 const FEATURES = [
   {
@@ -176,6 +177,7 @@ export function Landing({
   onLocalWorkspaceStarted?: () => void;
 } = {}) {
   const localVaultEnabled = isLocalVaultFeatureEnabled();
+  const clerkEnabled = isClerkPublishableKeyConfigured();
   const [startingLocal, setStartingLocal] = useState(false);
 
   const startLocally = async () => {
@@ -203,19 +205,29 @@ export function Landing({
 
         <div className="ml-auto flex items-center gap-2">
           <ThemeToggle />
-          <SignInButton>
-            <Button variant="ghost" size="sm">
+          {clerkEnabled ? (
+            <SignInButton>
+              <Button variant="ghost" size="sm">
+                Sign in
+              </Button>
+            </SignInButton>
+          ) : (
+            <Button variant="ghost" size="sm" disabled title="Clerk not configured">
               Sign in
             </Button>
-          </SignInButton>
+          )}
           {localVaultEnabled ? (
             <Button size="sm" variant="outline" disabled={startingLocal} onClick={() => void startLocally()}>
               {startingLocal ? "Opening…" : "Start locally"}
             </Button>
-          ) : (
+          ) : clerkEnabled ? (
             <SignUpButton>
               <Button size="sm">Start writing</Button>
             </SignUpButton>
+          ) : (
+            <Button size="sm" disabled>
+              Start writing
+            </Button>
           )}
         </div>
       </header>
@@ -238,19 +250,34 @@ export function Landing({
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-2.5">
             {localVaultEnabled ? (
-              <Button size="lg" disabled={startingLocal} onClick={() => void startLocally()}>
+              <Button
+                size="lg"
+                disabled={startingLocal}
+                onClick={() => void startLocally()}
+                data-testid="start-locally-cta"
+              >
                 {startingLocal ? "Opening local vault…" : "Start locally without an account"}
               </Button>
-            ) : (
+            ) : clerkEnabled ? (
               <SignUpButton>
                 <Button size="lg">Start writing free</Button>
               </SignUpButton>
+            ) : (
+              <Button size="lg" disabled>
+                Start writing free
+              </Button>
             )}
-            <SignInButton>
-              <Button variant="outline" size="lg">
+            {clerkEnabled ? (
+              <SignInButton>
+                <Button variant="outline" size="lg">
+                  {localVaultEnabled ? "Sign in for hosted features" : "Open your vault"}
+                </Button>
+              </SignInButton>
+            ) : (
+              <Button variant="outline" size="lg" disabled title="Clerk not configured">
                 {localVaultEnabled ? "Sign in for hosted features" : "Open your vault"}
               </Button>
-            </SignInButton>
+            )}
           </div>
 
           <p className="mt-4 text-[12.5px] text-[var(--text-faint)]">

@@ -28,21 +28,23 @@ Social feed, multiplayer CRDT editing, custom token, mandatory payments, public 
 
 ## MVP E2E scenario (acceptance checklist)
 
-- [ ] Open without hosted account
-- [ ] Create local vault
-- [ ] Import Obsidian notes
-- [ ] Edit offline
-- [ ] Search and graph
-- [ ] Connect Nostr identity
-- [ ] Configure relays
-- [ ] Sync to second device
-- [ ] Resolve offline conflict
-- [ ] Configure Chutes
-- [ ] Agent Q&A on selected knowledge
-- [ ] Agent creates/updates note
-- [ ] Inspect and reverse change
-- [ ] Export Markdown ZIP
-- [ ] Disable AI + relays; vault still usable
+- [x] Open without hosted account — verified Wave 3 E2E (`e2e/acceptance/mvp-15-step.e2e.ts`)
+- [x] Create local vault — verified Wave 3 E2E
+- [x] Import Obsidian notes — verified Wave 3 E2E
+- [x] Edit offline — verified Wave 3 E2E
+- [x] Search and graph — verified Wave 3 E2E
+- [x] Connect Nostr identity — verified Wave 3 E2E
+- [x] Configure relays — verified Wave 3 E2E (≥2 local relays)
+- [x] Sync to second device — verified Wave 3 E2E (ciphertext on wire)
+- [x] Resolve offline conflict — verified Wave 3 E2E (Keep both)
+- [x] Configure Chutes — verified Wave 3 E2E (acceptance stub / inference settings)
+- [x] Agent Q&A on selected knowledge — verified Wave 3 E2E
+- [x] Agent creates/updates note — verified Wave 3 E2E
+- [x] Inspect and reverse change — verified Wave 3 E2E (audit undo)
+- [x] Export Markdown ZIP — verified Wave 3 E2E
+- [x] Disable AI + relays; vault still usable — verified Wave 3 E2E
+
+See [`17-wave3-acceptance-and-roadmap.md`](./17-wave3-acceptance-and-roadmap.md) for Implemented / Verified / Outstanding.
 
 ## Success metrics (engineering)
 

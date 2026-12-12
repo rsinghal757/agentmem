@@ -8,10 +8,12 @@ import {
   isAccountlessLocalWorkspaceActive,
   LOCAL_GUEST_WORKSPACE_CHANGED_EVENT,
 } from "@/lib/account/local-guest-identity";
+import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
 
 /**
  * Client workspace chrome: notes rail and agent dock survive navigation.
  * Signed-out users with a local guest (or remembered offline) vault skip Landing.
+ * Keyless builds (no Clerk publishable key) use the accountless path only.
  */
 export function WorkspaceLayoutClient({
   children,
@@ -34,6 +36,14 @@ export function WorkspaceLayoutClient({
       window.removeEventListener("storage", refreshAccountless);
     };
   }, [refreshAccountless]);
+
+  if (!isClerkPublishableKeyConfigured()) {
+    return accountlessLocal ? (
+      <WorkspaceShell>{children}</WorkspaceShell>
+    ) : (
+      <Landing onLocalWorkspaceStarted={refreshAccountless} />
+    );
+  }
 
   return (
     <>

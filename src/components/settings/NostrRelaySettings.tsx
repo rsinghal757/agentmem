@@ -98,6 +98,7 @@ export function NostrRelaySettings() {
     }
     setBusy(true);
     setError(null);
+    setMessage(null);
     try {
       await runClientRelaySyncNow();
       setMessage("Sync cycle completed.");
@@ -170,7 +171,11 @@ export function NostrRelaySettings() {
             Sync now
           </Button>
         </div>
-        {message ? <p className="text-sm text-emerald-600">{message}</p> : null}
+        {message ? (
+          <p className="text-sm text-emerald-600" data-testid="sync-cycle-status">
+            {message}
+          </p>
+        ) : null}
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
       </CardContent>
     </Card>

@@ -15,13 +15,11 @@ import { VaultModeProvider } from "@/components/workspace/VaultModeProvider";
 import { RelaySyncLifecycleHost } from "@/components/workspace/RelaySyncLifecycleHost";
 import { OnboardingHost } from "@/components/onboarding/OnboardingHost";
 import { cn } from "@/lib/utils";
+import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
+import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
+import { KeylessAccountScopeHost } from "@/components/workspace/KeylessAccountScopeHost";
 
-/**
- * Three panes, fixed roles: notes on the left, the document in the middle,
- * the agent docked on the right. The document is always the widest thing on
- * screen — the side panes never grow into it.
- */
-export function WorkspaceShell({ children }: { children: React.ReactNode }) {
+function ClerkSessionRemember() {
   const { userId, isSignedIn } = useAuth();
   useEffect(() => {
     // Only Clerk sessions overwrite the remembered id. Local guests keep theirs
@@ -30,6 +28,17 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       rememberVaultUserId(userId);
     }
   }, [isSignedIn, userId]);
+  return null;
+}
+
+/**
+ * Three panes, fixed roles: notes on the left, the document in the middle,
+ * the agent docked on the right. The document is always the widest thing on
+ * screen — the side panes never grow into it.
+ */
+export function WorkspaceShell({ children }: { children: React.ReactNode }) {
+  const clerkEnabled = isClerkPublishableKeyConfigured();
+  const offlineUserId = readOfflineVaultUserId();
   const [isRailDocked, setIsRailDocked] = useState(true);
   const [isRailOverlayOpen, setIsRailOverlayOpen] = useState(false);
   const [isDockDocked, setIsDockDocked] = useState(true);
@@ -39,10 +48,11 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   return (
     <VaultModeProvider>
+    {clerkEnabled ? <ClerkSessionRemember /> : <KeylessAccountScopeHost />}
     <OnboardingHost />
     <RelaySyncLifecycleHost />
     <ServiceWorkerRegister />
-    <ServiceWorkerCacheLifecycle userId={userId ?? null} />
+    <ServiceWorkerCacheLifecycle userId={offlineUserId} />
     <div className="flex h-full w-full flex-col overflow-hidden bg-background">
       <TopBar
         isRailDocked={isRailDocked}

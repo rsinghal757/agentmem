@@ -47,8 +47,13 @@ if (existsSync(buildManifestPath)) {
       `[build:sw] Extracted ${extraPrecache.length} offline chunk URLs from .next output`,
     );
   } catch (error) {
-    console.error("[build:sw] Failed to extract offline precache URLs:", error);
-    process.exit(1);
+    // prebuild may run before `next build` has written offline.html; allow empty
+    // precache and let the post-build `build:sw` pass fill it in.
+    console.warn(
+      "[build:sw] Could not extract offline precache yet (will retry after next build):",
+      error instanceof Error ? error.message : error,
+    );
+    extraPrecache = [];
   }
 } else {
   console.warn("[build:sw] No .next output — SW_EXTRA_PRECACHE will be empty (run after next build).");

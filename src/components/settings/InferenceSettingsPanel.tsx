@@ -112,9 +112,10 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
     setLoading(true);
     setError(null);
     try {
+      const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
       const [catalogueRes, prefsRes] = await Promise.all([
-        fetch("/api/inference/catalogue"),
-        fetch("/api/settings/inference"),
+        acceptanceFetch("/api/inference/catalogue", undefined, userId),
+        acceptanceFetch("/api/settings/inference", undefined, userId),
       ]);
 
       if (!catalogueRes.ok || !prefsRes.ok) {
@@ -202,17 +203,22 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
     setError(null);
     setSuccess(null);
     try {
-      const res = await fetch("/api/settings/inference", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          providerId,
-          modelId,
-          consent: showConsentCheckbox ? consentChecked : undefined,
-          localVaultMode: vaultMode === "local",
-          byokMode: false,
-        }),
-      });
+      const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
+      const res = await acceptanceFetch(
+        "/api/settings/inference",
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            providerId,
+            modelId,
+            consent: showConsentCheckbox ? consentChecked : undefined,
+            localVaultMode: vaultMode === "local",
+            byokMode: false,
+          }),
+        },
+        userId,
+      );
       const data = (await res.json()) as { message?: string; error?: string };
       if (!res.ok) {
         throw new Error(data.message || data.error || "Save failed");
@@ -268,17 +274,22 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
       }
 
       const consentProviderId = providerIdForByok;
-      const res = await fetch("/api/settings/inference", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          providerId: consentProviderId,
-          modelId: model,
-          consent: showConsentCheckbox ? consentChecked : true,
-          localVaultMode: vaultMode === "local",
-          byokMode: true,
-        }),
-      });
+      const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
+      const res = await acceptanceFetch(
+        "/api/settings/inference",
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            providerId: consentProviderId,
+            modelId: model,
+            consent: showConsentCheckbox ? consentChecked : true,
+            localVaultMode: vaultMode === "local",
+            byokMode: true,
+          }),
+        },
+        userId,
+      );
       const data = (await res.json()) as SavedPreferences & {
         message?: string;
         error?: string;
