@@ -8,6 +8,12 @@ import {
 import { vaultSearch } from "./search";
 import { normalizeVaultPath } from "./paths";
 import { VaultServerEncryptedNoteError } from "./server/vault-encryption-errors";
+import { VaultRevisionConflictError } from "./errors";
+import {
+  deleteNoteWithExpectedRevision,
+  writeNoteWithExpectedRevision,
+} from "./expected-revision-mutation";
+import { isRevisionCapableStorage } from "./note-revision-engine";
 import {
   vaultDeleteInputSchema,
   vaultLinkInputSchema,
@@ -22,6 +28,23 @@ import {
 } from "./vault-tool-names";
 import type { VaultToolExecutorContext } from "./vault-tool-context";
 import { isVaultNoteContentMissing } from "./retrieval/vault-note-content";
+
+function conflictToolResult(
+  error: VaultRevisionConflictError,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    success: false as const,
+    conflict: true as const,
+    error: error.message,
+    path: error.path,
+    expectedRevisionId: error.expectedRevisionId,
+    actualRevisionId: error.actualRevisionId,
+    orphanRevisionId: error.preservation.orphanRevisionId,
+    conflictPath: error.preservation.conflictPath,
+    ...extra,
+  };
+}
 
 export type VaultToolOutput = Awaited<ReturnType<typeof executeVaultTool>>;
 
@@ -91,12 +114,17 @@ export async function executeVaultRead(
     }
     const metadata = parseFrontmatter(content);
     const wikilinks = extractWikilinks(content);
+    const head = isRevisionCapableStorage(storage)
+      ? await storage.getNoteHead(userId, normalizedPath)
+      : null;
     return {
       found: true as const,
       content,
       metadata,
       wikilinks,
       path: normalizedPath,
+      noteId: head?.noteId ?? null,
+      currentRevisionId: head?.currentRevisionId ?? null,
     };
   } catch (error) {
     if (error instanceof VaultServerEncryptedNoteError) {
@@ -113,14 +141,32 @@ export async function executeVaultRead(
 export async function executeVaultWrite(
   userId: string,
   storage: VaultStorage,
-  input: { path: string; content: string; reason: string },
+  input: {
+    path: string;
+    content: string;
+    reason: string;
+    expectedRevisionId?: string | null;
+  },
 ) {
   const normalizedPath = normalizeVaultPath(input.path);
   try {
-    await storage.write(userId, normalizedPath, input.content);
+    if (input.expectedRevisionId !== undefined) {
+      await writeNoteWithExpectedRevision(
+        storage,
+        userId,
+        normalizedPath,
+        input.content,
+        input.expectedRevisionId,
+      );
+    } else {
+      await storage.write(userId, normalizedPath, input.content);
+    }
     const metadata = parseFrontmatter(input.content);
     const wikilinks = extractWikilinks(input.content);
     const words = countWords(input.content);
+    const headAfter = isRevisionCapableStorage(storage)
+      ? await storage.getNoteHead(userId, normalizedPath)
+      : null;
 
     return {
       success: true,
@@ -131,8 +177,16 @@ export async function executeVaultWrite(
       type: metadata?.type,
       wikilinkCount: wikilinks.length,
       wordCount: words,
+      currentRevisionId: headAfter?.currentRevisionId ?? null,
+      noteId: headAfter?.noteId ?? null,
     };
   } catch (error) {
+    if (error instanceof VaultRevisionConflictError) {
+      return conflictToolResult(error, {
+        reason: input.reason,
+        persisted: false,
+      });
+    }
     return {
       success: false,
       path: normalizedPath,
@@ -174,7 +228,12 @@ export async function executeVaultList(
 export async function executeVaultLink(
   userId: string,
   storage: VaultStorage,
-  input: { fromPath: string; toPath: string; context: string },
+  input: {
+    fromPath: string;
+    toPath: string;
+    context: string;
+    expectedRevisionId?: string | null;
+  },
 ) {
   const normalizedFromPath = normalizeVaultPath(input.fromPath);
   const normalizedToPath = normalizeVaultPath(input.toPath);
@@ -194,7 +253,18 @@ export async function executeVaultLink(
       targetName,
       input.context,
     );
-    await storage.write(userId, normalizedFromPath, updatedContent);
+
+    if (input.expectedRevisionId !== undefined) {
+      await writeNoteWithExpectedRevision(
+        storage,
+        userId,
+        normalizedFromPath,
+        updatedContent,
+        input.expectedRevisionId,
+      );
+    } else {
+      await storage.write(userId, normalizedFromPath, updatedContent);
+    }
 
     return {
       success: true,
@@ -203,6 +273,12 @@ export async function executeVaultLink(
       context: input.context,
     };
   } catch (error) {
+    if (error instanceof VaultRevisionConflictError) {
+      return conflictToolResult(error, {
+        fromPath: normalizedFromPath,
+        toPath: normalizedToPath,
+      });
+    }
     if (error instanceof VaultServerEncryptedNoteError) {
       return { success: false, error: error.message };
     }
@@ -216,13 +292,34 @@ export async function executeVaultLink(
 export async function executeVaultDelete(
   userId: string,
   storage: VaultStorage,
-  input: { path: string; reason: string },
+  input: {
+    path: string;
+    reason: string;
+    expectedRevisionId?: string | null;
+  },
 ) {
   const normalizedPath = normalizeVaultPath(input.path);
   const exists = await storage.exists(userId, normalizedPath);
   if (!exists) {
     return { success: false, error: `Note not found: ${normalizedPath}` };
   }
-  await storage.delete(userId, normalizedPath);
-  return { success: true, path: normalizedPath, reason: input.reason };
+
+  try {
+    if (input.expectedRevisionId !== undefined) {
+      await deleteNoteWithExpectedRevision(
+        storage,
+        userId,
+        normalizedPath,
+        input.expectedRevisionId,
+      );
+    } else {
+      await storage.delete(userId, normalizedPath);
+    }
+    return { success: true, path: normalizedPath, reason: input.reason };
+  } catch (error) {
+    if (error instanceof VaultRevisionConflictError) {
+      return conflictToolResult(error, { reason: input.reason });
+    }
+    throw error;
+  }
 }

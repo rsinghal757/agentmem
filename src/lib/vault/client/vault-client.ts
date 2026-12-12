@@ -24,7 +24,12 @@ import {
   type HostedRecentNoteWire,
 } from "./hosted-recent-notes";
 import { HostedCasVaultStorage } from "./hosted-cas-vault-storage";
-import { VaultFileNotFoundError } from "@/lib/vault/errors";
+import {
+  VaultFileNotFoundError,
+  VaultRevisionConflictError,
+} from "@/lib/vault/errors";
+import { writeNoteWithExpectedRevision } from "@/lib/vault/expected-revision-mutation";
+import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
 
 export type VaultFileListResponse = { files: string[]; count: number };
@@ -34,6 +39,12 @@ export type VaultFileReadResponse = {
   frontmatter: ReturnType<typeof parseFrontmatter>;
   wikilinks: string[];
   wordCount: number;
+  noteId?: string | null;
+  currentRevisionId?: string | null;
+};
+export type VaultWriteOptions = {
+  /** When set (including null for creates), reject stale concurrent writes. */
+  expectedRevisionId?: string | null;
 };
 export type VaultWriteResponse = {
   success: true;
@@ -101,6 +112,8 @@ async function hostedRead(
     frontmatter: parseFrontmatter(content),
     wikilinks: extractWikilinks(content),
     wordCount: countWords(content),
+    noteId: payload.noteId ?? null,
+    currentRevisionId: payload.currentRevisionId ?? null,
   };
 }
 
@@ -114,12 +127,17 @@ async function localRead(
   if (isVaultNoteContentMissing(content)) {
     throw new VaultFileNotFoundError(normalizedPath);
   }
+  const head = isRevisionCapableStorage(storage)
+    ? await storage.getNoteHead(userId, normalizedPath)
+    : null;
   return {
     path: normalizedPath,
     content,
     frontmatter: parseFrontmatter(content),
     wikilinks: extractWikilinks(content),
     wordCount: countWords(content),
+    noteId: head?.noteId ?? null,
+    currentRevisionId: head?.currentRevisionId ?? null,
   };
 }
 
@@ -152,8 +170,10 @@ export async function vaultClientWriteFile(
   userId: string,
   path: string,
   content: string,
+  options?: VaultWriteOptions,
 ): Promise<VaultWriteResponse> {
   const normalizedPath = normalizeVaultPath(path);
+  const expectedRevisionId = options?.expectedRevisionId;
   if (mode === "hosted") {
     const session = getVaultKeySession();
     let outbound = content;
@@ -173,11 +193,34 @@ export async function vaultClientWriteFile(
     const response = await fetch("/api/vault/files", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: normalizedPath, content: outbound }),
+      body: JSON.stringify({
+        path: normalizedPath,
+        content: outbound,
+        ...(expectedRevisionId !== undefined
+          ? { expectedRevisionId }
+          : {}),
+      }),
     });
     if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error((data as { error?: string }).error || "Failed to write vault file");
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        expectedRevisionId?: string | null;
+        actualRevisionId?: string | null;
+        orphanRevisionId?: string;
+        conflictPath?: string;
+      };
+      if (response.status === 409) {
+        throw new VaultRevisionConflictError(
+          normalizedPath,
+          data.expectedRevisionId ?? expectedRevisionId ?? null,
+          data.actualRevisionId ?? null,
+          {
+            orphanRevisionId: data.orphanRevisionId,
+            conflictPath: data.conflictPath,
+          },
+        );
+      }
+      throw new Error(data.error || "Failed to write vault file");
     }
     const result = (await response.json()) as VaultWriteResponse;
     if (
@@ -200,8 +243,28 @@ export async function vaultClientWriteFile(
     }
     return result;
   }
-  await getClientVaultStorage().write(userId, normalizedPath, content);
-  return { success: true, path: normalizedPath };
+
+  const storage = getClientVaultStorage();
+  if (expectedRevisionId !== undefined) {
+    await writeNoteWithExpectedRevision(
+      storage,
+      userId,
+      normalizedPath,
+      content,
+      expectedRevisionId,
+    );
+  } else {
+    await storage.write(userId, normalizedPath, content);
+  }
+  const head = isRevisionCapableStorage(storage)
+    ? await storage.getNoteHead(userId, normalizedPath)
+    : null;
+  return {
+    success: true,
+    path: normalizedPath,
+    currentRevisionId: head?.currentRevisionId ?? null,
+    noteId: head?.noteId ?? null,
+  };
 }
 
 export async function vaultClientDeleteFile(

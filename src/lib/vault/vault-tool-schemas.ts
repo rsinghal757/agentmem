@@ -10,6 +10,13 @@ export const vaultWriteInputSchema = z.object({
     .string()
     .describe("Full markdown content including YAML frontmatter"),
   reason: z.string().describe("Why this note is being created/updated"),
+  expectedRevisionId: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "Revision id from vault_read (null when creating). Rejects stale concurrent writes.",
+    ),
 });
 
 export const vaultSearchInputSchema = z.object({
@@ -36,11 +43,25 @@ export const vaultLinkInputSchema = z.object({
   fromPath: z.string().describe("Source note path"),
   toPath: z.string().describe("Target note path"),
   context: z.string().describe("Sentence describing the relationship"),
+  expectedRevisionId: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "Revision id of fromPath from vault_read. Rejects stale concurrent link edits.",
+    ),
 });
 
 export const vaultDeleteInputSchema = z.object({
   path: z.string().describe("Path of the note to delete"),
   reason: z.string().describe("Why this note is being deleted"),
+  expectedRevisionId: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "Revision id from vault_read. Rejects stale concurrent deletes.",
+    ),
 });
 
 export type VaultReadInput = z.infer<typeof vaultReadInputSchema>;

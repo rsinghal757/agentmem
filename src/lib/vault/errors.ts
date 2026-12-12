@@ -46,3 +46,29 @@ export class VaultFileNotFoundError extends Error {
     this.name = "VaultFileNotFoundError";
   }
 }
+
+/**
+ * Thrown when a mutation's expectedRevisionId does not match the live head.
+ * Divergent content is preserved (orphan branch and/or conflict sibling path)
+ * before this error is raised — never silent data loss.
+ */
+export class VaultRevisionConflictError extends Error {
+  constructor(
+    public readonly path: string,
+    public readonly expectedRevisionId: string | null,
+    public readonly actualRevisionId: string | null,
+    public readonly preservation: {
+      orphanRevisionId?: string;
+      conflictPath?: string;
+    } = {},
+  ) {
+    const preserved =
+      preservation.orphanRevisionId || preservation.conflictPath
+        ? ` preserved=${preservation.orphanRevisionId ?? preservation.conflictPath}`
+        : "";
+    super(
+      `vault_revision_conflict path="${path}" expected=${expectedRevisionId ?? "null"} actual=${actualRevisionId ?? "null"}${preserved}`,
+    );
+    this.name = "VaultRevisionConflictError";
+  }
+}

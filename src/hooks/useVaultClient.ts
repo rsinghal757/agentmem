@@ -7,6 +7,7 @@ import {
   vaultClientListFiles,
   vaultClientReadFile,
   vaultClientWriteFile,
+  type VaultWriteOptions,
 } from "@/lib/vault/client/vault-client";
 
 /** Bound vault CRUD helpers for the active persistence mode. */
@@ -29,8 +30,8 @@ export function useVaultClient() {
         vaultClientListFiles(mode, requireUserId(), directory, recursive),
       readFile: (path: string) =>
         vaultClientReadFile(mode, requireUserId(), path),
-      writeFile: (path: string, content: string) =>
-        vaultClientWriteFile(mode, requireUserId(), path, content),
+      writeFile: (path: string, content: string, options?: VaultWriteOptions) =>
+        vaultClientWriteFile(mode, requireUserId(), path, content, options),
       deleteFile: (path: string) =>
         vaultClientDeleteFile(mode, requireUserId(), path),
     };
