@@ -39,16 +39,25 @@ export type AccountScopeHostSyncDeps = {
   getInnerStorage: () => VaultStorage;
   getClientStorage: () => VaultStorage;
   ensureRelaySyncLifecycle?: () => void;
+  /**
+   * When true (or becomes true after an await), abort without committing scope,
+   * remembering a user id, or mutating the consent gate. Used by AccountScopeHost
+   * so an in-flight adoption for account A cannot overwrite account B after a
+   * Clerk switch tears down the previous effect.
+   */
+  isCancelled?: () => boolean;
 };
 
 /**
  * Run one account-scope reconciliation pass.
  * Returns the effective user id that should be (or already is) bound, or null.
+ * Returns null without committing when `isCancelled()` is true after an await.
  */
 export async function syncAccountScopeFromAuth(
   deps: AccountScopeHostSyncDeps,
 ): Promise<string | null> {
   if (!deps.isLoaded) return null;
+  const cancelled = () => deps.isCancelled?.() === true;
 
   const signedIn = deps.isSignedIn === true;
   const userId = deps.userId ?? null;
@@ -60,6 +69,7 @@ export async function syncAccountScopeFromAuth(
   });
 
   if (explicitSignOut) {
+    if (cancelled()) return null;
     clearEncryptedGuestAdoptionGate();
     const leaving = remembered ?? getActiveAccountUserId();
     await clearAccountScope({ previousUserId: leaving, reason: "sign_out" });
@@ -69,6 +79,7 @@ export async function syncAccountScopeFromAuth(
   const effectiveUserId = (signedIn && userId ? userId : null) ?? remembered;
   if (!effectiveUserId) {
     if (getActiveAccountUserId()) {
+      if (cancelled()) return null;
       await clearAccountScope({ reason: "sign_out" });
     }
     return null;
@@ -86,6 +97,7 @@ export async function syncAccountScopeFromAuth(
         guestUserId: remembered,
         storage: deps.getInnerStorage(),
       });
+    if (cancelled()) return null;
 
     if (needsEncryptedConsent) {
       const pending = getPendingEncryptedGuestAdoption();
@@ -94,6 +106,7 @@ export async function syncAccountScopeFromAuth(
         pending.guestUserId !== remembered ||
         pending.clerkUserId !== userId
       ) {
+        if (cancelled()) return null;
         beginEncryptedGuestAdoptionPrompt({
           guestUserId: remembered,
           clerkUserId: userId,
@@ -104,11 +117,16 @@ export async function syncAccountScopeFromAuth(
       if (!decision) {
         // Stay on guest scope until the user consents or skips.
         if (getActiveAccountUserId() !== remembered) {
+          if (cancelled()) return null;
           await bindAccountScope({
             userId: remembered,
             rememberedUserId: remembered,
           });
-          deps.ensureRelaySyncLifecycle?.();
+          if (!cancelled()) {
+            deps.ensureRelaySyncLifecycle?.();
+          }
+        } else if (cancelled()) {
+          return null;
         }
         return remembered;
       }
@@ -116,6 +134,7 @@ export async function syncAccountScopeFromAuth(
       if (decision === "adopt_encrypted") {
         const passphrase = peekEncryptedGuestAdoptionPassphrase();
         if (!passphrase) {
+          if (cancelled()) return null;
           beginEncryptedGuestAdoptionPrompt({
             guestUserId: remembered,
             clerkUserId: userId,
@@ -130,7 +149,9 @@ export async function syncAccountScopeFromAuth(
             guestPassphrase: passphrase,
             storage: deps.getClientStorage(),
           });
+          if (cancelled()) return null;
         } catch {
+          if (cancelled()) return null;
           // Abort without switching — keep guest bound and re-prompt.
           clearEncryptedGuestAdoptionGate();
           beginEncryptedGuestAdoptionPrompt({
@@ -147,6 +168,7 @@ export async function syncAccountScopeFromAuth(
         }
       }
 
+      if (cancelled()) return null;
       // decision handled (adopt success or skip): commit clerk remembered id
       // BEFORE clearing the gate so subscriber re-entry does not see the stale
       // guest id and re-prompt / re-bind guest.
@@ -159,11 +181,15 @@ export async function syncAccountScopeFromAuth(
           clerkUserId: userId,
           storage: deps.getInnerStorage(),
         });
+        if (cancelled()) return null;
       } catch {
         // Plaintext adoption is best-effort; guest rows remain under guest id.
+        if (cancelled()) return null;
       }
     }
   }
+
+  if (cancelled()) return null;
 
   if (signedIn && userId) {
     rememberVaultUserId(userId);
@@ -179,6 +205,8 @@ export async function syncAccountScopeFromAuth(
         ? "account_switch"
         : "account_switch",
   });
-  deps.ensureRelaySyncLifecycle?.();
+  if (!cancelled()) {
+    deps.ensureRelaySyncLifecycle?.();
+  }
   return bindTarget;
 }

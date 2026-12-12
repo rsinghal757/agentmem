@@ -208,4 +208,42 @@ describe("pullRevisionEventsFromRelay pagination boundaries", () => {
     }
     expect(pull.events.length).toBeLessThan(20);
   });
+
+  test("uncapped relay: 2 same-second events complete on initial pull", async () => {
+    const rows = [
+      { createdAt: 5_000, path: "same-a.md" },
+      { createdAt: 5_000, path: "same-b.md" },
+    ];
+    const events = await seedEvents({ signer, pubkey, vaultId, rows });
+    const publisher = cappedPublisher(events, Number.POSITIVE_INFINITY);
+    const pull = await pullRevisionEventsFromRelay(
+      publisher,
+      relayUrl,
+      { authors: [pubkey], vaultId },
+      { pageSize: 200 },
+    );
+    expect(pull.status).toBe("complete");
+    expect(pull.events).toHaveLength(2);
+  });
+
+  test("uncapped relay: 2 same-second events complete on incremental since pull", async () => {
+    const rows = [
+      { createdAt: 1_000, path: "old.md" },
+      { createdAt: 5_000, path: "same-a.md" },
+      { createdAt: 5_000, path: "same-b.md" },
+    ];
+    const events = await seedEvents({ signer, pubkey, vaultId, rows });
+    const publisher = cappedPublisher(events, Number.POSITIVE_INFINITY);
+    const pull = await pullRevisionEventsFromRelay(
+      publisher,
+      relayUrl,
+      { authors: [pubkey], vaultId, since: 4_999 },
+      { pageSize: 200 },
+    );
+    expect(pull.status).toBe("complete");
+    expect(pull.events).toHaveLength(2);
+    expect(
+      pull.events.every((event) => event.created_at === 5_000),
+    ).toBe(true);
+  });
 });

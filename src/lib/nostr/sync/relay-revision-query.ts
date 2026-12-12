@@ -51,12 +51,6 @@ function countCollectedAtTimestamp(events: Event[], createdAt: number): number {
   return count;
 }
 
-function countAtOldestTimestamp(events: Event[]): number {
-  if (events.length === 0) return 0;
-  const oldest = events[events.length - 1]!.created_at;
-  return countCollectedAtTimestamp(events, oldest);
-}
-
 type FilterParams = RelayRevisionQueryFilter & {
   relayUrl: string;
   limit: number;
@@ -133,13 +127,16 @@ async function finishDrainOrOverflow(
   // the largest page we observed still returns exactly that page size. More
   // same-`created_at` events may exist — never treat as exhausted, and never
   // step `until` to createdAt-1 (that would skip unseen ties).
+  //
+  // Do NOT treat "probe.count === observedMaxPageSize && atTimestamp > 1" alone
+  // as a hard cap: ordinary uncapped relays with 2+ same-second events look
+  // identical (probe returns the true cardinality). Require a real truncation
+  // signal (NOTICE / truncated flag / consecutive silent-cap pages).
   const probeHitHardCap =
     probe.count < probeRequested &&
     observedMaxPageSize > 0 &&
     probe.count === observedMaxPageSize &&
-    (seenTruncatedPage ||
-      probe.truncated === true ||
-      atTimestamp > 1);
+    (seenTruncatedPage || probe.truncated === true);
 
   if (probeHitHardCap) {
     return { kind: "overflow", error: PAGINATION_RELAY_HARD_CAP };
@@ -207,20 +204,14 @@ export async function pullRevisionEventsFromRelay(
 
       const pageSingleTimestamp =
         sorted[0]!.created_at === sorted[sorted.length - 1]!.created_at;
-      const oldestTieCount = countAtOldestTimestamp(sorted);
 
-      // Infer truncation / silent hard-cap without relying solely on a test double:
-      // (a) adapter flagged truncated (NOTICE / explicit cap)
-      // (b) non-empty page shorter than requested limit where every event shares
-      //     created_at (or oldest timestamp has a tie) — cannot prove exhaustion
-      // (c) consecutive non-empty pages return the exact same short length (fixed C)
-      if (
-        sorted.length > 0 &&
-        sorted.length < limit &&
-        ((pageSingleTimestamp && sorted.length > 1) || oldestTieCount > 1)
-      ) {
-        seenTruncatedPage = true;
-      }
+      // Infer silent hard-cap without relying solely on a test double:
+      // (a) adapter flagged truncated (NOTICE / explicit cap) — handled above
+      // (b) consecutive advancing pages return the exact same short length C
+      //     (fixed silent REQ cap below the client pageSize)
+      // Do NOT mark truncation from a single short same-timestamp page: ordinary
+      // uncapped relays with 2+ same-second events look identical and must still
+      // complete (probeHitHardCap requires a real truncation signal).
       // Fixed silent cap C: two consecutive pages that each advance the drain
       // with the exact same short length. Do NOT treat an inclusive `until`
       // re-fetch of already-seen events (newInPage === 0) as a cap signal.
@@ -229,7 +220,7 @@ export async function pullRevisionEventsFromRelay(
         newInPage > 0 &&
         sorted.length === previousNonEmptyPageLength &&
         sorted.length < limit &&
-        sorted.length > 0
+        sorted.length >= 2
       ) {
         seenTruncatedPage = true;
       }

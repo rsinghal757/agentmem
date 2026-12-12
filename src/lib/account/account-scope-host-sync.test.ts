@@ -33,6 +33,7 @@ import {
 } from "@/lib/crypto/vault-session";
 import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
 import {
+  readOfflineVaultUserId,
   rememberVaultUserId,
   setOfflineVaultUserStorageForTests,
 } from "@/lib/vault/client/offline-vault-user";
@@ -189,5 +190,92 @@ describe("AccountScopeHost consent gate transitions", () => {
     expect(again).toBe(clerkId);
     expect(getPendingEncryptedGuestAdoption()).toBeNull();
     expect(getActiveAccountUserId()).toBe(clerkId);
+  });
+});
+
+describe("AccountScopeHost cancellation during in-flight sync", () => {
+  const guestId = "local-guest:scope-host-cancel";
+  const accountA = "user_clerk_scope_host_a";
+  const accountB = "user_clerk_scope_host_b";
+  let ls: ReturnType<typeof memoryStorage>;
+  let inner: ReturnType<typeof createTestIndexedDbVaultStorage>;
+
+  beforeEach(async () => {
+    await resetAccountScopeForTests();
+    resetEncryptedGuestAdoptionGateForTests();
+    ls = memoryStorage();
+    setAccountScopeStorageForTests(ls);
+    setOfflineVaultUserStorageForTests(ls);
+    Object.defineProperty(globalThis, "localStorage", {
+      value: ls,
+      configurable: true,
+      writable: true,
+    });
+    inner = createTestIndexedDbVaultStorage(indexedDB);
+    await inner.clear();
+    resetVaultKeySessionForTests(null);
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    rememberVaultUserId(guestId);
+    await inner.write(guestId, "notes/hello.md", "guest-note");
+  });
+
+  afterEach(async () => {
+    resetVaultKeySessionForTests(null);
+    resetEncryptedGuestAdoptionGateForTests();
+    await resetAccountScopeForTests();
+    setAccountScopeStorageForTests(null);
+    setOfflineVaultUserStorageForTests(null);
+  });
+
+  test("cancelled mid-flight sync for A does not overwrite account B", async () => {
+    let releaseList!: () => void;
+    const listBarrier = new Promise<void>((resolve) => {
+      releaseList = resolve;
+    });
+    let listStarted = false;
+    const hangingStorage = {
+      list: async (userId: string, directory: string, recursive: boolean) => {
+        listStarted = true;
+        await listBarrier;
+        return inner.list(userId, directory, recursive);
+      },
+      read: (userId: string, path: string) => inner.read(userId, path),
+      write: (userId: string, path: string, content: string) =>
+        inner.write(userId, path, content),
+      delete: (userId: string, path: string) => inner.delete(userId, path),
+      exists: (userId: string, path: string) => inner.exists(userId, path),
+    };
+
+    let cancelled = false;
+    const syncA = syncAccountScopeFromAuth({
+      isLoaded: true,
+      isSignedIn: true,
+      userId: accountA,
+      getInnerStorage: () => hangingStorage,
+      getClientStorage: () => hangingStorage,
+      isCancelled: () => cancelled,
+    });
+
+    for (let i = 0; i < 50 && !listStarted; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(listStarted).toBe(true);
+
+    // Simulate Clerk switch: tear down A's effect and bind B.
+    cancelled = true;
+    rememberVaultUserId(accountB);
+    await bindAccountScope({
+      userId: accountB,
+      rememberedUserId: accountB,
+      reason: "account_switch",
+    });
+
+    releaseList();
+    const result = await syncA;
+
+    expect(result).toBeNull();
+    expect(getActiveAccountUserId()).toBe(accountB);
+    expect(readOfflineVaultUserId()).toBe(accountB);
   });
 });

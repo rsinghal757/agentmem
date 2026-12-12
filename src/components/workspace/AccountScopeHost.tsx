@@ -38,6 +38,7 @@ export function AccountScopeHost() {
         getInnerStorage: () => getInnerClientVaultStorage(),
         getClientStorage: () => getClientVaultStorage(),
         ensureRelaySyncLifecycle: () => ensureClientRelaySyncLifecycle(),
+        isCancelled: () => cancelled,
       });
     };
 

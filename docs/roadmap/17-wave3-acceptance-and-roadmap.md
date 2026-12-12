@@ -51,7 +51,7 @@
 
 ### Accountless `local-guest:` header trust boundary
 
-In accountless mode (no Clerk keys), any anonymous client can supply an `x-agentmem-accountless-user-id: local-guest:…` header. That id is **not** a cryptographic identity — it is a client-claimed storage partition key.
+In accountless mode (no Clerk keys), any anonymous client can supply an `x-agentmem-local-user-id: local-guest:…` header. That id is **not** a cryptographic identity — it is a client-claimed storage partition key.
 
 Operators of **public** accountless deployments should:
 
