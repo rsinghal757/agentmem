@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   serial,
@@ -14,7 +15,7 @@ export const vaultNotes = pgTable(
   {
     id: serial("id").primaryKey(),
     userId: text("user_id").notNull(),
-    noteId: text("note_id").notNull(),
+    noteId: text("note_id").notNull().default(sql`gen_random_uuid()::text`),
     currentRevisionId: text("current_revision_id"),
     path: text("path").notNull(),
     content: text("content").notNull(),

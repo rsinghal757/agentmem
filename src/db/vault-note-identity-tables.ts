@@ -24,6 +24,12 @@ export async function ensureVaultNoteIdentityAndRevisionsTables(
     WHERE note_id IS NULL;
   `);
 
+  // Expand-and-contract: main-branch writers omit note_id; DEFAULT keeps inserts valid.
+  await database.execute(sql`
+    ALTER TABLE vault_notes
+    ALTER COLUMN note_id SET DEFAULT gen_random_uuid()::text;
+  `);
+
   await database.execute(sql`
     DO $$
     BEGIN
