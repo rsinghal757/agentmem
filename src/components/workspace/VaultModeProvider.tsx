@@ -25,9 +25,9 @@ import { ensureVaultLockPurgeRegistered } from "@/lib/vault/client/register-vaul
 import { getActiveAccountUserId, subscribeActiveAccountUserId } from "@/lib/account/account-scope";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
 import { LOCAL_GUEST_WORKSPACE_CHANGED_EVENT } from "@/lib/account/local-guest-identity";
+import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
 
 ensureVaultLockPurgeRegistered();
-
 
 async function resolveEditGuardBeforeVaultChange(): Promise<boolean> {
   const guard = getVaultEditGuard();
@@ -53,11 +53,7 @@ async function resolveEditGuardBeforeVaultChange(): Promise<boolean> {
   return true;
 }
 
-export function VaultModeProvider({ children }: { children: ReactNode }) {
-  const { userId: clerkUserId, isSignedIn } = useAuth();
-  const [mode, setModeState] = useState<VaultPersistenceMode>(() =>
-    readVaultPersistenceMode(),
-  );
+function useScopedUserIdState() {
   const [scopedUserId, setScopedUserId] = useState<string | null>(
     () => getActiveAccountUserId() ?? readOfflineVaultUserId(),
   );
@@ -73,6 +69,67 @@ export function VaultModeProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  return scopedUserId;
+}
+
+function KeylessVaultModeProvider({ children }: { children: ReactNode }) {
+  const [mode, setModeState] = useState<VaultPersistenceMode>(() =>
+    readVaultPersistenceMode(),
+  );
+  const scopedUserId = useScopedUserIdState();
+  const effectiveUserId = scopedUserId;
+
+  const setMode = useCallback(async (next: VaultPersistenceMode) => {
+    if (!isLocalVaultFeatureEnabled()) {
+      setModeState("hosted");
+      return;
+    }
+    if (next === mode) {
+      return;
+    }
+    if (next === "hosted") {
+      window.alert("Sign in to use the hosted vault. Your local notes stay on this device.");
+      return;
+    }
+    if (isAgentChatStreamActive()) {
+      window.alert(
+        "Wait for the agent to finish its current response before switching vault mode.",
+      );
+      return;
+    }
+    const canSwitch = await resolveEditGuardBeforeVaultChange();
+    if (!canSwitch) {
+      return;
+    }
+    writeVaultPersistenceMode(next);
+    setModeState(next);
+  }, [mode]);
+
+  const lockEpoch = useVaultLockEpoch();
+  const vaultCacheKey = `${mode}:${effectiveUserId ?? "signed-out"}:lk${lockEpoch}`;
+
+  const value = useMemo<VaultModeContextValue>(
+    () => ({
+      mode,
+      setMode,
+      userId: effectiveUserId,
+      vaultCacheKey,
+      vaultLockEpoch: lockEpoch,
+    }),
+    [mode, setMode, effectiveUserId, vaultCacheKey, lockEpoch],
+  );
+
+  return (
+    <VaultModeContext.Provider value={value}>{children}</VaultModeContext.Provider>
+  );
+}
+
+function ClerkBackedVaultModeProvider({ children }: { children: ReactNode }) {
+  const { userId: clerkUserId, isSignedIn } = useAuth();
+  const [mode, setModeState] = useState<VaultPersistenceMode>(() =>
+    readVaultPersistenceMode(),
+  );
+  const scopedUserId = useScopedUserIdState();
   const effectiveUserId = clerkUserId ?? scopedUserId;
 
   const setMode = useCallback(async (next: VaultPersistenceMode) => {
@@ -83,7 +140,6 @@ export function VaultModeProvider({ children }: { children: ReactNode }) {
     if (next === mode) {
       return;
     }
-    // Accountless guests cannot use hosted persistence without signing in.
     if (next === "hosted" && isSignedIn !== true) {
       window.alert("Sign in to use the hosted vault. Your local notes stay on this device.");
       return;
@@ -119,6 +175,13 @@ export function VaultModeProvider({ children }: { children: ReactNode }) {
   return (
     <VaultModeContext.Provider value={value}>{children}</VaultModeContext.Provider>
   );
+}
+
+export function VaultModeProvider({ children }: { children: ReactNode }) {
+  if (!isClerkPublishableKeyConfigured()) {
+    return <KeylessVaultModeProvider>{children}</KeylessVaultModeProvider>;
+  }
+  return <ClerkBackedVaultModeProvider>{children}</ClerkBackedVaultModeProvider>;
 }
 
 export { useVaultMode } from "@/lib/vault/client/vault-mode-context";

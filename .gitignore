@@ -49,5 +49,11 @@ next-env.d.ts
 # vault local dev
 .vault/
 
+# Wave 3 acceptance E2E artifacts (logs, downloads, traces)
+/artifacts/
+/test-results/
+/playwright-report/
+/e2e/test-results/
+
 # clerk configuration (can include secrets)
 /.clerk/

@@ -2,11 +2,13 @@
 
 Persistent status for 0xMem evolution. Update at end of each work session.
 
-**Last updated**: 2026-12-11 (PR 11 #73 merged; PR 16 onboarding & MVP polish on branch)
+**Last updated**: 2026-12-12 (Wave 3 final acceptance & roadmap honesty)
 
 **Canonical spec:** [`00-master-plan.md`](./00-master-plan.md).
 
 **Codebase implementation plan:** [`00b-implementation-plan.md`](./00b-implementation-plan.md).
+
+**Wave 3 acceptance:** [`17-wave3-acceptance-and-roadmap.md`](./17-wave3-acceptance-and-roadmap.md).
 
 ## Phase summary
 
@@ -19,45 +21,42 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 | 4 Chutes inference | **Done** | PR 12 on `dev` |
 | 5 Local agent | **Done** | PR 13–14, PR 15 retrieval |
 | 6 Product & migration | **Done** | PR 16 — onboarding, migration wizard, settings UX |
+| Wave 1–3 P0/P1/P2 + verification | **Done on `dev`** | Through `1ac4bb5` |
+| Wave 3 final acceptance E2E | **Verified** | 15/15 two-profile multi-relay |
 
-**All 16 / 16 roadmap PRs implemented on `dev` after PR 16 merge.**
+## Honesty legend
 
-## Baseline (2026-12-11, PR 16 branch)
+| Label | Meaning |
+|-------|---------|
+| **Implemented** | Code landed on `dev` (or this acceptance PR) |
+| **Verified** | Exercised by named automated suites / the 15-step E2E |
+| **Outstanding** | Not claimed — e.g. `main` cut, production deploy, live Clerk/Stripe/public relays |
+
+## Baseline (2026-12-12, Wave 3 acceptance branch)
 
 | Command | Result |
 |---------|--------|
-| `bun run typecheck` | See PR 16 CI |
-| `bun run lint` | See PR 16 CI |
-| `CI=true bun test` | See PR 16 CI |
-| `bun run build` | See PR 16 CI |
-| `bunx drizzle-kit check` | See PR 16 CI |
+| `bun install --frozen-lockfile` | Pass |
+| Fresh-DB + rollback/re-upgrade migrations | Pass (local Postgres) |
+| `bun run typecheck` | Pass |
+| `bun run lint` | Pass |
+| `CI=true bun test` | Pass — 1035 tests |
+| `bun run build` | Pass |
+| `bun run test:e2e:acceptance` | Pass — **15 / 15** steps |
 
-**Migrations on `dev`:** through `0010_user_nostr_relay_settings`. IndexedDB **v9** (`sync_cursors`).
+**Migrations on `dev`:** through `0011_note_id_default` (additive chain). IndexedDB sync cursors + agent audit v2.
 
-## Merged PRs (recent)
+## Wave 3 acceptance PR (this branch)
 
-| PR | Branch | Title |
-|----|--------|-------|
-| #73 | `dev` | 0xMem PR 11: Conflict resolution & recovery |
-| #72 | `dev` | 0xMem PR 10: Multi-device synchronisation |
-| (pending) | `cursor/pr-16-onboarding-migration-mvp-a134` | 0xMem PR 16: Onboarding, migration & MVP polish |
+- Doc: `17-wave3-acceptance-and-roadmap.md`
+- Suite: `e2e/acceptance/mvp-15-step.e2e.ts` via `bun run test:e2e:acceptance`
+- Product checklist in `09-product-requirements.md` marked verified against that E2E
 
-## PR 16 — onboarding & MVP polish (2026-12-11)
+## Next actions (Outstanding)
 
-- First-run `OnboardingHost` + `onboarding-state` persistence (skip, complete, reopen from Settings).
-- Unified `SettingsNav`; `/settings/portability` with `PortabilityMigrationPanel` + `HostedToLocalMigrationWizard`.
-- `WorkspaceStatusChips` (local-first, vault lock, sync, conflicts).
-- Doc: `16-onboarding-migration-mvp.md`.
-
-## PR 11 — conflict resolution & recovery (2026-12-11, merged #73)
-
-- Merge revisions (`operation: merge`); `ConflictResolutionPanel`, `VaultRecoveryPanel`.
-- Doc: `11-conflict-resolution-and-recovery.md`.
-
-## Next actions
-
-1. Review/merge PR 16 after CI green.
-2. Human approval for any production cutovers per master plan §9 (not required for PR 16 code).
+1. Merge acceptance PR → `dev`
+2. Deliberate `main` merge / release cut (human)
+3. Production / live-relay / Clerk / Stripe smoke (ops; not run in this PR)
 
 ## Research notes
 
@@ -65,3 +64,4 @@ Persistent status for 0xMem evolution. Update at end of each work session.
 |------|--------|
 | Mock relay + NIP-42 (CI) | Verified in PR 09 |
 | Hosted→local migration non-destructive | Verified in PR 16 tests |
+| Two-profile multi-relay MVP E2E | **Verified** Wave 3 acceptance |

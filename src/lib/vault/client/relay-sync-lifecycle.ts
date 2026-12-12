@@ -16,11 +16,14 @@ let syncCycleInFlight: Promise<void> | null = null;
 let syncLifecycleGeneration = 0;
 
 async function runRelaySyncCycleOnce(options?: { forceFullReconciliation?: boolean }): Promise<void> {
-  if (syncCycleInFlight) {
+  // Wait out any in-flight cycle, then start a fresh one with the requested options.
+  // Manual "Sync now" always needs forceFullReconciliation and must not no-op on a
+  // background kick that started without it.
+  while (syncCycleInFlight) {
     await syncCycleInFlight;
-    return;
   }
   const generation = syncLifecycleGeneration;
+  const forceFullHistory = options?.forceFullReconciliation === true;
   syncCycleInFlight = (async () => {
     const userId = getActiveAccountUserId();
     if (!userId) return;
@@ -41,7 +44,7 @@ async function runRelaySyncCycleOnce(options?: { forceFullReconciliation?: boole
         signer: ctx.signer,
         settings: ctx.settings,
         storage: ctx.storage,
-        forceFullHistory: options?.forceFullReconciliation === true,
+        forceFullHistory,
       });
       if (generation !== syncLifecycleGeneration) return;
       const vaultCacheKey = readOfflineVaultCacheKey();

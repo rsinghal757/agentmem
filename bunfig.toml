@@ -1,2 +1,3 @@
 [test]
 preload = ["./src/test-utils/crypto-test-setup.ts"]
+# Playwright acceptance specs live under e2e/ — run via `bun run test:e2e:acceptance`.

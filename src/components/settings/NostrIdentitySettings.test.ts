@@ -228,6 +228,17 @@ describe("NostrIdentitySettings", () => {
     expect(mountTarget.textContent ?? "").toContain(STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE);
   });
 
+  async function waitForLocalSigner(timeoutMs = 1000) {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      await flushEffects();
+      if (getNostrSigner()?.kind === "local-key") {
+        return;
+      }
+    }
+    throw new Error("local signer did not connect");
+  }
+
   async function remount() {
     act(() => root.unmount());
     mountTarget.remove();
@@ -249,7 +260,10 @@ describe("NostrIdentitySettings", () => {
     await act(async () => {
       root.render(createElement(NostrIdentitySettings));
     });
-    await flushEffects();
+    // Local-key unwrap is async (device-key IDB + AES-GCM). One macrotask is not
+    // enough on a loaded CI runner; wait for the connected signer before asserting.
+    await waitForLocalSigner();
+    await waitForText((text) => text.includes(npubEncode(getPublicKey(keyA))));
     expect(mountTarget.textContent ?? "").toContain(npubEncode(getPublicKey(keyA)));
     const staleSigner = getNostrSigner();
     expect(staleSigner?.kind).toBe("local-key");
@@ -276,7 +290,7 @@ describe("NostrIdentitySettings", () => {
     await act(async () => {
       root.render(createElement(NostrIdentitySettings));
     });
-    await flushEffects();
+    await waitForLocalSigner();
     expect(getNostrSigner()?.kind).toBe("local-key");
 
     act(() => root.unmount());
@@ -301,7 +315,7 @@ describe("NostrIdentitySettings", () => {
     await act(async () => {
       root.render(createElement(NostrIdentitySettings));
     });
-    await flushEffects();
+    await waitForLocalSigner();
     const cached = getNostrSigner();
 
     act(() => root.unmount());

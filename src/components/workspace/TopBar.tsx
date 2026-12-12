@@ -13,6 +13,7 @@ import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
 import { AFTER_SIGN_OUT_URL } from "@/lib/vault/client/offline-vault-user";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
 
 type Crumb = { label: string; href?: string };
 
@@ -182,16 +183,24 @@ export function TopBar({
         </Button>
 
         <div className="ml-1 flex items-center">
-          <SignedIn>
-            <UserButton afterSignOutUrl={AFTER_SIGN_OUT_URL} />
-          </SignedIn>
-          <SignedOut>
-            <SignInButton>
-              <Button variant="outline" size="sm">
-                Sign in
-              </Button>
-            </SignInButton>
-          </SignedOut>
+          {isClerkPublishableKeyConfigured() ? (
+            <>
+              <SignedIn>
+                <UserButton afterSignOutUrl={AFTER_SIGN_OUT_URL} />
+              </SignedIn>
+              <SignedOut>
+                <SignInButton>
+                  <Button variant="outline" size="sm">
+                    Sign in
+                  </Button>
+                </SignInButton>
+              </SignedOut>
+            </>
+          ) : (
+            <span className="px-2 text-[11px] text-[var(--text-faint)]" title="Local guest session">
+              Local
+            </span>
+          )}
         </div>
       </div>
     </header>

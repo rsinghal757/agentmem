@@ -343,11 +343,20 @@ function AgentDockChat({
               const { buildClientByokChatHeaders } = await import(
                 "@/lib/inference/credentials/client"
               );
+              const { buildAcceptanceE2EHeaders } = await import(
+                "@/lib/acceptance/client-headers"
+              );
               const byokHeaders = await buildClientByokChatHeaders(
                 routingAtStart.userId,
               );
+              const acceptanceHeaders = buildAcceptanceE2EHeaders(
+                routingAtStart.userId,
+              );
               const headers = new Headers(init?.headers);
-              for (const [key, value] of Object.entries(byokHeaders)) {
+              for (const [key, value] of Object.entries({
+                ...byokHeaders,
+                ...acceptanceHeaders,
+              })) {
                 headers.set(key, value);
               }
               nextInit = { ...init, headers };
@@ -816,10 +825,11 @@ function AgentDockChat({
       await import("@/lib/inference/credentials/client");
     const inferenceMode = getClientInferenceMode(userId);
     const byokStatus = getClientByokStatus(userId);
+    const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
     const state = await fetchInferenceConsentState(
       vaultMode,
       async (input, init) => {
-        const res = await fetch(input, init);
+        const res = await acceptanceFetch(input, init, userId);
         applyMaxAgentStepsFromResponse(res);
         try {
           const data = (await res.clone().json()) as {

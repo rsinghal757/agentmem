@@ -22,9 +22,23 @@ import {
   syncHostedEncryptionPolicy,
   type HostedEncryptionPolicyState,
 } from "@/lib/vault/client/hosted-encryption-policy";
+import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
+import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
 
 export function VaultEncryptionSettings() {
+  if (!isClerkPublishableKeyConfigured()) {
+    return <VaultEncryptionSettingsInner userId={readOfflineVaultUserId()} />;
+  }
+  return <VaultEncryptionSettingsClerkBridge />;
+}
+
+function VaultEncryptionSettingsClerkBridge() {
   const { user } = useUser();
+  return <VaultEncryptionSettingsInner userId={user?.id ?? null} />;
+}
+
+function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
+  const user = userId ? { id: userId } : null;
   const session = getVaultKeySession();
   const [enabled, setEnabled] = useState(false);
   const unlocked = useVaultSessionUnlocked();

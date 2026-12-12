@@ -29,6 +29,7 @@ async function main() {
     console.log(`  - ${tag} (journal rows removed: ${removedCounts[tag] ?? 0})`);
   }
   console.log("Done. Re-apply with: bun run db:migrate");
+  process.exit(0);
 }
 
 main().catch((error) => {
