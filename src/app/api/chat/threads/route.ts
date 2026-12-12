@@ -2,12 +2,30 @@ import { NextResponse } from "next/server";
 import { requireUserId } from "@/lib/auth";
 import { getChatStorage } from "@/lib/chat/storage";
 import { isChatPersistenceUnavailable } from "@/lib/chat/errors";
+import {
+  LOCAL_CHAT_HOSTED_PERSISTENCE_ERROR,
+  shouldRejectHostedChatPersistence,
+} from "@/lib/chat/hosted-local-privacy-guard";
 import { scopeThreadId } from "@/lib/utils";
 
-export async function GET() {
+function rejectLocalHostedPersistence(vaultMode: unknown) {
+  if (!shouldRejectHostedChatPersistence(vaultMode)) {
+    return null;
+  }
+  return NextResponse.json(LOCAL_CHAT_HOSTED_PERSISTENCE_ERROR, { status: 403 });
+}
+
+export async function GET(request: Request) {
   const userId = await requireUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const localReject = rejectLocalHostedPersistence(
+    new URL(request.url).searchParams.get("vaultMode"),
+  );
+  if (localReject) {
+    return localReject;
   }
 
   try {
@@ -27,7 +45,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { threadId, title } = await request.json();
+  const { threadId, title, vaultMode } = await request.json();
+  const localReject = rejectLocalHostedPersistence(vaultMode);
+  if (localReject) {
+    return localReject;
+  }
   const resolvedThreadId = scopeThreadId(userId, threadId || crypto.randomUUID());
 
   try {
@@ -51,7 +73,11 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { threadId, title } = await request.json();
+  const { threadId, title, vaultMode } = await request.json();
+  const localReject = rejectLocalHostedPersistence(vaultMode);
+  if (localReject) {
+    return localReject;
+  }
   const resolvedThreadId = scopeThreadId(userId, threadId);
 
   try {
@@ -75,7 +101,11 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { threadId } = await request.json();
+  const { threadId, vaultMode } = await request.json();
+  const localReject = rejectLocalHostedPersistence(vaultMode);
+  if (localReject) {
+    return localReject;
+  }
   const resolvedThreadId = scopeThreadId(userId, threadId);
 
   try {

@@ -1,6 +1,6 @@
 import {
+  IDBKeyRange as FakeIDBKeyRange,
   indexedDB as fakeIndexedDb,
-  IDBKeyRange as fakeIDBKeyRange,
 } from "fake-indexeddb";
 import { setPbkdf2IterationsOverrideForTests } from "@/lib/crypto/constants";
 
@@ -10,6 +10,7 @@ setPbkdf2IterationsOverrideForTests(2_000);
 if (typeof globalThis.indexedDB === "undefined") {
   globalThis.indexedDB = fakeIndexedDb;
 }
+
 if (typeof globalThis.IDBKeyRange === "undefined") {
-  globalThis.IDBKeyRange = fakeIDBKeyRange;
+  globalThis.IDBKeyRange = FakeIDBKeyRange;
 }

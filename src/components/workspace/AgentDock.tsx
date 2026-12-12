@@ -26,7 +26,6 @@ import {
 } from "@/lib/vault/client/mode";
 import { setAgentChatStreamActive } from "@/lib/agent/agent-chat-stream-lock";
 import { shouldAutoSubmitLocalToolContinuation } from "@/lib/agent/local-tool-continuation";
-import { buildChatTransportRequestBody } from "@/lib/agent/agent-chat-request";
 import {
   buildAgentChatInstanceId,
   shouldApplyMountedChatCallback,
@@ -41,7 +40,6 @@ import {
   collectUnsavedHistoryMessages,
   getHistoryMessageSignature,
   mapPersistedRowsToUIMessages,
-  type PersistedHistoryMessageRow,
   type PersistedMessageSnapshot,
 } from "@/lib/chat/history-mapping";
 import {
@@ -49,6 +47,11 @@ import {
   inferenceGateFromStatusPayload,
   type InferenceGatePayload,
 } from "@/lib/inference/chat-consent";
+import {
+  ClientOutboundConsentRequiredError,
+  createConsentGuardedFetch,
+  isOutboundInferenceAllowed,
+} from "@/lib/inference/client-outbound-gate";
 import { InferenceConsentPrompt } from "@/components/workspace/InferenceConsentPrompt";
 import {
   createClientVaultToolOnToolCall,
@@ -74,7 +77,6 @@ import {
   resolveLiveAgentSettings,
   resolveSettingsForAgentRequest,
 } from "@/lib/agent/permissions/agent-settings-live";
-import { resolveCoreContextForAgent } from "@/lib/agent/context-disclosure";
 import {
   collectApprovedVaultToolsAwaitingOutput,
   collectDeniedVaultToolsAwaitingOutput,
@@ -97,6 +99,15 @@ import {
 } from "@/lib/agent/approval-reconciliation";
 import { AgentNotesUsedStrip } from "@/components/workspace/AgentNotesUsedStrip";
 import { deriveChatRequestVaultMode } from "@/lib/agent/derive-chat-request-vault-mode";
+import { prepareChatSendOrThrow } from "@/lib/agent/prepare-chat-send";
+import {
+  chatRecordsToHistoryRows,
+  clientClearChatMessages,
+  clientCreateChatThread,
+  clientListChatThreads,
+  clientLoadChatMessages,
+  clientSaveChatMessages,
+} from "@/lib/chat/client-chat-persistence";
 
 type ThreadSummary = {
   id: string;
@@ -208,6 +219,8 @@ function AgentDockChat({
   );
   const setInferenceGateRef = useRef(setInferenceGate);
   setInferenceGateRef.current = setInferenceGate;
+  const inferenceGateRef = useRef<InferenceGatePayload | null>(inferenceGate);
+  inferenceGateRef.current = inferenceGate;
 
   const activeChatVaultModeRef = useRef<VaultPersistenceMode>(vaultMode);
   const activeChatSessionRef = useRef(
@@ -270,62 +283,60 @@ function AgentDockChat({
             routing.userId,
             routing.vaultCacheKey,
           );
-          const settingsForRequest = resolveSettingsForAgentRequest(
-            routing.userId || null,
-            modeForRequest,
-            agentSettingsRef.current,
-          );
-          let localVaultContext: string | undefined;
-          if (modeForRequest === "local" && routing.userId) {
-            const coreRaw =
-              (await getClientVaultStorage().read(routing.userId, "_core.md")) ||
-              "";
-            localVaultContext = resolveCoreContextForAgent(
-              settingsForRequest.contextDisclosure,
-              coreRaw,
-              settingsForRequest.policy,
-            ).text;
-          }
-          const { readVaultRetrievalSettings } = await import(
-            "@/lib/vault/retrieval/settings"
-          );
-          const retrieval = readVaultRetrievalSettings();
-          return {
-            body: buildChatTransportRequestBody({
+          try {
+            return await prepareChatSendOrThrow({
               outgoingMessages,
               threadId: routing.threadId,
               vaultMode: modeForRequest,
               userId: routing.userId,
               vaultCacheKey: routing.vaultCacheKey,
-              localVaultContext,
-              agentSettings: settingsForRequest,
-              localEmbeddingsEnabled: retrieval.localEmbeddingsEnabled,
-              baseBody: body,
-            }),
-          };
+              inferenceGate: inferenceGateRef.current,
+              agentSettings: agentSettingsRef.current,
+              baseBody: body as Record<string, unknown> | undefined,
+              readCoreMarkdown: async (uid) =>
+                (await getClientVaultStorage().read(uid, "_core.md")) || "",
+              readLocalEmbeddingsEnabled: async () => {
+                const { readVaultRetrievalSettings } = await import(
+                  "@/lib/vault/retrieval/settings"
+                );
+                return readVaultRetrievalSettings().localEmbeddingsEnabled;
+              },
+            });
+          } catch (error) {
+            if (error instanceof ClientOutboundConsentRequiredError) {
+              inferenceGateRef.current = error.gate;
+              setInferenceGateRef.current(error.gate);
+            }
+            throw error;
+          }
         },
-        fetch: (async (url, init) => {
-          const routingAtStart = { ...mountedRoutingRef.current };
-          const response = await fetch(url, init);
-          if (
-            !shouldApplyMountedChatCallback({
-              sessionActive: sessionActiveRef.current,
-              active: routingRef.current,
-              mounted: routingAtStart,
-            })
-          ) {
-            // Drop late responses from a superseded vault/user/thread.
-            return new Response(null, { status: 499, statusText: "Superseded" });
-          }
-          applyMaxAgentStepsFromResponse(response);
-          const gate = await inferenceGateFromResponse(response);
-          if (gate) {
-            setInferenceGateRef.current(gate);
-          } else if (response.ok) {
-            setInferenceGateRef.current(null);
-          }
-          return response;
-        }) as typeof fetch,
+        fetch: createConsentGuardedFetch({
+          getInferenceGate: () => inferenceGateRef.current,
+          fetchImpl: (async (url, init) => {
+            const routingAtStart = { ...mountedRoutingRef.current };
+            const response = await fetch(url, init);
+            if (
+              !shouldApplyMountedChatCallback({
+                sessionActive: sessionActiveRef.current,
+                active: routingRef.current,
+                mounted: routingAtStart,
+              })
+            ) {
+              // Drop late responses from a superseded vault/user/thread.
+              return new Response(null, { status: 499, statusText: "Superseded" });
+            }
+            applyMaxAgentStepsFromResponse(response);
+            const gate = await inferenceGateFromResponse(response);
+            if (gate) {
+              inferenceGateRef.current = gate;
+              setInferenceGateRef.current(gate);
+            } else if (response.ok) {
+              inferenceGateRef.current = null;
+              setInferenceGateRef.current(null);
+            }
+            return response;
+          }) as typeof fetch,
+        }),
       }),
     // chatInstanceId is stable for this mounted session (parent remounts on change).
     [],
@@ -416,11 +427,15 @@ function AgentDockChat({
   );
 
   const sendAutomaticallyWhen = useCallback(
-    ({ messages: chatMessages }: { messages: UIMessage[] }) =>
-      shouldAutoSubmitLocalToolContinuation(
+    ({ messages: chatMessages }: { messages: UIMessage[] }) => {
+      if (!isOutboundInferenceAllowed(inferenceGateRef.current)) {
+        return false;
+      }
+      return shouldAutoSubmitLocalToolContinuation(
         activeChatVaultModeRef.current,
         chatMessages,
-      ),
+      );
+    },
     [],
   );
 
@@ -583,26 +598,35 @@ function AgentDockChat({
     return { path, name: path.split("/").pop()?.replace(/\.md$/, "") || path };
   }, [pathname]);
 
+  const chatPersistenceDeps = useCallback(
+    () => ({
+      vaultMode,
+      userId: userId ?? "",
+      vaultCacheKey,
+    }),
+    [vaultMode, userId, vaultCacheKey],
+  );
+
   const loadThreads = useCallback(async () => {
-    const res = await fetch("/api/chat/threads");
-    const data = await res.json();
-    const loaded = (data.threads || []) as ThreadSummary[];
+    if (!userId) {
+      return;
+    }
+    const deps = chatPersistenceDeps();
+    const loaded = (await clientListChatThreads(deps)) as ThreadSummary[];
 
     if (loaded.length === 0) {
-      const createRes = await fetch("/api/chat/threads", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ threadId: DEFAULT_THREAD_ID, title: "New conversation" }),
+      const created = await clientCreateChatThread(deps, {
+        threadId: DEFAULT_THREAD_ID,
+        title: "New conversation",
       });
-      const createData = await createRes.json();
       setThreads([
         {
-          id: createData.thread.id,
-          title: createData.thread.title,
+          id: created.id,
+          title: created.title,
           preview: null,
         },
       ]);
-      setActiveThreadId(createData.thread.id);
+      setActiveThreadId(created.id);
       return;
     }
 
@@ -610,18 +634,23 @@ function AgentDockChat({
     if (!loaded.find((thread) => thread.id === activeThreadId)) {
       setActiveThreadId(loaded[0].id);
     }
-  }, [activeThreadId, setActiveThreadId]);
+  }, [activeThreadId, setActiveThreadId, chatPersistenceDeps, userId]);
 
   const loadHistory = useCallback(
     async (threadId: string) => {
       setIsLoadingHistory(true);
       try {
-        const res = await fetch(
-          `/api/chat/history?threadId=${encodeURIComponent(threadId)}`,
+        if (!userId) {
+          setMessages([]);
+          persistedSnapshots.current = new Map();
+          return;
+        }
+        const records = await clientLoadChatMessages(
+          chatPersistenceDeps(),
+          threadId,
         );
-        const data = await res.json();
         const loadedMessages = mapPersistedRowsToUIMessages(
-          (data.messages || []) as PersistedHistoryMessageRow[],
+          chatRecordsToHistoryRows(records),
         );
         setMessages(loadedMessages);
         persistedSnapshots.current = new Map(
@@ -710,7 +739,7 @@ function AgentDockChat({
         setIsLoadingHistory(false);
       }
     },
-    [setMessages, userId, vaultMode, vaultCacheKey],
+    [setMessages, userId, vaultMode, vaultCacheKey, chatPersistenceDeps],
   );
 
   const notesUsedPaths = useMemo(
@@ -768,19 +797,25 @@ function AgentDockChat({
   }, [error, vaultMode]);
 
   useEffect(() => {
+    if (!userId) {
+      return;
+    }
     void Promise.resolve().then(() => {
       loadThreads().catch((e) => console.error("Failed to load threads", e));
     });
-  }, [loadThreads]);
+  }, [loadThreads, userId]);
 
   useEffect(() => {
+    if (!userId) {
+      return;
+    }
     void Promise.resolve().then(() => {
       loadHistory(activeThreadId).catch((e) => console.error("Failed to load history", e));
     });
-  }, [activeThreadId, loadHistory]);
+  }, [activeThreadId, loadHistory, userId]);
 
   useEffect(() => {
-    if (isLoadingHistory) return;
+    if (isLoadingHistory || !userId) return;
 
     const enrichedForPersistence = messages.map((message) =>
       enrichMessagePartsWithToolOrigins(message, toolCallOriginsRef.current),
@@ -791,11 +826,7 @@ function AgentDockChat({
     );
     if (unsaved.length === 0) return;
 
-    fetch("/api/chat/history", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ threadId: activeThreadId, messages: unsaved }),
-    })
+    clientSaveChatMessages(chatPersistenceDeps(), activeThreadId, unsaved)
       .then(() => {
         const messagesById = new Map(messages.map((message) => [message.id, message]));
         for (const persistedMessage of unsaved) {
@@ -810,7 +841,14 @@ function AgentDockChat({
         loadThreads().catch(() => {});
       })
       .catch(console.error);
-  }, [messages, isLoadingHistory, activeThreadId, loadThreads]);
+  }, [
+    messages,
+    isLoadingHistory,
+    activeThreadId,
+    loadThreads,
+    userId,
+    chatPersistenceDeps,
+  ]);
 
   useEffect(() => {
     const container = streamRef.current;
@@ -826,10 +864,11 @@ function AgentDockChat({
   }, [isLoadingHistory, messages, syncActiveChatRequestVaultMode]);
 
   async function clearThread() {
+    if (!userId) {
+      return;
+    }
     const threadId = activeThreadId;
-    await fetch(`/api/chat/history?threadId=${encodeURIComponent(threadId)}`, {
-      method: "DELETE",
-    });
+    await clientClearChatMessages(chatPersistenceDeps(), threadId);
     setMessages([]);
     persistedSnapshots.current = new Map();
     setPendingWriteApprovals((current) =>
@@ -844,16 +883,14 @@ function AgentDockChat({
   }
 
   async function startThread() {
-    const res = await fetch("/api/chat/threads", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        threadId: crypto.randomUUID(),
-        title: "New conversation",
-      }),
+    if (!userId) {
+      return;
+    }
+    const created = await clientCreateChatThread(chatPersistenceDeps(), {
+      threadId: crypto.randomUUID(),
+      title: "New conversation",
     });
-    const data = await res.json();
-    setActiveThreadId(data.thread.id);
+    setActiveThreadId(created.id);
     setIsHistoryOpen(false);
     await loadThreads();
     inputRef.current?.focus();
@@ -861,6 +898,9 @@ function AgentDockChat({
 
   function submit() {
     if (!input.trim() || isLoading || !userId) return;
+    if (!isOutboundInferenceAllowed(inferenceGate)) {
+      return;
+    }
     const text = input.trim();
     setInput("");
     if (inputRef.current) inputRef.current.style.height = "auto";
@@ -869,7 +909,8 @@ function AgentDockChat({
   }
 
   const activeThread = threads.find((thread) => thread.id === activeThreadId);
-  const canSend = input.trim().length > 0 && !isLoading;
+  const canSend =
+    input.trim().length > 0 && !isLoading && isOutboundInferenceAllowed(inferenceGate);
 
   const handleToolApprove = useCallback(
     (approvalId: string) => {
