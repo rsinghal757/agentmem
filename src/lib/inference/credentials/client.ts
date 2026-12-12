@@ -1,0 +1,145 @@
+/**
+ * Browser helpers for loading BYOK credentials and attaching pass-through
+ * headers to hosted chat / status probes.
+ */
+
+import {
+  getAccountScopedStorageDriver,
+  getActiveAccountStorageDriver,
+  getActiveAccountUserId,
+} from "@/lib/account/account-scope";
+import { getVaultKeySession } from "@/lib/crypto/vault-session";
+import type {
+  ByokCredentialStatus,
+  ByokCredentials,
+  InferenceCredentialMode,
+} from "@/types/inference-credentials";
+import { buildByokPassThroughHeaders } from "./headers";
+import {
+  clearByokCredentials,
+  getByokCredentialStatus,
+  hasByokCredentialsConfigured,
+  readByokCredentials,
+  saveByokCredentials,
+} from "./storage";
+import {
+  clearByokCredentialSession,
+  peekByokCredentialSession,
+  primeByokCredentialSession,
+} from "./session";
+import {
+  readInferenceCredentialMode,
+  writeInferenceCredentialMode,
+} from "./mode";
+
+function resolveDriver(userId?: string | null) {
+  if (userId) {
+    return getAccountScopedStorageDriver(userId);
+  }
+  return getActiveAccountStorageDriver();
+}
+
+function vaultKeyIfUnlocked(): Uint8Array | null {
+  try {
+    return getVaultKeySession().getUnlocked()?.vaultKey ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function getClientInferenceMode(
+  userId?: string | null,
+): InferenceCredentialMode {
+  return readInferenceCredentialMode(resolveDriver(userId));
+}
+
+export function setClientInferenceMode(
+  mode: InferenceCredentialMode,
+  userId?: string | null,
+): void {
+  const driver = resolveDriver(userId);
+  if (!driver) {
+    throw new Error("account_scope_required_for_inference_mode");
+  }
+  writeInferenceCredentialMode(driver, mode);
+}
+
+export function getClientByokStatus(
+  userId?: string | null,
+): ByokCredentialStatus | null {
+  const driver = resolveDriver(userId);
+  if (!driver) return null;
+  return getByokCredentialStatus(driver);
+}
+
+export function clientHasByokConfigured(userId?: string | null): boolean {
+  const driver = resolveDriver(userId);
+  if (!driver) return false;
+  return hasByokCredentialsConfigured(driver);
+}
+
+export async function loadClientByokCredentials(
+  userId?: string | null,
+): Promise<ByokCredentials | null> {
+  const uid = userId ?? getActiveAccountUserId();
+  if (!uid) return null;
+
+  const cached = peekByokCredentialSession(uid);
+  if (cached) return cached;
+
+  const driver = resolveDriver(uid);
+  if (!driver) return null;
+  const credentials = await readByokCredentials(driver, {
+    vaultKey: vaultKeyIfUnlocked(),
+  });
+  if (credentials) {
+    primeByokCredentialSession({ userId: uid, ...credentials });
+  }
+  return credentials;
+}
+
+export async function saveClientByokCredentials(
+  credentials: ByokCredentials,
+  userId?: string | null,
+): Promise<ByokCredentialStatus> {
+  const uid = userId ?? getActiveAccountUserId();
+  if (!uid) {
+    throw new Error("account_scope_required_for_byok");
+  }
+  const driver = resolveDriver(uid);
+  if (!driver) {
+    throw new Error("account_scope_required_for_byok");
+  }
+  const status = await saveByokCredentials(driver, credentials, {
+    vaultKey: vaultKeyIfUnlocked(),
+  });
+  primeByokCredentialSession({ userId: uid, ...credentials });
+  writeInferenceCredentialMode(driver, "byok");
+  return status;
+}
+
+export function clearClientByokCredentials(userId?: string | null): void {
+  const uid = userId ?? getActiveAccountUserId();
+  const driver = resolveDriver(uid);
+  if (driver) {
+    clearByokCredentials(driver);
+  }
+  clearByokCredentialSession();
+}
+
+/** Headers for `/api/chat` when BYOK mode is active. */
+export async function buildClientByokChatHeaders(
+  userId?: string | null,
+): Promise<Record<string, string>> {
+  const mode = getClientInferenceMode(userId);
+  if (mode !== "byok") {
+    return { "x-agentmem-inference-mode": "hosted" };
+  }
+  const credentials = await loadClientByokCredentials(userId);
+  if (!credentials) {
+    return {
+      "x-agentmem-inference-mode": "byok",
+    };
+  }
+  return buildByokPassThroughHeaders(credentials);
+}

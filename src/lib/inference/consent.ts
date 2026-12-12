@@ -1,9 +1,12 @@
 import type { InferenceProvider, PrivacyClass } from "@/types/inference";
+import type { InferenceCredentialMode } from "@/types/inference-credentials";
 
 export type InferenceConsentContext = {
   defaultProviderId: string;
   providerId: string;
   localVaultMode: boolean;
+  /** BYOK always requires explicit consent for remote providers. */
+  inferenceMode?: InferenceCredentialMode;
 };
 
 /** Remote providers always *can* receive note content; consent rules depend on context. */
@@ -21,7 +24,8 @@ export function hasProviderConsent(
 
 /**
  * Explicit consent is required when the user switches away from the default hosted
- * provider, or when local-vault mode means note context newly leaves the device.
+ * provider, when local-vault mode means note context newly leaves the device, or
+ * when using bring-your-own-key mode (distinct from platform-hosted inference).
  * Default hosted OpenRouter (no settings row) is grandfathered under existing terms.
  */
 export function requiresExplicitConsent(
@@ -30,6 +34,9 @@ export function requiresExplicitConsent(
 ): boolean {
   if (!isRemoteInferenceProvider(provider.privacyClass)) {
     return false;
+  }
+  if (context.inferenceMode === "byok") {
+    return true;
   }
   if (context.localVaultMode) {
     return true;

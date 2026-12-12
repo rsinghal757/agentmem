@@ -15,13 +15,18 @@ export async function inferenceGateFromResponse(
       message?: string;
       settingsUrl?: string;
     };
-    if (data.error !== "CONSENT_REQUIRED") {
+    if (
+      data.error !== "CONSENT_REQUIRED" &&
+      data.error !== "BYOK_CREDENTIALS_REQUIRED"
+    ) {
       return null;
     }
     return {
       message:
         data.message ??
-        "Confirm in inference settings before the agent can send note context to a remote provider.",
+        (data.error === "BYOK_CREDENTIALS_REQUIRED"
+          ? "Add your own API key in inference settings to use bring-your-own-key mode."
+          : "Confirm in inference settings before the agent can send note context to a remote provider."),
       settingsUrl: data.settingsUrl ?? "/settings/inference",
     };
   } catch {
@@ -35,13 +40,19 @@ export function inferenceGateFromStatusPayload(payload: {
   message?: string;
   settingsUrl?: string;
 }): InferenceGatePayload | null {
-  if (payload.allowed || payload.error !== "CONSENT_REQUIRED") {
+  if (
+    payload.allowed ||
+    (payload.error !== "CONSENT_REQUIRED" &&
+      payload.error !== "BYOK_CREDENTIALS_REQUIRED")
+  ) {
     return null;
   }
   return {
     message:
       payload.message ??
-      "Confirm in inference settings before the agent can send note context to a remote provider.",
+      (payload.error === "BYOK_CREDENTIALS_REQUIRED"
+        ? "Add your own API key in inference settings to use bring-your-own-key mode."
+        : "Confirm in inference settings before the agent can send note context to a remote provider."),
     settingsUrl: payload.settingsUrl ?? "/settings/inference",
   };
 }

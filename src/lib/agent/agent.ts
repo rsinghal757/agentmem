@@ -2,11 +2,13 @@ import { ToolLoopAgent, stepCountIs } from "ai";
 import { createVaultTools } from "../vault/tools";
 import { getPolicyVaultStorage } from "../vault/storage";
 import { getInferenceRegistry } from "../inference/registry";
+import { createLanguageModelFromByok } from "../inference/credentials/create-model";
 import { buildVaultSystemPrompt } from "./system-prompt";
 import type {
   AgentContextDisclosure,
   AgentPermissionPolicy,
 } from "@/types/agent-permissions";
+import type { ByokCredentials } from "@/types/inference-credentials";
 import {
   DEFAULT_AGENT_CONTEXT_DISCLOSURE,
   DEFAULT_AGENT_PERMISSION_POLICY,
@@ -34,16 +36,29 @@ export interface CreateAgentOptions {
   contextDisclosure?: AgentContextDisclosure;
   /** Client vault retrieval preference for semantic search in hosted tool runs. */
   localEmbeddingsEnabled?: boolean;
+  /** Request-scoped BYOK credentials (never persisted). */
+  byokCredentials?: ByokCredentials | null;
 }
 
 /** Create a vault-aware agent scoped to one authenticated user. */
 export function createAgent(userId: string, options?: CreateAgentOptions) {
-  const provider = getInferenceRegistry().getProvider(options?.providerId);
-  const modelId =
-    options?.modelId && options.modelId.length > 0
-      ? options.modelId
-      : provider.getDefaultModelId();
-  const model = provider.createLanguageModel(modelId);
+  const byok = options?.byokCredentials ?? null;
+  const model = byok
+    ? createLanguageModelFromByok({
+        ...byok,
+        modelId:
+          options?.modelId && options.modelId.length > 0
+            ? options.modelId
+            : byok.modelId,
+      })
+    : (() => {
+        const provider = getInferenceRegistry().getProvider(options?.providerId);
+        const modelId =
+          options?.modelId && options.modelId.length > 0
+            ? options.modelId
+            : provider.getDefaultModelId();
+        return provider.createLanguageModel(modelId);
+      })();
 
   const localVaultMode = options?.localVaultMode === true;
   const policyStorage = getPolicyVaultStorage(userId);

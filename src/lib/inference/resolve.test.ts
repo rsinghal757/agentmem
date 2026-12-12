@@ -68,6 +68,7 @@ describe("resolveInferenceForUser", () => {
     expect(resolved).toEqual({
       providerId: "openrouter",
       modelId: "openrouter/default",
+      inferenceMode: "hosted",
     });
   });
 
@@ -105,6 +106,7 @@ describe("resolveInferenceForUser", () => {
     expect(resolved).toEqual({
       providerId: "chutes",
       modelId: "Qwen/Qwen3.8-27B-TEE",
+      inferenceMode: "hosted",
     });
   });
 
@@ -136,5 +138,58 @@ describe("resolveInferenceForUser", () => {
         { localVaultMode: false },
       ),
     ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+  });
+
+  test("P2-3 BYOK mode is distinct from hosted and requires credentials", async () => {
+    const storage = new InMemoryInferencePreferencesStorage();
+    const unavailableChutes = new TestRegistry([
+      makeProvider("openrouter", "remote-standard", true),
+      makeProvider("chutes", "remote-attested", false),
+    ]);
+
+    const hosted = await resolveInferenceForUser(
+      "user-1",
+      unavailableChutes,
+      storage,
+      { localVaultMode: false, inferenceMode: "hosted" },
+    );
+    expect(hosted.inferenceMode).toBe("hosted");
+    expect(hosted.providerId).toBe("openrouter");
+
+    await expect(
+      resolveInferenceForUser("user-1", unavailableChutes, storage, {
+        localVaultMode: false,
+        inferenceMode: "byok",
+        byokConfigured: false,
+      }),
+    ).rejects.toMatchObject({
+      code: "BYOK_CREDENTIALS_REQUIRED",
+    } satisfies Partial<InferenceResolveError>);
+
+    await storage.savePreferences("user-1", {
+      providerId: "chutes",
+      modelId: "Qwen/Qwen3.8-27B-TEE",
+      providerConsents: { chutes: new Date().toISOString() },
+    });
+
+    const byok = await resolveInferenceForUser(
+      "user-1",
+      unavailableChutes,
+      storage,
+      {
+        localVaultMode: false,
+        inferenceMode: "byok",
+        byokConfigured: true,
+        byokCredentials: {
+          providerKind: "chutes",
+          providerId: "chutes",
+          modelId: "Qwen/Qwen3.8-27B-TEE",
+          apiKey: "cpk_user",
+        },
+      },
+    );
+    expect(byok.inferenceMode).toBe("byok");
+    expect(byok.providerId).toBe("chutes");
+    expect(byok.byokCredentials?.apiKey).toBe("cpk_user");
   });
 });

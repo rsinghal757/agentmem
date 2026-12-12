@@ -49,7 +49,7 @@ describe("inference consent fail-closed + refresh (#81 follow-up)", () => {
 
   test("regression: status allowed resolves to allowed", async () => {
     const state = await fetchInferenceConsentState("local", async () =>
-      new Response(JSON.stringify({ allowed: true }), {
+      new Response(JSON.stringify({ allowed: true, inferenceMode: "hosted" }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       }),
@@ -57,6 +57,9 @@ describe("inference consent fail-closed + refresh (#81 follow-up)", () => {
     expect(state.status).toBe("allowed");
     expect(isInferenceConsentAllowed(state)).toBe(true);
     expect(outboundGateFromConsentState(state)).toBeNull();
+    if (state.status === "allowed") {
+      expect(state.inferenceMode).toBe("hosted");
+    }
   });
 
   test("regression: CONSENT_REQUIRED resolves to blocked", async () => {

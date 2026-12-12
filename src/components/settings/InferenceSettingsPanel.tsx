@@ -15,13 +15,46 @@ import {
 import { useVaultMode } from "@/components/workspace/VaultModeProvider";
 import { notifyInferenceConsentChanged } from "@/lib/inference/inference-consent-state";
 import { pickListedModelId } from "@/lib/inference/model-selection";
+import {
+  clearClientByokCredentials,
+  getClientByokStatus,
+  getClientInferenceMode,
+  saveClientByokCredentials,
+  setClientInferenceMode,
+} from "@/lib/inference/credentials/client";
+import {
+  probeByokCredentials,
+  resolveByokProviderId,
+} from "@/lib/inference/credentials/create-model";
+import { validateByokApiKeyFormat } from "@/lib/inference/credentials/storage";
 import type { InferenceCatalogue, InferenceCatalogueProvider } from "@/types/inference";
+import type {
+  ByokCredentialStatus,
+  ByokProviderKind,
+  InferenceCredentialMode,
+} from "@/types/inference-credentials";
 
 type SavedPreferences = {
   providerId: string;
   modelId: string;
   providerConsents: Record<string, string>;
 };
+
+const BYOK_PROVIDER_OPTIONS: {
+  kind: ByokProviderKind;
+  label: string;
+  needsBaseUrl?: boolean;
+}[] = [
+  { kind: "openrouter", label: "OpenRouter" },
+  { kind: "chutes", label: "Chutes" },
+  { kind: "openai", label: "OpenAI" },
+  { kind: "anthropic", label: "Anthropic" },
+  {
+    kind: "openai-compatible",
+    label: "OpenAI-compatible (custom base URL)",
+    needsBaseUrl: true,
+  },
+];
 
 export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolean }) {
   const { mode: vaultMode, userId } = useVaultMode();
@@ -35,6 +68,16 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
+  const [inferenceMode, setInferenceMode] =
+    useState<InferenceCredentialMode>("hosted");
+  const [byokStatus, setByokStatus] = useState<ByokCredentialStatus | null>(null);
+  const [byokProviderKind, setByokProviderKind] =
+    useState<ByokProviderKind>("openai");
+  const [byokBaseUrl, setByokBaseUrl] = useState("");
+  const [byokModelId, setByokModelId] = useState("");
+  const [byokApiKey, setByokApiKey] = useState("");
+  const [byokValidating, setByokValidating] = useState(false);
+
   const activeProvider = useMemo(() => {
     return catalogue?.providers.find((p) => p.id === providerId) ?? null;
   }, [catalogue, providerId]);
@@ -44,13 +87,26 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
     [activeProvider],
   );
   const alreadyConsented = Boolean(
-    saved?.providerConsents[providerId],
+    saved?.providerConsents[
+      inferenceMode === "byok"
+        ? resolveByokProviderId({
+            providerKind: byokProviderKind,
+            providerId: byokProviderKind,
+          })
+        : providerId
+    ],
   );
   const defaultProviderId = catalogue?.defaultProviderId ?? "openrouter";
   const needsConsent =
-    activeProvider != null &&
-    (vaultMode === "local" || providerId !== defaultProviderId);
+    inferenceMode === "byok" ||
+    (activeProvider != null &&
+      (vaultMode === "local" || providerId !== defaultProviderId));
   const showConsentCheckbox = needsConsent && !alreadyConsented;
+
+  const refreshLocalByok = useCallback(() => {
+    setInferenceMode(getClientInferenceMode(userId));
+    setByokStatus(getClientByokStatus(userId));
+  }, [userId]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -85,19 +141,29 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
         ),
       );
       setConsentChecked(Boolean(prefsJson.providerConsents[prefsJson.providerId]));
+
+      const mode = getClientInferenceMode(userId);
+      const status = getClientByokStatus(userId);
+      setInferenceMode(mode);
+      setByokStatus(status);
+      if (status) {
+        setByokProviderKind(status.providerKind);
+        setByokBaseUrl(status.baseUrl ?? "");
+        setByokModelId(status.modelId);
+      }
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Load failed");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   useEffect(() => {
-    if (!activeProvider) {
+    if (!activeProvider || inferenceMode === "byok") {
       return;
     }
     if (models.length === 0) {
@@ -113,7 +179,7 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
         ),
       );
     }
-  }, [activeProvider, models, modelId]);
+  }, [activeProvider, models, modelId, inferenceMode]);
 
   const onProviderChange = (nextId: string) => {
     setProviderId(nextId);
@@ -131,7 +197,7 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
     setConsentChecked(consented);
   };
 
-  const onSave = async () => {
+  const onSaveHosted = async () => {
     setSaving(true);
     setError(null);
     setSuccess(null);
@@ -144,6 +210,7 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
           modelId,
           consent: showConsentCheckbox ? consentChecked : undefined,
           localVaultMode: vaultMode === "local",
+          byokMode: false,
         }),
       });
       const data = (await res.json()) as { message?: string; error?: string };
@@ -151,13 +218,151 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
         throw new Error(data.message || data.error || "Save failed");
       }
       setSaved(data as SavedPreferences);
-      setSuccess("Inference settings saved.");
+      setClientInferenceMode("hosted", userId);
+      setInferenceMode("hosted");
+      setSuccess("Hosted inference settings saved.");
+      notifyInferenceConsentChanged(userId);
+      refreshLocalByok();
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Save failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onSaveByok = async () => {
+    setSaving(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const providerIdForByok = resolveByokProviderId({
+        providerKind: byokProviderKind,
+        providerId: byokProviderKind,
+      });
+      const model = byokModelId.trim();
+      if (!model) {
+        throw new Error("Model id is required for BYOK.");
+      }
+      if (byokProviderKind === "openai-compatible" && !byokBaseUrl.trim()) {
+        throw new Error("Base URL is required for OpenAI-compatible providers.");
+      }
+
+      let apiKey = byokApiKey.trim();
+      if (!apiKey) {
+        if (!byokStatus?.configured) {
+          throw new Error("API key is required.");
+        }
+        const { loadClientByokCredentials } = await import(
+          "@/lib/inference/credentials/client"
+        );
+        const existing = await loadClientByokCredentials(userId);
+        if (!existing?.apiKey) {
+          throw new Error("API key is required.");
+        }
+        apiKey = existing.apiKey;
+      } else {
+        const format = validateByokApiKeyFormat(apiKey);
+        if (!format.ok) {
+          throw new Error("API key is empty.");
+        }
+      }
+
+      const consentProviderId = providerIdForByok;
+      const res = await fetch("/api/settings/inference", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          providerId: consentProviderId,
+          modelId: model,
+          consent: showConsentCheckbox ? consentChecked : true,
+          localVaultMode: vaultMode === "local",
+          byokMode: true,
+        }),
+      });
+      const data = (await res.json()) as SavedPreferences & {
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.message || data.error || "Save failed");
+      }
+      setSaved(data);
+
+      const status = await saveClientByokCredentials(
+        {
+          providerKind: byokProviderKind,
+          providerId: providerIdForByok,
+          modelId: model,
+          baseUrl: byokBaseUrl.trim() || undefined,
+          apiKey,
+        },
+        userId,
+      );
+      setByokStatus(status);
+      setInferenceMode("byok");
+      setByokApiKey("");
+      setSuccess(
+        `BYOK credentials saved on this device (hint …${status.keyHint}). Keys are never sent to settings APIs for storage.`,
+      );
       notifyInferenceConsentChanged(userId);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Save failed");
     } finally {
       setSaving(false);
     }
+  };
+
+  const onValidateByok = async () => {
+    setByokValidating(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      let apiKey = byokApiKey.trim();
+      if (!apiKey) {
+        const { loadClientByokCredentials } = await import(
+          "@/lib/inference/credentials/client"
+        );
+        const existing = await loadClientByokCredentials(userId);
+        apiKey = existing?.apiKey?.trim() ?? "";
+      }
+      const format = validateByokApiKeyFormat(apiKey);
+      if (!format.ok) {
+        throw new Error("Enter an API key to validate.");
+      }
+      const result = await probeByokCredentials({
+        providerKind: byokProviderKind,
+        providerId: resolveByokProviderId({
+          providerKind: byokProviderKind,
+          providerId: byokProviderKind,
+        }),
+        modelId: byokModelId.trim() || "probe",
+        baseUrl: byokBaseUrl.trim() || undefined,
+        apiKey,
+      });
+      if (!result.ok) {
+        throw new Error(result.error);
+      }
+      setSuccess("API key looks valid for this provider.");
+    } catch (validateError) {
+      setError(
+        validateError instanceof Error ? validateError.message : "Validation failed",
+      );
+    } finally {
+      setByokValidating(false);
+    }
+  };
+
+  const onClearByok = () => {
+    setError(null);
+    setSuccess(null);
+    clearClientByokCredentials(userId);
+    setByokStatus(null);
+    setByokApiKey("");
+    setClientInferenceMode("hosted", userId);
+    setInferenceMode("hosted");
+    setSuccess("BYOK credentials cleared for this account on this device.");
+    notifyInferenceConsentChanged(userId);
+    refreshLocalByok();
   };
 
   if (loading) {
@@ -188,8 +393,8 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
           Inference
         </h1>
         <p className={`${embedded ? "mt-2 max-w-xl text-[15px] leading-relaxed text-[var(--text-muted)]" : "mt-1 text-sm text-muted-foreground"}`}>
-          Choose which provider processes agent conversations. Remote providers
-          receive vault context only after you consent below.
+          Choose hosted platform inference or bring your own API key (BYOK).
+          Remote providers receive vault context only after you consent below.
         </p>
       </div>
 
@@ -208,103 +413,327 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
 
       <Card>
         <CardHeader>
-          <CardTitle>Provider & model</CardTitle>
+          <CardTitle>Credential mode</CardTitle>
           <CardDescription>
-            Default is OpenRouter when configured. Chutes appears when{" "}
-            <code className="text-xs">CHUTES_API_KEY</code> is set on the server.
+            Hosted mode uses server-configured keys. BYOK keeps your key in
+            account-scoped encrypted storage on this device and only passes it
+            through per request (never persisted on the server).
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <label className="flex flex-col gap-1.5 text-sm">
-            <span className="font-medium text-[var(--text-strong)]">Provider</span>
-            <select
-              className="rounded-md border border-border bg-background px-3 py-2 text-sm"
-              value={providerId}
-              onChange={(e) => onProviderChange(e.target.value)}
-            >
-              {(catalogue?.providers ?? []).map((provider) => (
-                <option
-                  key={provider.id}
-                  value={provider.id}
-                  disabled={!provider.available}
-                >
-                  {provider.displayName}
-                  {provider.available ? "" : " (unavailable)"}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {activeProvider ? (
-            <ProviderPrivacySummary provider={activeProvider} />
-          ) : null}
-
-          <label className="flex flex-col gap-1.5 text-sm">
-            <span className="font-medium text-[var(--text-strong)]">Model</span>
-            <select
-              className="rounded-md border border-border bg-background px-3 py-2 text-sm"
-              value={modelId}
-              onChange={(e) => setModelId(e.target.value)}
-              disabled={!activeProvider?.available || models.length === 0}
-            >
-              {models.length === 0 ? (
-                <option value={activeProvider?.defaultModelId ?? ""}>
-                  {activeProvider?.defaultModelId ?? "No models listed"}
-                </option>
-              ) : (
-                models.map((model) => (
-                  <option key={model.id} value={model.id}>
-                    {model.name ?? model.id}
-                    {model.confidentialCompute ? " · TEE flag" : ""}
-                    {model.tools === false ? " · no tools" : ""}
-                  </option>
-                ))
-              )}
-            </select>
-          </label>
-
-          {showConsentCheckbox ? (
-            <label className="flex items-start gap-2 text-sm leading-relaxed">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={consentChecked}
-                onChange={(e) => setConsentChecked(e.target.checked)}
-              />
-              <span>
-                I understand that this provider receives note and chat context
-                from the agent (system prompt, tool reads, and my messages) over
-                HTTPS. Retention practices are{" "}
-                <strong>unknown</strong> unless documented by the provider.
+        <CardContent className="flex flex-col gap-3">
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="radio"
+              name="inference-mode"
+              className="mt-1"
+              checked={inferenceMode === "hosted"}
+              onChange={() => {
+                setInferenceMode("hosted");
+                setClientInferenceMode("hosted", userId);
+                setSuccess(null);
+                notifyInferenceConsentChanged(userId);
+              }}
+            />
+            <span>
+              <span className="font-medium text-[var(--text-strong)]">Hosted</span>
+              <span className="block text-muted-foreground">
+                Platform OpenRouter / Chutes when the server has env keys.
               </span>
-            </label>
-          ) : alreadyConsented ? (
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="radio"
+              name="inference-mode"
+              className="mt-1"
+              checked={inferenceMode === "byok"}
+              onChange={() => {
+                setInferenceMode("byok");
+                setClientInferenceMode("byok", userId);
+                setSuccess(null);
+                notifyInferenceConsentChanged(userId);
+              }}
+            />
+            <span>
+              <span className="font-medium text-[var(--text-strong)]">
+                Bring your own key (BYOK)
+              </span>
+              <span className="block text-muted-foreground">
+                OpenAI, Anthropic, OpenRouter, Chutes, or any OpenAI-compatible
+                base URL.
+              </span>
+            </span>
+          </label>
+          {byokStatus?.configured ? (
             <p className="text-xs text-muted-foreground">
-              Consent recorded {saved?.providerConsents[providerId]}.
+              Stored key hint …{byokStatus.keyHint} ({byokStatus.wrapMode}-wrapped)
+              for {byokStatus.providerKind}.
             </p>
           ) : null}
-
-          <div className="flex items-center gap-2">
-            <Button type="button" onClick={() => void onSave()} disabled={saving}>
-              {saving ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Saving…
-                </>
-              ) : (
-                "Save"
-              )}
-            </Button>
-            <Link
-              href="/"
-              className="sq-control focus-ring inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-3 text-[13px] text-[var(--text-strong)] shadow-[var(--shadow-control)] hover:bg-[var(--surface-hover)]"
-            >
-              Back to desk
-            </Link>
-          </div>
         </CardContent>
       </Card>
+
+      {inferenceMode === "hosted" ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Provider & model</CardTitle>
+            <CardDescription>
+              Default is OpenRouter when configured. Chutes appears when{" "}
+              <code className="text-xs">CHUTES_API_KEY</code> is set on the server.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-[var(--text-strong)]">Provider</span>
+              <select
+                className="rounded-md border border-border bg-background px-3 py-2 text-sm"
+                value={providerId}
+                onChange={(e) => onProviderChange(e.target.value)}
+              >
+                {(catalogue?.providers ?? []).map((provider) => (
+                  <option
+                    key={provider.id}
+                    value={provider.id}
+                    disabled={!provider.available}
+                  >
+                    {provider.displayName}
+                    {provider.available ? "" : " (unavailable)"}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {activeProvider ? (
+              <ProviderPrivacySummary provider={activeProvider} />
+            ) : null}
+
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-[var(--text-strong)]">Model</span>
+              <select
+                className="rounded-md border border-border bg-background px-3 py-2 text-sm"
+                value={modelId}
+                onChange={(e) => setModelId(e.target.value)}
+                disabled={!activeProvider?.available || models.length === 0}
+              >
+                {models.length === 0 ? (
+                  <option value={activeProvider?.defaultModelId ?? ""}>
+                    {activeProvider?.defaultModelId ?? "No models listed"}
+                  </option>
+                ) : (
+                  models.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {model.name ?? model.id}
+                      {model.confidentialCompute ? " · TEE flag" : ""}
+                      {model.tools === false ? " · no tools" : ""}
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+
+            {showConsentCheckbox ? (
+              <ConsentCheckbox
+                checked={consentChecked}
+                onChange={setConsentChecked}
+              />
+            ) : alreadyConsented ? (
+              <p className="text-xs text-muted-foreground">
+                Consent recorded {saved?.providerConsents[providerId]}.
+              </p>
+            ) : null}
+
+            <div className="flex items-center gap-2">
+              <Button type="button" onClick={() => void onSaveHosted()} disabled={saving}>
+                {saving ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Saving…
+                  </>
+                ) : (
+                  "Save"
+                )}
+              </Button>
+              <BackLink />
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle>Your API credentials</CardTitle>
+            <CardDescription>
+              Keys stay account-scoped on this device. When vault encryption is
+              unlocked they are wrapped with your vault key; otherwise a
+              device-bound key is used. Cleared on sign-out of the in-memory
+              session; encrypted records never move to another account.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-[var(--text-strong)]">Provider</span>
+              <select
+                className="rounded-md border border-border bg-background px-3 py-2 text-sm"
+                value={byokProviderKind}
+                onChange={(e) => {
+                  setByokProviderKind(e.target.value as ByokProviderKind);
+                  setConsentChecked(
+                    Boolean(
+                      saved?.providerConsents[
+                        resolveByokProviderId({
+                          providerKind: e.target.value as ByokProviderKind,
+                          providerId: e.target.value,
+                        })
+                      ],
+                    ),
+                  );
+                }}
+              >
+                {BYOK_PROVIDER_OPTIONS.map((option) => (
+                  <option key={option.kind} value={option.kind}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {BYOK_PROVIDER_OPTIONS.find((o) => o.kind === byokProviderKind)
+              ?.needsBaseUrl ? (
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-medium text-[var(--text-strong)]">
+                  Base URL
+                </span>
+                <input
+                  className="rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  value={byokBaseUrl}
+                  onChange={(e) => setByokBaseUrl(e.target.value)}
+                  placeholder="https://api.example.com/v1"
+                  autoComplete="off"
+                />
+              </label>
+            ) : null}
+
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-[var(--text-strong)]">Model id</span>
+              <input
+                className="rounded-md border border-border bg-background px-3 py-2 text-sm"
+                value={byokModelId}
+                onChange={(e) => setByokModelId(e.target.value)}
+                placeholder="gpt-4o-mini"
+                autoComplete="off"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-[var(--text-strong)]">API key</span>
+              <input
+                type="password"
+                className="rounded-md border border-border bg-background px-3 py-2 text-sm"
+                value={byokApiKey}
+                onChange={(e) => setByokApiKey(e.target.value)}
+                placeholder={
+                  byokStatus?.configured
+                    ? `••••••••${byokStatus.keyHint} (enter to replace)`
+                    : "sk-…"
+                }
+                autoComplete="off"
+              />
+            </label>
+
+            {showConsentCheckbox ? (
+              <ConsentCheckbox
+                checked={consentChecked}
+                onChange={setConsentChecked}
+              />
+            ) : alreadyConsented ? (
+              <p className="text-xs text-muted-foreground">
+                Consent recorded{" "}
+                {
+                  saved?.providerConsents[
+                    resolveByokProviderId({
+                      providerKind: byokProviderKind,
+                      providerId: byokProviderKind,
+                    })
+                  ]
+                }
+                .
+              </p>
+            ) : null}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" onClick={() => void onSaveByok()} disabled={saving}>
+                {saving ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Saving…
+                  </>
+                ) : (
+                  "Save BYOK"
+                )}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void onValidateByok()}
+                disabled={byokValidating}
+              >
+                {byokValidating ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Validating…
+                  </>
+                ) : (
+                  "Validate key"
+                )}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onClearByok}
+                disabled={!byokStatus?.configured && inferenceMode !== "byok"}
+              >
+                Clear / remove
+              </Button>
+              <BackLink />
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </div>
+  );
+}
+
+function ConsentCheckbox({
+  checked,
+  onChange,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <label className="flex items-start gap-2 text-sm leading-relaxed">
+      <input
+        type="checkbox"
+        className="mt-1"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span>
+        I understand that this provider receives note and chat context from the
+        agent (system prompt, tool reads, and my messages) over HTTPS. Retention
+        practices are <strong>unknown</strong> unless documented by the provider.
+      </span>
+    </label>
+  );
+}
+
+function BackLink() {
+  return (
+    <Link
+      href="/"
+      className="sq-control focus-ring inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-3 text-[13px] text-[var(--text-strong)] shadow-[var(--shadow-control)] hover:bg-[var(--surface-hover)]"
+    >
+      Back to desk
+    </Link>
   );
 }
 

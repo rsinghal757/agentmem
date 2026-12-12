@@ -10,6 +10,18 @@ import {
   agentMaxStepsResponseFields,
   withAgentMaxStepsHeaders,
 } from "@/lib/agent/agent-step-response";
+import type {
+  ByokProviderKind,
+  InferenceCredentialMode,
+} from "@/types/inference-credentials";
+
+const BYOK_KINDS = new Set<ByokProviderKind>([
+  "openrouter",
+  "chutes",
+  "openai",
+  "anthropic",
+  "openai-compatible",
+]);
 
 export async function GET(request: Request) {
   const userId = await requireUserId();
@@ -17,18 +29,43 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const localVaultMode =
-    new URL(request.url).searchParams.get("vaultMode") === "local";
+  const url = new URL(request.url);
+  const localVaultMode = url.searchParams.get("vaultMode") === "local";
+  const inferenceModeParam = url.searchParams.get("inferenceMode");
+  const inferenceMode: InferenceCredentialMode =
+    inferenceModeParam === "byok" ? "byok" : "hosted";
+  const byokConfiguredParam = url.searchParams.get("byokConfigured");
+  const byokConfigured =
+    byokConfiguredParam === "1" || byokConfiguredParam === "true";
+  const providerIdParam = url.searchParams.get("providerId") || undefined;
+  const providerKindParam = url.searchParams.get("providerKind");
+  const byokProviderKind =
+    providerKindParam && BYOK_KINDS.has(providerKindParam as ByokProviderKind)
+      ? (providerKindParam as ByokProviderKind)
+      : undefined;
 
   try {
-    await resolveInferenceForUser(
+    const resolved = await resolveInferenceForUser(
       userId,
       getInferenceRegistry(),
       getInferencePreferencesStorage(),
-      { localVaultMode },
+      {
+        localVaultMode,
+        inferenceMode,
+        byokConfigured: inferenceMode === "byok" ? byokConfigured : undefined,
+        allowByokStatusWithoutKey: inferenceMode === "byok",
+        byokProviderId: providerIdParam,
+        byokProviderKind,
+      },
     );
     return withAgentMaxStepsHeaders(
-      NextResponse.json({ allowed: true, ...agentMaxStepsResponseFields() }),
+      NextResponse.json({
+        allowed: true,
+        inferenceMode: resolved.inferenceMode,
+        byokConfigured: inferenceMode === "byok" ? byokConfigured : false,
+        providerId: resolved.providerId,
+        ...agentMaxStepsResponseFields(),
+      }),
     );
   } catch (error) {
     if (error instanceof InferenceResolveError) {
@@ -38,6 +75,8 @@ export async function GET(request: Request) {
           error: error.code,
           message: error.message,
           providerId: error.providerId,
+          inferenceMode: error.inferenceMode ?? inferenceMode,
+          byokConfigured: inferenceMode === "byok" ? byokConfigured : false,
           settingsUrl: "/settings/inference",
           ...agentMaxStepsResponseFields(),
         }),
