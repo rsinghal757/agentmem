@@ -362,9 +362,10 @@ describe("relay sync completeness (P1-1)", () => {
       { authors: [pubkey], vaultId },
       { pageSize: 5 },
     );
-    expect(overflow.status).toBe("error");
-    if (overflow.status === "error") {
+    expect(overflow.status).toBe("incomplete");
+    if (overflow.status === "incomplete") {
       expect(overflow.error).toBe(PAGINATION_TIMESTAMP_TIE_OVERFLOW);
+      expect(overflow.completeness).toBe("incomplete_capped");
     }
 
     const userId = `trunc-${randomUUID()}`;

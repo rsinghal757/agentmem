@@ -1,8 +1,12 @@
 # Active Context: Obsidian Memory Agent
 
+## Hardening follow-up PR 2 — Items 3 & 4 (2026-12-12)
+
+- Branch `cursor/relay-cap-v1v2-reseal-18ab` targeting `dev` @ `8022232` (rebased onto #101): (Item 3) NIP-11 `limitation.max_limit` best-effort fetch/cache + explicit pull completeness (`verified_complete` / `unverified_ambiguous` / `incomplete_capped`); L1 silent-cap never claims verified completeness or advances watermarks; soft ambiguous keeps reconciliation eligible without fatal sync phase; uncapped same-second with NIP-11 headroom stays verified. (Item 4) Idempotent/resumable hosted V1→V2 reseal (`resealHostedHeadToV2` recover already-v2 / asymmetric tip heal; `upgradeV1EnvelopesToV2` with interrupt hooks + schema flip); HostedCas 409→outcome; local dual-CAS reseal. Regressions: `relay-nip11.test.ts`, `relay-silent-cap-ambiguity.test.ts`, `hosted-v1-v2-reseal-recovery.test.ts`.
+
 ## Hardening follow-up Items 1 & 2 (2026-12-12)
 
-- Branch `cursor/hardening-guest-adoption-create-only-4ee6` targeting `dev` @ `55641fe`: (1) All 4 guest→destination encryption adoption combinations — plaintext/plaintext, plaintext/encrypted, encrypted/plaintext (seal existing dest notes before enabling encryption), encrypted/encrypted with distinct passphrases; raw IDB ciphertext/AAD verification before finalize; full rollback of notes/key/encryption-on. (2) Atomic create-only note creation across IndexedDB (single txn), Postgres (conditional insert), API `createOnly` → 409 `NOTE_ALREADY_EXISTS`, UI Open existing / Choose another name. Permanent regressions in `encrypted-guest-adoption-matrix.test.ts` + `create-only-atomicity.test.ts` + `route.put.test.ts`. Verified: typecheck/lint/drizzle/`CI=true bun test` (1114 pass)/build.
+- Branch `cursor/hardening-guest-adoption-create-only-4ee6` targeting `dev` @ `55641fe` (merged as #101 / `8022232`): (1) All 4 guest→destination encryption adoption combinations — plaintext/plaintext, plaintext/encrypted, encrypted/plaintext (seal existing dest notes before enabling encryption), encrypted/encrypted with distinct passphrases; raw IDB ciphertext/AAD verification before finalize; full rollback of notes/key/encryption-on. (2) Atomic create-only note creation across IndexedDB (single txn), Postgres (conditional insert), API `createOnly` → 409 `NOTE_ALREADY_EXISTS`, UI Open existing / Choose another name. Permanent regressions in `encrypted-guest-adoption-matrix.test.ts` + `create-only-atomicity.test.ts` + `route.put.test.ts`.
 
 ## PR #99 re-verification cleanup (2026-12-12)
 

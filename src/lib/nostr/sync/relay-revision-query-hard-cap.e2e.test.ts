@@ -98,9 +98,10 @@ describe("Item 6 real queryEventsPage hard-cap (local WebSocket)", () => {
           { authors: [pubkey], vaultId },
           { pageSize: 10, pageTimeoutMs: 3_000 },
         );
-        expect(pull.status).toBe("error");
-        if (pull.status === "error") {
+        expect(pull.status).toBe("incomplete");
+        if (pull.status === "incomplete") {
           expect(pull.error).toBe(PAGINATION_RELAY_HARD_CAP);
+          expect(pull.completeness).toBe("incomplete_capped");
         }
         expect(pull.events.length).toBeLessThan(8);
       } finally {
@@ -144,9 +145,10 @@ describe("Item 6 real queryEventsPage hard-cap (local WebSocket)", () => {
           { authors: [pubkey], vaultId },
           { pageSize: 10, pageTimeoutMs: 3_000 },
         );
-        expect(pull.status).toBe("error");
-        if (pull.status === "error") {
+        expect(pull.status).toBe("incomplete");
+        if (pull.status === "incomplete") {
           expect(pull.error).toBe(PAGINATION_RELAY_HARD_CAP);
+          expect(pull.completeness).toBe("incomplete_capped");
         }
         expect(pull.events.length).toBeLessThan(15);
       } finally {
@@ -235,7 +237,9 @@ describe("Item 6 real queryEventsPage hard-cap (local WebSocket)", () => {
   }, 30_000);
 
   test("uncapped relay: 2 same-second events complete on initial + incremental since pull", async () => {
-    const relay = new MockNostrRelay();
+    // Declare generous NIP-11 max_limit so same-second cardinality is
+    // verified_complete (not soft-ambiguous).
+    const relay = new MockNostrRelay({ nip11MaxLimit: 500 });
     relay.start();
     const secret = generateSecretKey();
     const signer = new MemoryNostrSigner(secret);

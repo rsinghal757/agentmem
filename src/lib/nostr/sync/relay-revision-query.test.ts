@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { MemoryNostrSigner } from "@/lib/nostr/signers/memory-signer";
 import { queryMockRelayEvents } from "@/lib/nostr/test/mock-relay";
@@ -12,6 +12,7 @@ import {
   PAGINATION_TIMESTAMP_TIE_OVERFLOW,
   pullRevisionEventsFromRelay,
 } from "./relay-revision-query";
+import { clearRelayNip11CacheForTests } from "./relay-nip11";
 
 function cappedPublisher(events: Event[], reqCap: number): RelayPublisher {
   return {
@@ -84,6 +85,13 @@ describe("pullRevisionEventsFromRelay pagination boundaries", () => {
   const signer = new MemoryNostrSigner(secret);
   const pubkey = getPublicKey(secret);
 
+  beforeEach(() => {
+    clearRelayNip11CacheForTests();
+  });
+  afterEach(() => {
+    clearRelayNip11CacheForTests();
+  });
+
   test("retrieves all events when a timestamp tie splits across pages (< limit at boundary)", async () => {
     const rows: { createdAt: number; path: string }[] = [];
     for (let index = 0; index < 4; index += 1) {
@@ -101,9 +109,12 @@ describe("pullRevisionEventsFromRelay pagination boundaries", () => {
       publisher,
       relayUrl,
       { authors: [pubkey], vaultId },
-      { pageSize: 5 },
+      { pageSize: 5, relayMaxLimit: 500, skipNip11Lookup: true },
     );
     expect(pull.status).toBe("complete");
+    if (pull.status === "complete") {
+      expect(pull.completeness).toBe("verified_complete");
+    }
     expect(pull.events).toHaveLength(10);
   });
 
@@ -118,11 +129,12 @@ describe("pullRevisionEventsFromRelay pagination boundaries", () => {
       publisher,
       relayUrl,
       { authors: [pubkey], vaultId },
-      { pageSize: 5 },
+      { pageSize: 5, skipNip11Lookup: true },
     );
-    expect(pull.status).toBe("error");
-    if (pull.status === "error") {
+    expect(pull.status).toBe("incomplete");
+    if (pull.status === "incomplete") {
       expect(pull.error).toBe(PAGINATION_TIMESTAMP_TIE_OVERFLOW);
+      expect(pull.completeness).toBe("incomplete_capped");
     }
     expect(pull.events.length).toBeLessThan(8);
   });
@@ -138,10 +150,10 @@ describe("pullRevisionEventsFromRelay pagination boundaries", () => {
       publisher,
       relayUrl,
       { authors: [pubkey], vaultId },
-      { pageSize: 200 },
+      { pageSize: 200, skipNip11Lookup: true },
     );
-    expect(pull.status).toBe("error");
-    if (pull.status === "error") {
+    expect(pull.status).toBe("incomplete");
+    if (pull.status === "incomplete") {
       expect(pull.error).toBe(PAGINATION_TIMESTAMP_TIE_OVERFLOW);
     }
   });
@@ -159,7 +171,7 @@ describe("pullRevisionEventsFromRelay pagination boundaries", () => {
       publisher,
       relayUrl,
       { authors: [pubkey], vaultId },
-      { pageSize: 10 },
+      { pageSize: 10, relayMaxLimit: 500, skipNip11Lookup: true },
     );
     expect(pull.status).toBe("complete");
     expect(pull.events).toHaveLength(12);
@@ -180,11 +192,12 @@ describe("pullRevisionEventsFromRelay pagination boundaries", () => {
       publisher,
       relayUrl,
       { authors: [pubkey], vaultId },
-      { pageSize: 10 },
+      { pageSize: 10, skipNip11Lookup: true },
     );
-    expect(pull.status).toBe("error");
-    if (pull.status === "error") {
+    expect(pull.status).toBe("incomplete");
+    if (pull.status === "incomplete") {
       expect(pull.error).toBe(PAGINATION_RELAY_HARD_CAP);
+      expect(pull.completeness).toBe("incomplete_capped");
     }
     expect(pull.events.length).toBeLessThan(8);
   });
@@ -200,7 +213,7 @@ describe("pullRevisionEventsFromRelay pagination boundaries", () => {
       publisher,
       relayUrl,
       { authors: [pubkey], vaultId },
-      { pageSize: 3, maxPages: 2 },
+      { pageSize: 3, maxPages: 2, skipNip11Lookup: true },
     );
     expect(pull.status).toBe("error");
     if (pull.status === "error") {
@@ -220,9 +233,12 @@ describe("pullRevisionEventsFromRelay pagination boundaries", () => {
       publisher,
       relayUrl,
       { authors: [pubkey], vaultId },
-      { pageSize: 200 },
+      { pageSize: 200, relayMaxLimit: 500, skipNip11Lookup: true },
     );
     expect(pull.status).toBe("complete");
+    if (pull.status === "complete") {
+      expect(pull.completeness).toBe("verified_complete");
+    }
     expect(pull.events).toHaveLength(2);
   });
 
@@ -238,7 +254,7 @@ describe("pullRevisionEventsFromRelay pagination boundaries", () => {
       publisher,
       relayUrl,
       { authors: [pubkey], vaultId, since: 4_999 },
-      { pageSize: 200 },
+      { pageSize: 200, relayMaxLimit: 500, skipNip11Lookup: true },
     );
     expect(pull.status).toBe("complete");
     expect(pull.events).toHaveLength(2);

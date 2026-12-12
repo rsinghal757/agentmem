@@ -11,6 +11,7 @@ import {
   decryptNoteContentWithKeyRing,
   encryptNoteContent,
   isEncryptedNoteEnvelope,
+  peekEnvelopeCipherVersion,
 } from "./note-envelope";
 import { VaultCryptoEpochGuard } from "./vault-crypto-session-guard";
 import { VaultKeySession, VaultLockedError, type UnlockedVaultSession } from "./vault-session";
@@ -31,6 +32,7 @@ import {
 } from "./vault-volatile-search-sync";
 import { withEncryptWriteLifecycle } from "./vault-rotation-cancel-coordinator";
 import {
+  compareAndSetRawNoteAndRevision,
   compareAndSetRawRevisionMarkdown,
   compareAndSetRawVaultBlob,
 } from "./vault-raw-blob-cas";
@@ -286,6 +288,15 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       return;
     }
 
+    // Idempotent: already-v2 live head for this revision — never double-encrypt.
+    const liveRaw = await this.inner.read(params.userId, path);
+    if (liveRaw && peekEnvelopeCipherVersion(liveRaw) === 2) {
+      return;
+    }
+    if (peekEnvelopeCipherVersion(params.expectedCommittedContent) === 2) {
+      return;
+    }
+
     const session = this.cryptoGuard.assertEpochUnchanged(params.epoch);
     const envelopeV2 = await encryptNoteContent({
       vaultKey: session.vaultKey,
@@ -298,21 +309,13 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     });
     this.cryptoGuard.assertEpochUnchanged(params.epoch);
 
-    const revisionOutcome = await compareAndSetRawRevisionMarkdown(
-      this.inner,
-      params.userId,
-      params.expectedRevisionId,
-      params.expectedCommittedContent,
-      envelopeV2,
-    );
-    if (revisionOutcome !== "written") {
-      return;
-    }
-
-    await compareAndSetRawVaultBlob(
+    // Prefer atomic dual CAS so an interrupted reseal cannot leave revision v2
+    // with note head still on the v1 placeholder.
+    await compareAndSetRawNoteAndRevision(
       this.inner,
       params.userId,
       path,
+      params.expectedRevisionId,
       params.expectedCommittedContent,
       envelopeV2,
     );

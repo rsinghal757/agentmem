@@ -215,9 +215,10 @@ describe("relay sync hardening", () => {
         { authors: [pubkey], vaultId },
         { pageSize: 5 },
       );
-      expect(pull.status).toBe("error");
-      if (pull.status === "error") {
+      expect(pull.status).toBe("incomplete");
+      if (pull.status === "incomplete") {
         expect(pull.error).toBe(PAGINATION_TIMESTAMP_TIE_OVERFLOW);
+        expect(pull.completeness).toBe("incomplete_capped");
       }
     } finally {
       relay.stop();

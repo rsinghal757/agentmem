@@ -6,12 +6,14 @@ import {
   decryptNoteContentWithKeyRing,
   encryptNoteContent,
   isEncryptedNoteEnvelope,
+  peekEnvelopeCipherVersion,
   peekEnvelopeKeyId,
 } from "./note-envelope";
 import type { UnlockedVaultSession } from "./vault-session";
 import { withVaultKeyMutationLock } from "./vault-crypto-setup-lock";
 import { runVaultEnvelopeMigrationBarrier } from "./vault-rotation-cancel-coordinator";
 import {
+  compareAndSetRawNoteAndRevision,
   compareAndSetRawRevisionMarkdown,
   compareAndSetRawVaultBlob,
 } from "./vault-raw-blob-cas";
@@ -716,4 +718,377 @@ export async function purgePlaintextRevisionsOnStorage(
     return 0;
   }
   return inner.purgePlaintextRevisionsForUser(userId);
+}
+
+export type V1EnvelopeAtRestCounts = {
+  heads: number;
+  revisions: number;
+  total: number;
+};
+
+/** Count leftover v1 envelopes (heads + revision history). */
+export async function countV1EnvelopesAtRest(
+  storage: VaultStorage,
+  userId: string,
+): Promise<V1EnvelopeAtRestCounts> {
+  let heads = 0;
+  let revisions = 0;
+  const paths = await getUnderlyingVaultStorage(storage).list(userId, "", true);
+  for (const path of paths) {
+    const raw = await readRawVaultBlob(storage, userId, path);
+    if (raw !== null && peekEnvelopeCipherVersion(raw) === 1) {
+      heads += 1;
+    }
+  }
+  const revisionRows = await listRawRevisionBlobs(storage, userId);
+  for (const revision of revisionRows) {
+    if (revision.markdown !== null && peekEnvelopeCipherVersion(revision.markdown) === 1) {
+      revisions += 1;
+    }
+  }
+  return { heads, revisions, total: heads + revisions };
+}
+
+export type UpgradeV1ToV2Progress = {
+  upgraded: number;
+  skipped: number;
+  errors: number;
+  conflicts: number;
+  remainingV1: number;
+  /**
+   * True when every note head + revision envelope is v2 (data plane done).
+   * Schema/metadata flip may still be pending.
+   */
+  dataComplete: boolean;
+  /**
+   * True after dataComplete and the vault encryption schema marker has been
+   * flipped to v2 (or no marker was requested).
+   */
+  complete: boolean;
+};
+
+export type UpgradeV1EnvelopesToV2Params = {
+  storage: VaultStorage;
+  userId: string;
+  session: UnlockedVaultSession;
+  onProgress?: (progress: UpgradeV1ToV2Progress) => void;
+  /**
+   * Optional vault encryption metadata/version flip. Invoked only after every
+   * note+revision envelope is already v2. Must be idempotent. Interrupted
+   * reseals that stop before this runs remain recoverable: a retry re-scans,
+   * skips already-v2 rows, then flips.
+   */
+  flipEncryptionSchemaToV2?: () => Promise<void> | void;
+  /** Test hook: throw/abort after N successful upgrades (simulates mid-flight crash). */
+  interruptAfterUpgradesForTests?: number;
+};
+
+type UpgradeOutcome = "upgraded" | "skipped" | "conflict" | "error";
+
+let beforeV1HeadUpgradeHookForTests:
+  | ((ctx: { path: string }) => void | Promise<void>)
+  | null = null;
+let beforeV1RevisionUpgradeHookForTests:
+  | ((ctx: { revisionId: string }) => void | Promise<void>)
+  | null = null;
+let beforeSchemaFlipHookForTests: (() => void | Promise<void>) | null = null;
+
+export function setBeforeV1HeadUpgradeHookForTests(
+  hook: ((ctx: { path: string }) => void | Promise<void>) | null,
+): void {
+  beforeV1HeadUpgradeHookForTests = hook;
+}
+
+export function setBeforeV1RevisionUpgradeHookForTests(
+  hook: ((ctx: { revisionId: string }) => void | Promise<void>) | null,
+): void {
+  beforeV1RevisionUpgradeHookForTests = hook;
+}
+
+export function setBeforeSchemaFlipHookForTests(
+  hook: (() => void | Promise<void>) | null,
+): void {
+  beforeSchemaFlipHookForTests = hook;
+}
+
+export function resetV1UpgradeHooksForTests(): void {
+  beforeV1HeadUpgradeHookForTests = null;
+  beforeV1RevisionUpgradeHookForTests = null;
+  beforeSchemaFlipHookForTests = null;
+}
+
+async function readRevisionMarkdown(
+  storage: VaultStorage,
+  userId: string,
+  revisionId: string,
+): Promise<string | null> {
+  const inner = getUnderlyingVaultStorage(storage);
+  if (!isRevisionCapableStorage(inner)) return null;
+  const revision = await inner.getRevision(userId, revisionId);
+  return revision?.markdown ?? null;
+}
+
+async function upgradeV1HeadEnvelope(params: {
+  storage: VaultStorage;
+  userId: string;
+  path: string;
+  session: UnlockedVaultSession;
+}): Promise<UpgradeOutcome> {
+  const raw = await readRawVaultBlob(params.storage, params.userId, params.path);
+  if (raw === null) return "skipped";
+  const version = peekEnvelopeCipherVersion(raw);
+  if (version === 2) return "skipped";
+  if (version !== 1) return "skipped";
+
+  const snapshot = raw;
+  const binding = await resolveHeadBinding(params.storage, params.userId, params.path);
+  if (!binding.noteId || !binding.revisionId) return "error";
+
+  if (beforeV1HeadUpgradeHookForTests) {
+    await beforeV1HeadUpgradeHookForTests({ path: params.path });
+  }
+
+  try {
+    const plaintext = await decryptNoteContentWithKeyRing({
+      keyRing: params.session.decryptKeyRing,
+      userId: params.userId,
+      path: normalizeVaultPath(params.path),
+      envelope: snapshot,
+    });
+    const envelopeV2 = await encryptNoteContent({
+      vaultKey: params.session.vaultKey,
+      keyId: params.session.keyId,
+      userId: params.userId,
+      path: normalizeVaultPath(params.path),
+      plaintext,
+      noteId: binding.noteId,
+      revisionId: binding.revisionId,
+    });
+    if (peekEnvelopeCipherVersion(envelopeV2) !== 2) return "error";
+
+    const tipMarkdown = await readRevisionMarkdown(
+      params.storage,
+      params.userId,
+      binding.revisionId,
+    );
+
+    // Asymmetric heal: tip revision already v2 from an interrupted sequential
+    // reseal — CAS the note head only onto that live v2 (or freshly sealed v2).
+    if (tipMarkdown && peekEnvelopeCipherVersion(tipMarkdown) === 2) {
+      const noteOutcome = await compareAndSetRawVaultBlob(
+        params.storage,
+        params.userId,
+        params.path,
+        snapshot,
+        tipMarkdown,
+      );
+      if (noteOutcome === "written") return "upgraded";
+      const after = await readRawVaultBlob(params.storage, params.userId, params.path);
+      if (after && peekEnvelopeCipherVersion(after) === 2) return "skipped";
+      if (noteOutcome === "conflict") return "conflict";
+      return "error";
+    }
+
+    // Matching v1 placeholder on note + tip revision → atomic dual CAS.
+    if (tipMarkdown === snapshot) {
+      const dual = await compareAndSetRawNoteAndRevision(
+        params.storage,
+        params.userId,
+        params.path,
+        binding.revisionId,
+        snapshot,
+        envelopeV2,
+      );
+      if (dual.status === "written") return "upgraded";
+      const after = await readRawVaultBlob(params.storage, params.userId, params.path);
+      if (after && peekEnvelopeCipherVersion(after) === 2) return "skipped";
+      if (dual.status === "conflict") return "conflict";
+      return "error";
+    }
+
+    // Head v1 with a divergent tip — upgrade the note head only; revision pass
+    // will seal historical / divergent tip rows independently.
+    const noteOutcome = await compareAndSetRawVaultBlob(
+      params.storage,
+      params.userId,
+      params.path,
+      snapshot,
+      envelopeV2,
+    );
+    if (noteOutcome === "written") return "upgraded";
+    const after = await readRawVaultBlob(params.storage, params.userId, params.path);
+    if (after && peekEnvelopeCipherVersion(after) === 2) return "skipped";
+    if (noteOutcome === "conflict") return "conflict";
+    return "error";
+  } catch {
+    return "error";
+  }
+}
+
+async function upgradeV1RevisionEnvelope(params: {
+  storage: VaultStorage;
+  userId: string;
+  revision: NoteRevision;
+  session: UnlockedVaultSession;
+}): Promise<UpgradeOutcome> {
+  const { revisionId, path, markdown, noteId } = params.revision;
+  if (markdown === null) return "skipped";
+  const version = peekEnvelopeCipherVersion(markdown);
+  if (version === 2) return "skipped";
+  if (version !== 1) return "skipped";
+
+  const snapshot = markdown;
+  if (beforeV1RevisionUpgradeHookForTests) {
+    await beforeV1RevisionUpgradeHookForTests({ revisionId });
+  }
+  try {
+    const plaintext = await decryptNoteContentWithKeyRing({
+      keyRing: params.session.decryptKeyRing,
+      userId: params.userId,
+      path: normalizeVaultPath(path),
+      envelope: snapshot,
+    });
+    const envelopeV2 = await encryptNoteContent({
+      vaultKey: params.session.vaultKey,
+      keyId: params.session.keyId,
+      userId: params.userId,
+      path: normalizeVaultPath(path),
+      plaintext,
+      noteId,
+      revisionId,
+    });
+    if (peekEnvelopeCipherVersion(envelopeV2) !== 2) return "error";
+
+    const outcome = await compareAndSetRawRevisionMarkdown(
+      params.storage,
+      params.userId,
+      revisionId,
+      snapshot,
+      envelopeV2,
+    );
+    if (outcome === "written") return "upgraded";
+    const after = await listRawRevisionBlobs(params.storage, params.userId);
+    const live = after.find((row) => row.revisionId === revisionId)?.markdown ?? null;
+    if (live && peekEnvelopeCipherVersion(live) === 2) return "skipped";
+    if (outcome === "conflict") return "conflict";
+    return "error";
+  } catch {
+    return "error";
+  }
+}
+
+/**
+ * Idempotent, resumable upgrade of leftover v1 note/revision envelopes to v2.
+ *
+ * Recovers cleanly from mid-flight interruption at any stage:
+ * - partial notes upgraded
+ * - partial revisions upgraded
+ * - all data v2 but schema/metadata flip not yet applied
+ * - concurrent/retried calls (already-v2 rows are skipped; never double-encrypt)
+ */
+export async function upgradeV1EnvelopesToV2(
+  params: UpgradeV1EnvelopesToV2Params,
+): Promise<UpgradeV1ToV2Progress> {
+  const totals = await countV1EnvelopesAtRest(params.storage, params.userId);
+  const progress: UpgradeV1ToV2Progress = {
+    upgraded: 0,
+    skipped: 0,
+    errors: 0,
+    conflicts: 0,
+    remainingV1: totals.total,
+    dataComplete: totals.total === 0,
+    complete: false,
+  };
+  const report = () => params.onProgress?.({ ...progress });
+  let upgradesThisRun = 0;
+  const interruptAfter = params.interruptAfterUpgradesForTests;
+
+  return runVaultEnvelopeMigrationBarrier(() =>
+    withVaultKeyMutationLock(async () => {
+      const paths = await getUnderlyingVaultStorage(params.storage).list(
+        params.userId,
+        "",
+        true,
+      );
+
+      for (let round = 0; round < 12; round += 1) {
+        let retries = 0;
+        for (const path of paths) {
+          if (interruptAfter != null && upgradesThisRun >= interruptAfter) {
+            progress.remainingV1 = (
+              await countV1EnvelopesAtRest(params.storage, params.userId)
+            ).total;
+            progress.dataComplete = progress.remainingV1 === 0;
+            report();
+            return progress;
+          }
+          const outcome = await upgradeV1HeadEnvelope({
+            storage: params.storage,
+            userId: params.userId,
+            path,
+            session: params.session,
+          });
+          if (outcome === "upgraded") {
+            progress.upgraded += 1;
+            upgradesThisRun += 1;
+          } else if (outcome === "skipped") progress.skipped += 1;
+          else if (outcome === "conflict") {
+            progress.conflicts += 1;
+            retries += 1;
+          } else if (outcome === "error") progress.errors += 1;
+          report();
+        }
+        if (retries === 0) break;
+      }
+
+      for (let round = 0; round < 12; round += 1) {
+        const revisions = await listRawRevisionBlobs(params.storage, params.userId);
+        let retries = 0;
+        for (const revision of revisions) {
+          if (interruptAfter != null && upgradesThisRun >= interruptAfter) {
+            progress.remainingV1 = (
+              await countV1EnvelopesAtRest(params.storage, params.userId)
+            ).total;
+            progress.dataComplete = progress.remainingV1 === 0;
+            report();
+            return progress;
+          }
+          const outcome = await upgradeV1RevisionEnvelope({
+            storage: params.storage,
+            userId: params.userId,
+            revision,
+            session: params.session,
+          });
+          if (outcome === "upgraded") {
+            progress.upgraded += 1;
+            upgradesThisRun += 1;
+          } else if (outcome === "skipped") progress.skipped += 1;
+          else if (outcome === "conflict") {
+            progress.conflicts += 1;
+            retries += 1;
+          } else if (outcome === "error") progress.errors += 1;
+          report();
+        }
+        if (retries === 0) break;
+      }
+
+      const after = await countV1EnvelopesAtRest(params.storage, params.userId);
+      progress.remainingV1 = after.total;
+      progress.dataComplete = after.total === 0;
+      report();
+
+      if (progress.dataComplete) {
+        if (beforeSchemaFlipHookForTests) {
+          await beforeSchemaFlipHookForTests();
+        }
+        if (params.flipEncryptionSchemaToV2) {
+          await params.flipEncryptionSchemaToV2();
+        }
+        progress.complete = true;
+        report();
+      }
+
+      return progress;
+    }),
+  );
 }

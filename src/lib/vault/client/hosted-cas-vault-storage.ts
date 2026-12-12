@@ -164,6 +164,12 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
         nextContent,
       }),
     });
+    if (response.status === 409) {
+      const payload = (await response.json().catch(() => ({}))) as {
+        outcome?: VaultRawBlobCasOutcome;
+      };
+      return payload.outcome ?? "conflict";
+    }
     if (!response.ok) {
       throw new Error("hosted_note_cas_failed");
     }
@@ -189,6 +195,12 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
         nextMarkdown,
       }),
     });
+    if (response.status === 409) {
+      const payload = (await response.json().catch(() => ({}))) as {
+        outcome?: VaultRawBlobCasOutcome;
+      };
+      return payload.outcome ?? "conflict";
+    }
     if (!response.ok) {
       throw new Error("hosted_revision_cas_failed");
     }
@@ -216,6 +228,14 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
         nextContent,
       }),
     });
+    // 409 carries a typed CAS outcome — return it so reseal can recover
+    // idempotently when the live blob is already v2.
+    if (response.status === 409) {
+      const payload = (await response.json().catch(() => ({}))) as {
+        outcome?: VaultDualBlobCasOutcome;
+      };
+      return payload.outcome ?? { status: "conflict" };
+    }
     if (!response.ok) {
       throw new Error("hosted_dual_cas_failed");
     }
