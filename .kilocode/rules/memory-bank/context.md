@@ -2,7 +2,7 @@
 
 ## Wave 3 Final Acceptance & Roadmap (2026-12-12)
 
-- Branch `cursor/wave3-acceptance-roadmap-096d` targeting `dev`: repeatable 15-step two-profile multi-relay Playwright E2E (`e2e/`, `bun run test:e2e:acceptance`), acceptance identity/inference stubs, keyless local-guest hardening, sync force-full + stale sync-status fixes, roadmap honesty docs (`docs/roadmap/17-wave3-acceptance-and-roadmap.md`, updated `09`/`10`). Full clean validation + **15/15** E2E pass logged under `/opt/cursor/artifacts/mvp-15-step-acceptance.log.md`. Outstanding: `main` cut, production deploy, live Clerk/Stripe/public-relay smoke.
+- Branch `cursor/wave3-acceptance-roadmap-096d` targeting `dev`: repeatable 15-step two-profile multi-relay Playwright E2E (`e2e/`, `bun run test:e2e:acceptance`), acceptance identity/inference stubs, keyless local-guest hardening, sync force-full + stale sync-status fixes, roadmap honesty docs (`docs/roadmap/17-wave3-acceptance-and-roadmap.md`, updated `09`/`10`). Full clean validation + **15/15** E2E pass logged under `/opt/cursor/artifacts/mvp-15-step-acceptance.log.md`. CI follow-up: `NostrIdentitySettings` remount test now waits for the async local-key connect instead of asserting after one flush. Outstanding: `main` cut, production deploy, live Clerk/Stripe/public-relay smoke.
 
 ## Wave 3 / P2-4 Folder-level agent permissions & note exclusions (2026-12-12)
 
