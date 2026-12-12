@@ -1238,6 +1238,7 @@ function AgentDockChat({
                           path: pending.path,
                           content: pending.nextContent,
                           reason: pending.reason,
+                          expectedRevisionId: pending.expectedRevisionId,
                         },
                         {
                           vaultMode: pending.originVaultMode!,

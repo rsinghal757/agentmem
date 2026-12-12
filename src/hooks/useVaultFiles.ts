@@ -40,6 +40,8 @@ export function useVaultFile(path: string | null) {
     frontmatter: data?.frontmatter,
     wikilinks: (data?.wikilinks as string[]) || [],
     wordCount: data?.wordCount || 0,
+    noteId: data?.noteId ?? null,
+    currentRevisionId: data?.currentRevisionId ?? null,
     isLoading,
     error,
     refresh: mutate,

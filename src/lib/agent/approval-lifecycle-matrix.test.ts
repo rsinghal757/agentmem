@@ -188,6 +188,7 @@ describe("approval lifecycle matrix", () => {
       previousContent: null,
       nextContent: "b",
       diffSummary: "1",
+      expectedRevisionId: null,
     };
     const key = pendingWriteApprovalStorageKey("cleared", "w1");
     const record = {
@@ -221,6 +222,7 @@ describe("approval lifecycle matrix", () => {
             previousContent: "a",
             nextContent: "b",
             diffSummary: "1",
+            expectedRevisionId: null,
           },
         },
         messages,

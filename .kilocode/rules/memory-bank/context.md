@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 2 / P1-2 Concurrent edits & expectedRevisionId (2026-12-12)
+
+- Branch `cursor/expected-revision-cas-7c9d` targeting `dev`: optimistic concurrency via `expectedRevisionId` on editor saves, agent write/link/delete, approval apply, and undo. Stale mutations throw `VaultRevisionConflictError` and preserve divergent content (orphan branch tip when supported, else conflict sibling path). `vault_read` / file read APIs expose `currentRevisionId`; PUT `/api/vault/files` returns 409 on conflict. Permanent regression suite `src/lib/vault/expected-revision-cas.test.ts`.
+
 ## Wave 2 / P1-4 Encryption consistency (2026-12-12)
 
 - Branch `cursor/encryption-consistency-p1-4-2500` targeting `dev`: hosted encrypted writes reseal to **v2** envelopes after note/revision ids exist (`writeHostedEncryptedNote` / `resealHostedHeadToV2` + PUT returns `noteId`/`currentRevisionId`); merge/move paths reseal heads to v2; wrapped-key **import** (`VaultKeySession.importWrappedKey` + settings UI) for fresh-device recovery; permanent regressions in `encryption-consistency-p1-4.test.ts`.

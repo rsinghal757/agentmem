@@ -116,6 +116,8 @@ export type PendingWriteApproval = {
   previousContent: string | null;
   nextContent: string;
   diffSummary: string;
+  /** Live head when the proposal was deferred — re-checked on approve. */
+  expectedRevisionId: string | null;
 };
 
 function toolCallIsProviderExecuted(
@@ -296,15 +298,34 @@ export async function capturePostMutationContent(
 async function captureWriteSnapshot(
   userId: string,
   input: unknown,
-): Promise<{ previous: string | null; next: string | null; path: string | null }> {
+): Promise<{
+  previous: string | null;
+  next: string | null;
+  path: string | null;
+  expectedRevisionId: string | null;
+}> {
   const parsed = vaultWriteInputSchema.safeParse(stripToolCallOrigin(input));
   if (!parsed.success) {
-    return { previous: null, next: null, path: null };
+    return { previous: null, next: null, path: null, expectedRevisionId: null };
   }
   const storage = getClientVaultStorage();
   const path = normalizeVaultPath(parsed.data.path);
   const previous = await storage.read(userId, path);
-  return { previous, next: parsed.data.content, path };
+  if (parsed.data.expectedRevisionId !== undefined) {
+    return {
+      previous,
+      next: parsed.data.content,
+      path,
+      expectedRevisionId: parsed.data.expectedRevisionId,
+    };
+  }
+  const headRef = await readHeadRevisionRef(userId, path, storage);
+  return {
+    previous,
+    next: parsed.data.content,
+    path,
+    expectedRevisionId: headRef.revisionId,
+  };
 }
 
 /** Runs vault tool calls against IndexedDB when the model streams client-side tools. */
@@ -435,6 +456,7 @@ export function createClientVaultToolOnToolCall({
                 previousContent: snapshot.previous,
                 nextContent: snapshot.next,
                 diffSummary: buildQuickDiff(snapshot.previous, snapshot.next),
+                expectedRevisionId: snapshot.expectedRevisionId,
               },
             });
           } else {

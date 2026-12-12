@@ -5,6 +5,8 @@ import { hostedVaultReadMetadata } from "@/lib/vault/server/encryption-policy";
 import { requireUserId } from "@/lib/auth";
 import { normalizeVaultPath } from "@/lib/vault/paths";
 import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
+import { VaultRevisionConflictError } from "@/lib/vault/errors";
+import { writeNoteWithExpectedRevision } from "@/lib/vault/expected-revision-mutation";
 
 /** GET /api/vault/files?path=&recursive=false — List vault files */
 export async function GET(request: Request) {
@@ -84,7 +86,12 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { path, content } = await request.json();
+  const body = await request.json();
+  const { path, content, expectedRevisionId } = body as {
+    path?: string;
+    content?: string;
+    expectedRevisionId?: string | null;
+  };
 
   if (!path || typeof content !== "string") {
     return NextResponse.json(
@@ -96,8 +103,18 @@ export async function PUT(request: Request) {
   const normalizedPath = normalizeVaultPath(path);
 
   try {
-    await getPolicyVaultStorage(userId).write(userId, normalizedPath, content);
-    const storage = getVaultStorage();
+    const storage = getPolicyVaultStorage(userId);
+    if (expectedRevisionId !== undefined) {
+      await writeNoteWithExpectedRevision(
+        storage,
+        userId,
+        normalizedPath,
+        content,
+        expectedRevisionId,
+      );
+    } else {
+      await storage.write(userId, normalizedPath, content);
+    }
     const noteHead =
       isRevisionCapableStorage(storage)
         ? await storage.getNoteHead(userId, normalizedPath)
@@ -109,6 +126,19 @@ export async function PUT(request: Request) {
       currentRevisionId: noteHead?.currentRevisionId ?? null,
     });
   } catch (error) {
+    if (error instanceof VaultRevisionConflictError) {
+      return NextResponse.json(
+        {
+          error: error.message,
+          conflict: true,
+          expectedRevisionId: error.expectedRevisionId,
+          actualRevisionId: error.actualRevisionId,
+          orphanRevisionId: error.preservation.orphanRevisionId,
+          conflictPath: error.preservation.conflictPath,
+        },
+        { status: 409 },
+      );
+    }
     if (
       error instanceof Error &&
       (error.name === "HostedPlaintextVaultWriteError" ||

@@ -2,6 +2,7 @@ import { isToolUIPart, type UIMessage } from "ai";
 import type { AgentPermissionPolicy } from "@/types/agent-permissions";
 import type { VaultStorage } from "@/types/vault";
 import { normalizeVaultPath } from "@/lib/vault/paths";
+import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import { vaultWriteInputSchema } from "@/lib/vault/vault-tool-schemas";
 import { buildLineDiffSummary } from "./agent-edit-audit";
 import type { PendingWriteApproval } from "./client-vault-tool-handler";
@@ -63,6 +64,18 @@ export async function reconstructPendingWriteApprovalsFromMessages(options: {
       const previous = await options.storage.read(options.userId, path);
       const next = parsed.data.content;
       const origin = parseToolCallOrigin(part.input);
+      let expectedRevisionId =
+        parsed.data.expectedRevisionId !== undefined
+          ? parsed.data.expectedRevisionId
+          : null;
+      if (
+        parsed.data.expectedRevisionId === undefined &&
+        isRevisionCapableStorage(options.storage)
+      ) {
+        const head = await options.storage.getNoteHead(options.userId, path);
+        expectedRevisionId =
+          head && !head.deleted ? head.currentRevisionId : null;
+      }
       pending.push({
         threadId: options.threadId,
         toolCallId: part.toolCallId,
@@ -74,6 +87,7 @@ export async function reconstructPendingWriteApprovalsFromMessages(options: {
         previousContent: previous,
         nextContent: next,
         diffSummary: buildLineDiffSummary(previous, next),
+        expectedRevisionId,
       });
     }
   }

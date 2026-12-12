@@ -1,5 +1,6 @@
 import type { VaultToolName } from "@/lib/vault/vault-tool-names";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
+import { restoreRevisionWithExpectedHead } from "@/lib/vault/expected-revision-mutation";
 import { VaultLockedError } from "@/lib/crypto/vault-session";
 import type { NoteRevision, VaultStorage } from "@/types/vault";
 
@@ -208,7 +209,14 @@ export async function undoAgentEdit(
   }
 
   if (entry.beforeRevisionId && isRevisionCapableStorage(storage)) {
-    await storage.restoreRevision(userId, entry.beforeRevisionId);
+    // Require the live head to still be the agent edit's afterRevisionId so a
+    // later user/agent edit is never silently destroyed by undo.
+    await restoreRevisionWithExpectedHead(
+      storage,
+      userId,
+      entry.beforeRevisionId,
+      entry.afterRevisionId,
+    );
     return;
   }
 

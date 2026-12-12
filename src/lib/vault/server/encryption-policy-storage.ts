@@ -179,6 +179,28 @@ export class EncryptionPolicyVaultStorage implements VaultStorage {
 
     return inner.restoreRevision(userId, revisionId);
   }
+
+  async storeOrphanRevision(userId: string, revision: NoteRevision): Promise<void> {
+    this.assertUser(userId);
+    await this.revisionInner().storeOrphanRevision(userId, revision);
+  }
+
+  async applySyncedRevision(
+    userId: string,
+    revision: NoteRevision,
+  ): Promise<import("@/lib/vault/sync-apply-cas").SyncApplyResult> {
+    this.assertUser(userId);
+    return this.revisionInner().applySyncedRevision(userId, revision);
+  }
+
+  async commitMergeRevision(
+    userId: string,
+    commit: import("@/lib/vault/revision-cas").MergeRevisionCommit,
+  ): Promise<NoteHead> {
+    this.assertUser(userId);
+    await this.assertWriteAllowed(commit.path, commit.noteContent);
+    return this.revisionInner().commitMergeRevision(userId, commit);
+  }
 }
 
 export function isEncryptionPolicyVaultStorage(

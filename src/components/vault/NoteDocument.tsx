@@ -51,6 +51,7 @@ const VISUAL_BLOCK_TAGS: Partial<Record<RibbonCommand, string>> = {
 type BoundWriteFile = (
   path: string,
   content: string,
+  options?: { expectedRevisionId?: string | null },
 ) => Promise<{ success: true; path: string }>;
 
 type EditSession = {
@@ -60,6 +61,7 @@ type EditSession = {
   frontmatterBlock: string;
   writeFile: BoundWriteFile;
   initialBody: string;
+  expectedRevisionId: string | null;
 };
 
 export function NoteDocument({
@@ -67,8 +69,17 @@ export function NoteDocument({
   hrefForNote = buildVaultHref,
   homeHref = "/",
 }: NoteDocumentProps) {
-  const { content, frontmatter, wikilinks, wordCount, isLoading, error, refresh } =
-    useVaultFile(path);
+  const {
+    content,
+    frontmatter,
+    wikilinks,
+    wordCount,
+    currentRevisionId,
+    noteId: loadedNoteId,
+    isLoading,
+    error,
+    refresh,
+  } = useVaultFile(path);
   const { files, refresh: refreshFiles } = useVaultFiles("", true);
   const { mode, vaultCacheKey, writeFile } = useVaultClient();
   const { userId } = useVaultMode();
@@ -169,6 +180,7 @@ export function NoteDocument({
       await session.writeFile(
         session.path,
         serializeNoteContent(session.frontmatterBlock, nextBody),
+        { expectedRevisionId: session.expectedRevisionId },
       );
       await Promise.all([refresh(), refreshFiles()]);
       return true;
@@ -196,6 +208,7 @@ export function NoteDocument({
       frontmatterBlock,
       writeFile,
       initialBody: body,
+      expectedRevisionId: currentRevisionId ?? null,
     };
     setVisualHtml(initialHtml);
     setSaveError(null);
@@ -254,6 +267,10 @@ export function NoteDocument({
   ]);
 
   useEffect(() => {
+    if (loadedNoteId) {
+      setStableNoteId(loadedNoteId);
+      return;
+    }
     if (!userId) {
       setStableNoteId(null);
       return;
@@ -263,7 +280,7 @@ export function NoteDocument({
     void storage.getNoteHead(userId, path).then((head) => {
       setStableNoteId(head?.noteId ?? null);
     });
-  }, [userId, path, content]);
+  }, [userId, path, content, loadedNoteId]);
 
   useEffect(() => {
     if (editingPath !== path) {
