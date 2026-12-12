@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Verification follow-up (A1/R1/A2/C1/P3) (2026-12-12)
+
+- Branch `cursor/verification-followup-fixes-b906` targeting `dev` @ `ae5cb51`: surgical fixes from independent re-verification. (P1 A1) encrypted→plaintext adoption rollback snapshots/restores destination revision history (not only note heads) before deleting dest key. (P1 R1) asymmetric V1→V2 reseal recovery refuses when live head `revisionId` advanced (`HostedV2ResealConflictError`); same guard in note-migration asymmetric heal. (P2 A2) raw plaintext-leak check skips empty/short strings that false-positive against envelope prefix/base64; requires parseable envelope + round-trip. (P2 C1) Desk daily journal uses `createOnly: true` and opens existing on `VaultNoteAlreadyExistsError`. (P3) adoption passphrases no longer `.trim()`. Permanent regressions in matrix / reseal-recovery / create-only suites. Silent relay-cap logic untouched.
+
 ## Hardening follow-up PR 3 — Item 5 (2026-12-12)
 
 - Branch `cursor/raw-idb-e2e-ci-aa07` targeting `dev` @ `3a55772` (includes #101+#102): (Item 5) Upgrade `production-hardening.e2e.ts` with genuine raw IndexedDB inspection of app-written records — (a) encrypted vault `agentmem-vault`/`notes` asserts `0xmem:enc:v1:` envelope and no plaintext after UI save; (b) durable local chats written via AgentDock “New conversation” into real `agentmem-chat`/`chat_threads`, survive reload+lock, isolated by `${local-guest:…}\0local` scope; (c) create-only collision UI Open existing / Choose another name with raw IDB byte-identical non-overwrite. Wire `e2e-hardening` + `e2e-acceptance` GitHub Actions jobs (Playwright Chromium, no Clerk secrets) parallel with `quality`. Roadmap `17-wave3-acceptance-and-roadmap.md` documents follow-up Items 1–5.

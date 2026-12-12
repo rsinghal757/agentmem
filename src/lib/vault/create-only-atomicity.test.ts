@@ -94,4 +94,50 @@ describe("UI create-note collision handling", () => {
     expect(err.errorCode).toBe("NOTE_ALREADY_EXISTS");
     expect(err.path).toBe("folder/note.md");
   });
+
+  test("P2 C1: Desk daily journal uses createOnly and opens existing on collision", () => {
+    const desk = readFileSync(
+      join(import.meta.dir, "../../components/workspace/Desk.tsx"),
+      "utf8",
+    );
+    expect(desk).toContain("createOnly: true");
+    expect(desk).toContain("VaultNoteAlreadyExistsError");
+    expect(desk).toContain("openTodaysJournal");
+    // createOnly must apply to the daily journal write, not only new-note form.
+    const journalWrite = desk.slice(
+      desk.indexOf("openTodaysJournal"),
+      desk.indexOf("router.push(`/vault/${journalPath}`)"),
+    );
+    expect(journalWrite).toContain("createOnly: true");
+    expect(journalWrite).toContain("VaultNoteAlreadyExistsError");
+  });
+
+  test("P2 C1: concurrent/pre-existing daily journal is never overwritten", async () => {
+    const storage = createTestIndexedDbVaultStorage(indexedDB);
+    const userId = "daily-journal-race";
+    const today = "2099-01-15";
+    const journalPath = `_daily/${today}.md`;
+    const existing =
+      "---\ntitle: existing-daily\ntype: daily\ntags: []\n---\n\n# KEEP ME\n\nuser already wrote here";
+    const template =
+      "---\ntitle: 2099-01-15\ntype: daily\ntags: []\n---\n\n# Wednesday, January 15, 2099\n\n";
+
+    await storage.write(userId, journalPath, existing);
+    const beforeRaw = await readRawVaultBlob(storage, userId, journalPath);
+    expect(beforeRaw).toBe(existing);
+
+    await expect(
+      writeNoteCreateOnly(storage, userId, journalPath, template),
+    ).rejects.toBeInstanceOf(VaultNoteAlreadyExistsError);
+
+    const afterRaw = await readRawVaultBlob(storage, userId, journalPath);
+    expect(afterRaw).toBe(existing);
+    expect(afterRaw).not.toContain("Wednesday, January 15, 2099");
+    expect(await storage.read(userId, journalPath)).toBe(existing);
+
+    // Missing journal still creates via create-only.
+    const freshPath = `_daily/2099-01-16.md`;
+    await writeNoteCreateOnly(storage, userId, freshPath, template);
+    expect(await storage.read(userId, freshPath)).toBe(template);
+  });
 });

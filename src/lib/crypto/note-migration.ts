@@ -874,7 +874,17 @@ async function upgradeV1HeadEnvelope(params: {
 
     // Asymmetric heal: tip revision already v2 from an interrupted sequential
     // reseal — CAS the note head only onto that live v2 (or freshly sealed v2).
+    // Refuse when the live head has moved on to a newer revision so we never
+    // overwrite a newer note with stale tip ciphertext.
     if (tipMarkdown && peekEnvelopeCipherVersion(tipMarkdown) === 2) {
+      const liveBinding = await resolveHeadBinding(
+        params.storage,
+        params.userId,
+        params.path,
+      );
+      if (liveBinding.revisionId !== binding.revisionId) {
+        return "conflict";
+      }
       const noteOutcome = await compareAndSetRawVaultBlob(
         params.storage,
         params.userId,

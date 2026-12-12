@@ -602,4 +602,89 @@ describe("Item 4: recoverable interrupted hosted V1→V2 resealing", () => {
 
     expect(peekEnvelopeCipherVersion((await storage.read(userId, "race2.md"))!)).toBe(1);
   });
+
+  test("P1 R1: asymmetric interrupt + newer V1 head rejects stale reseal (no overwrite)", async () => {
+    const { unlocked } = await unlockSession();
+    const storage = new InMemoryVaultStorage();
+    const userId = `asym-stale-${randomUUID()}`;
+    const path = "notes/asym-stale.md";
+    const { noteId, revisionId, placeholder } = await writeV1Placeholder({
+      storage,
+      unlocked,
+      userId,
+      path,
+      plaintext: "torn-old",
+    });
+
+    const envelopeV2 = await encryptNoteContent({
+      vaultKey: unlocked.vaultKey,
+      keyId: unlocked.keyId,
+      userId,
+      path,
+      plaintext: "torn-old",
+      noteId,
+      revisionId,
+    });
+    // Asymmetric interrupt: tip revision already v2, note still v1.
+    expect(
+      await compareAndSetRawRevisionMarkdown(
+        storage,
+        userId,
+        revisionId,
+        placeholder,
+        envelopeV2,
+      ),
+    ).toBe("written");
+    expect(peekEnvelopeCipherVersion((await storage.read(userId, path))!)).toBe(1);
+    expect(
+      peekEnvelopeCipherVersion(
+        (await storage.getRevision(userId, revisionId))!.markdown,
+      ),
+    ).toBe(2);
+
+    // Newer write advances head to a new revision, landing as a V1 placeholder.
+    const newerPlaintext = "newer-live-body-must-survive";
+    const newerV1 = await encryptNoteContent({
+      vaultKey: unlocked.vaultKey,
+      keyId: unlocked.keyId,
+      userId,
+      path,
+      plaintext: newerPlaintext,
+    });
+    expect(peekEnvelopeCipherVersion(newerV1)).toBe(1);
+    await storage.write(userId, path, newerV1);
+    const advancedHead = await storage.getNoteHead(userId, path);
+    expect(advancedHead?.currentRevisionId).toBeTruthy();
+    expect(advancedHead!.currentRevisionId).not.toBe(revisionId);
+    expect(peekEnvelopeCipherVersion((await storage.read(userId, path))!)).toBe(1);
+
+    // Retry reseal against the stale (interrupted) revision must reject cleanly.
+    await expect(
+      resealHostedHeadToV2({
+        storage,
+        session: unlocked,
+        userId,
+        path,
+        plaintext: "torn-old",
+        noteId,
+        revisionId,
+        expectedPlaceholder: placeholder,
+      }),
+    ).rejects.toBeInstanceOf(HostedV2ResealConflictError);
+
+    const live = (await storage.read(userId, path))!;
+    expect(peekEnvelopeCipherVersion(live)).toBe(1);
+    expect(live).toBe(newerV1);
+    expect(
+      await decryptNoteContent({
+        vaultKey: unlocked.vaultKey,
+        userId,
+        path,
+        envelope: live,
+      }),
+    ).toBe(newerPlaintext);
+
+    const stillHead = await storage.getNoteHead(userId, path);
+    expect(stillHead!.currentRevisionId).toBe(advancedHead!.currentRevisionId);
+  });
 });
