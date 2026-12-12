@@ -13,7 +13,8 @@ export type { VaultSearchMode };
 
 /**
  * Search the vault using an incremental index when available, otherwise full scan.
- * Semantic and hybrid modes use locally generated embeddings (no remote calls).
+ * Semantic and hybrid modes use local-dense (or legacy hash-vector) embeddings by
+ * default — never silent remote embedding calls. Hybrid uses BM25 + dense RRF.
  */
 export async function vaultSearch(
   userId: string,

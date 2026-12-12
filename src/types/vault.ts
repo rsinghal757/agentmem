@@ -102,6 +102,21 @@ export interface VaultGraph {
   edges: GraphEdge[];
 }
 
+/** Which embedding backend produced semantic signals for a search hit. */
+export type VaultRetrievalEmbeddingBackend =
+  | "hash-vector"
+  | "local-dense"
+  | "remote-openai-compatible"
+  | "none";
+
+/** Telemetry for how a search result was ranked (never pretends hash-vector is neural). */
+export interface VaultSearchRetrievalMeta {
+  embeddingBackend: VaultRetrievalEmbeddingBackend;
+  fusion?: "rrf" | "weighted" | "semantic-only" | "lexical-only";
+  isSemantic: boolean;
+  isNeuralEmbedding?: boolean;
+}
+
 /** Search result from vault search */
 export interface VaultSearchResult {
   path: string;
@@ -110,6 +125,7 @@ export interface VaultSearchResult {
   type: string | null;
   snippet?: string;
   similarity?: number;
+  retrievalMeta?: VaultSearchRetrievalMeta;
 }
 
 /** Vault activity event for the activity feed */

@@ -1,3 +1,5 @@
+import type { EmbeddingBackendId } from "./embeddings";
+
 /** Derived search document for a vault note (not a source of truth for content). */
 export interface VaultSearchDocument {
   userId: string;
@@ -17,8 +19,13 @@ export interface VaultSearchDocument {
   contentHash: string;
   /** Incremented on incremental index writes; rebuild writes use 0. */
   indexVersion: number;
-  /** Locally generated embedding vector (feature hashing). Omitted when embeddings disabled. */
+  /**
+   * Dense (or legacy hash) embedding vector. Omitted when embeddings disabled.
+   * See {@link embeddingBackend} — never treat `hash-vector` as neural.
+   */
   embedding?: number[];
+  /** Backend that produced {@link embedding}. */
+  embeddingBackend?: EmbeddingBackendId;
 }
 
 export type VaultSearchMode = "fulltext" | "semantic" | "hybrid";

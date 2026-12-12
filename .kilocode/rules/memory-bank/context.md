@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 3 / P2-5 Meaningful semantic retrieval (2026-12-12)
+
+- Branch `cursor/semantic-retrieval-p2-5-8492` targeting `dev`: upgrades retrieval beyond naive `hash-vector` feature hashing. Default offline backend is `local-dense` (concept-lexicon dense vectors + residual n-grams). Hybrid mode uses BM25 + dense **RRF** with synonym query expansion. `retrievalMeta` reports backend/fusion and never advertises hash-vector as neural. Remote OpenAI-compatible embeddings are pluggable but fail closed without explicit consent. Search index version bumped to **3**. Permanent regressions in `src/lib/vault/retrieval/semantic-retrieval.test.ts`.
+
 ## Wave 3 / P2-3 BYOK inference credentials (2026-12-12)
 
 - Branch `cursor/byok-inference-credentials-b28d` targeting `dev`: account-scoped encrypted BYOK credential store (`0xmem.inference.byok.v1` + mode key), Settings UI for OpenAI / Anthropic / OpenRouter / Chutes / OpenAI-compatible custom base URL, per-request pass-through headers on `/api/chat` (never persisted server-side), `InferenceConsentState` + `/api/inference/status` distinguish `hosted` vs `byok`, teardown clears in-memory session, permanent regressions in `src/lib/inference/credentials/byok.test.ts`.

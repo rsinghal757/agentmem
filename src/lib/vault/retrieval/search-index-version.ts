@@ -1,2 +1,2 @@
 /** Bump when derived search document shape or backfill semantics change. */
-export const VAULT_SEARCH_INDEX_VERSION = 2;
+export const VAULT_SEARCH_INDEX_VERSION = 3;
