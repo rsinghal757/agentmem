@@ -449,6 +449,34 @@ test("Wave 3 MVP 15-step two-profile multi-relay acceptance", async ({
       await expect(pageA.getByText(/configured|hint|Chutes|••••/i).first()).toBeVisible({
         timeout: 20_000,
       });
+
+      // Switch back to Hosted so later agent steps use the acceptance MockLanguageModelV3
+      // stub (BYOK/Chutes credentials remain saved for the persistence assertion above).
+      const hosted = pageA.getByRole("radio", { name: /Hosted/i });
+      await expect(hosted).toBeVisible({ timeout: 10_000 });
+      await hosted.check();
+      const saveHosted = pageA.getByRole("button", { name: /^Save$/i }).first();
+      if (await saveHosted.isVisible().catch(() => false)) {
+        await saveHosted.click();
+      }
+      const providerSelectAfter = pageA.locator("select").first();
+      if (await providerSelectAfter.isVisible().catch(() => false)) {
+        const values = await providerSelectAfter.locator("option").evaluateAll((opts) =>
+          opts.map((o) => ({
+            value: (o as HTMLOptionElement).value,
+            text: o.textContent ?? "",
+          })),
+        );
+        const acceptance = values.find(
+          (v) => /acceptance/i.test(v.text) || v.value === "acceptance",
+        );
+        if (acceptance) {
+          await providerSelectAfter.selectOption(acceptance.value);
+          if (await saveHosted.isVisible().catch(() => false)) {
+            await saveHosted.click().catch(() => undefined);
+          }
+        }
+      }
     });
 
     await log.run(11, "Ask the agent a question about selected knowledge", async () => {
