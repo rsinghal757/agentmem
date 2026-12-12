@@ -1,9 +1,11 @@
+import { indexedDB } from "fake-indexeddb";
 import {
   describeChatStorageContract,
   CHAT_CONTRACT_USER,
 } from "./storage-contract";
 import { InMemoryChatStorage } from "./memory-storage";
 import { DatabaseChatStorage } from "./database-storage";
+import { IndexedDbChatStorage } from "./indexeddb-storage";
 
 describeChatStorageContract("InMemory", () => new InMemoryChatStorage(), {
   beforeEachSetup: (storage) => {
@@ -12,6 +14,15 @@ describeChatStorageContract("InMemory", () => new InMemoryChatStorage(), {
     }
   },
 });
+
+describeChatStorageContract(
+  "IndexedDB",
+  () =>
+    new IndexedDbChatStorage(
+      indexedDB,
+      `agentmem-chat-contract-${crypto.randomUUID()}`,
+    ),
+);
 
 if (process.env.DATABASE_URL) {
   describeChatStorageContract(

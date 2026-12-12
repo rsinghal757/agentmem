@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 1 / P0-4 Privacy (2026-12-12)
+
+- Branch `cursor/privacy-p0-4-d2c8`: Consent is asserted **before** `/api/chat` body construction (`prepareChatSendOrThrow` + consent-guarded fetch) so `_core.md` / tool outputs are never attached without an explicit gate pass. Local vault chat threads/messages persist in IndexedDB (`agentmem-chat`, scoped by `userId` + `vaultCacheKey`) with zero hosted `/api/chat/threads|history` writes; hosted APIs reject `vaultMode=local` persistence. Preserves P0-3 `chatInstanceId` remount. **851** tests.
+
 ## Wave 1 / P0-2 — Agent audit encryption (2026-12-12)
 
 - Branch `cursor/agent-audit-encryption-0ae6`: agent audit IndexedDB (`agentmem-agent-audit`) no longer stores plaintext Markdown (`previousContent` / `nextContent`). New rows persist `beforeRevisionId` / `afterRevisionId` / `noteId` + non-sensitive metadata; UI/undo resolve through `EncryptedVaultStorage` / revision APIs and fail closed when locked. Legacy rows tolerated without crashing. No Drizzle schema changes.
