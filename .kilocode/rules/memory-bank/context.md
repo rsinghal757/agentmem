@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Encrypted offline hardening (2026-12-12)
+
+- Branch `cursor/encrypted-offline-hardening-51b5` targeting `dev`: (1) offline cold-start fail-closed encryption binding (`offline-encryption-binding`, `EncryptedVaultStorage` refuses plaintext when wrap bound / unbound, `KeylessAccountScopeHost` on `/offline`). (2) Consent-based encrypted guest adoption (`encrypted-guest-adoption` + consent gate UI; decrypt → reseal → verify; abort without switch). (3) Durable local chats preserved across logout/account switch (teardown clears runtime secrets only). Permanent regressions in `offline-encryption-binding.test.ts`, `encrypted-guest-adoption.test.ts`, `durable-chat-account-lifecycle.test.ts`.
+
 ## Wave 3 verification cleanup (2026-12-12)
 
 - Branch `cursor/wave3-verification-cleanup-a3be` targeting `dev`: P1 hosted CAS through `EncryptionPolicyVaultStorage`, BYOK SSRF (`validatePublicHttpsUrl`), shared path canonicalizer (folder-deny backslash/`..` bypass), acceptance production guards + `acceptance:` ids, tightened 15-step E2E + process-group teardown, roadmap honesty (no `/opt/cursor/artifacts` claims; stubs documented), remote embeddings wired into hybrid search with local fallback, Keyless listener cleanup, BYOK wrap AAD bound to `userId`, `db:rollback:dev` `requireJournalRemoval: true`.
