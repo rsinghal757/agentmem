@@ -32,6 +32,7 @@ import {
 } from "./headers";
 import {
   createLanguageModelFromByok,
+  probeByokCredentials,
   resolveByokProviderId,
 } from "./create-model";
 import {
@@ -253,6 +254,41 @@ describe("P2-3 BYOK inference credentials", () => {
     expect(validateByokApiKeyFormat("")).toEqual({ ok: false, error: "empty" });
     expect(validateByokApiKeyFormat("   ")).toEqual({ ok: false, error: "empty" });
     expect(validateByokApiKeyFormat("sk-ok")).toEqual({ ok: true });
+  });
+
+  test("probeByokCredentials surfaces Chutes 401 and fetch aborts (no hang)", async () => {
+    const rejected = await probeByokCredentials(
+      {
+        providerKind: "chutes",
+        providerId: "chutes",
+        modelId: "probe",
+        apiKey: "sk-fake",
+      },
+      (async () =>
+        new Response("unauthorized", { status: 401 })) as typeof fetch,
+    );
+    expect(rejected).toEqual({
+      ok: false,
+      error: "Chutes rejected this API key.",
+    });
+
+    const aborted = await probeByokCredentials(
+      {
+        providerKind: "chutes",
+        providerId: "chutes",
+        modelId: "probe",
+        apiKey: "sk-fake",
+      },
+      (async () => {
+        const err = new Error("The operation was aborted.");
+        err.name = "AbortError";
+        throw err;
+      }) as typeof fetch,
+    );
+    expect(aborted).toEqual({
+      ok: false,
+      error: "Could not reach the provider to validate this key.",
+    });
   });
 
   test("encrypted record prefers vault wrap mode when vault key provided", async () => {

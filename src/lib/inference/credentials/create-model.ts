@@ -113,6 +113,15 @@ export function createLanguageModelFromByok(
   }
 }
 
+const BYOK_PROBE_TIMEOUT_MS = 15_000;
+
+function probeSignal(): AbortSignal | undefined {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return AbortSignal.timeout(BYOK_PROBE_TIMEOUT_MS);
+  }
+  return undefined;
+}
+
 /** Lightweight format + reachability probe for settings validation. */
 export async function probeByokCredentials(
   credentials: ByokCredentials,
@@ -125,11 +134,14 @@ export async function probeByokCredentials(
     return { ok: false, error: "Model id is required." };
   }
 
+  const signal = probeSignal();
+
   try {
     switch (credentials.providerKind) {
       case "openrouter": {
         const res = await fetchImpl("https://openrouter.ai/api/v1/models", {
           headers: { Authorization: `Bearer ${credentials.apiKey.trim()}` },
+          signal,
         });
         if (res.status === 401 || res.status === 403) {
           return { ok: false, error: "OpenRouter rejected this API key." };
@@ -160,6 +172,7 @@ export async function probeByokCredentials(
         }
         const res = await fetchImpl(`${base}/models`, {
           headers: { Authorization: `Bearer ${credentials.apiKey.trim()}` },
+          signal,
         });
         if (res.status === 401 || res.status === 403) {
           return { ok: false, error: "Chutes rejected this API key." };
@@ -190,6 +203,7 @@ export async function probeByokCredentials(
         }
         const res = await fetchImpl(`${base}/models`, {
           headers: { Authorization: `Bearer ${credentials.apiKey.trim()}` },
+          signal,
         });
         if (res.status === 401 || res.status === 403) {
           return { ok: false, error: "OpenAI rejected this API key." };
@@ -222,6 +236,7 @@ export async function probeByokCredentials(
             "x-api-key": credentials.apiKey.trim(),
             "anthropic-version": "2023-06-01",
           },
+          signal,
         });
         if (res.status === 401 || res.status === 403) {
           return { ok: false, error: "Anthropic rejected this API key." };
@@ -253,6 +268,7 @@ export async function probeByokCredentials(
         }
         const res = await fetchImpl(`${base}/models`, {
           headers: { Authorization: `Bearer ${credentials.apiKey.trim()}` },
+          signal,
         });
         if (res.status === 401 || res.status === 403) {
           return { ok: false, error: "Provider rejected this API key." };

@@ -351,35 +351,17 @@ test("Hardening Item 8 — production build, real SW, encrypted offline cold-sta
         ).toBeVisible({ timeout: 30_000 });
 
         // Validate exercises client probe + UI error/success path; must not 500.
-        // Assert the real result message — never the idle "Validate key" button label.
-        await page.getByRole("button", { name: /^Validate key$/i }).click();
-        await expect
-          .poll(
-            async () => {
-              const success = await page
-                .getByRole("status")
-                .filter({ hasText: /API key looks valid/i })
-                .isVisible()
-                .catch(() => false);
-              if (success) return "valid";
-              const errorText = await page
-                .locator(".text-destructive, [role='alert']")
-                .first()
-                .innerText()
-                .catch(() => "");
-              if (
-                errorText &&
-                /validat|failed|error|refused|network|unauthorized|forbidden|invalid/i.test(
-                  errorText,
-                )
-              ) {
-                return "handled";
-              }
-              return "pending";
-            },
-            { timeout: 60_000, intervals: [500, 1000, 2000] },
+        // Assert the real result/status message — never the idle "Validate key" button label.
+        // Probe uses a 15s AbortSignal timeout so a hung provider cannot stall forever.
+        const validateBtn = page.getByRole("button", { name: /^Validate key$/i });
+        await expect(validateBtn).toBeEnabled({ timeout: 10_000 });
+        await validateBtn.click();
+        const validateOutcome = page
+          .getByText(
+            /API key looks valid for this provider\.|Could not reach the provider|rejected this API key|probe failed|Enter an API key to validate|Base URL is required|Invalid base URL|API key is empty|Model id is required/i,
           )
-          .not.toBe("pending");
+          .first();
+        await expect(validateOutcome).toBeVisible({ timeout: 30_000 });
         // Explicit BYOK consent was exercised during save (checkbox checked above
         // when visible); success banner already asserted.
 
