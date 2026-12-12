@@ -1,6 +1,7 @@
 import type { EventTemplate, VerifiedEvent } from "nostr-tools";
 import { finalizeEvent, getPublicKey } from "nostr-tools/pure";
 import type { NostrSigner } from "@/types/nostr-signer";
+import { getActiveAccountStorageDriver } from "@/lib/account/account-scope";
 import {
   clearLocalNostrKeyRecord,
   encodeSecretForExport,
@@ -15,8 +16,10 @@ import {
 import { nip44WithSecretKey } from "../nip44-adapters";
 
 function defaultBrowserDriver(): LocalKeyStorageDriver | null {
-  if (typeof globalThis.localStorage === "undefined") return null;
-  return globalThis.localStorage;
+  // Only the active account's scoped driver — never fall back to unscoped
+  // localStorage (that was the cross-account leak). Callers/tests that need a
+  // custom backend pass `driver` explicitly.
+  return getActiveAccountStorageDriver();
 }
 
 /**

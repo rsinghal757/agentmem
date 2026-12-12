@@ -40,8 +40,12 @@ export function subscribeRelaySyncRuntime(
   return () => listeners.delete(listener);
 }
 
-export function resetRelaySyncRuntimeForTests(): void {
+export function resetRelaySyncRuntime(): void {
   snapshot = { ...OFFLINE_PHASE, phase: "idle" };
+}
+
+export function resetRelaySyncRuntimeForTests(): void {
+  resetRelaySyncRuntime();
   listeners.clear();
 }
 

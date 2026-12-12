@@ -1,33 +1,55 @@
 export const LAST_VAULT_USER_ID_KEY = "agentmem:last-vault-user-id";
 
+type OfflineUserStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+};
+
+/** Test-only storage override (avoids clobbering happy-dom `window` in parallel suites). */
+let offlineUserStorageForTests: OfflineUserStorage | null = null;
+
+export function setOfflineVaultUserStorageForTests(driver: OfflineUserStorage | null): void {
+  offlineUserStorageForTests = driver;
+}
+
+function offlineUserStorage(): OfflineUserStorage | null {
+  if (offlineUserStorageForTests) return offlineUserStorageForTests;
+  if (typeof window === "undefined") return null;
+  return window.localStorage;
+}
+
 export function rememberVaultUserId(userId: string): void {
-  if (typeof window === "undefined" || !userId) {
+  const storage = offlineUserStorage();
+  if (!storage || !userId) {
     return;
   }
   try {
-    window.localStorage.setItem(LAST_VAULT_USER_ID_KEY, userId);
+    storage.setItem(LAST_VAULT_USER_ID_KEY, userId);
   } catch {
     // Ignore quota or privacy mode.
   }
 }
 
 export function readOfflineVaultUserId(): string | null {
-  if (typeof window === "undefined") {
+  const storage = offlineUserStorage();
+  if (!storage) {
     return null;
   }
   try {
-    return window.localStorage.getItem(LAST_VAULT_USER_ID_KEY);
+    return storage.getItem(LAST_VAULT_USER_ID_KEY);
   } catch {
     return null;
   }
 }
 
 export function clearRememberedVaultUserId(): void {
-  if (typeof window === "undefined") {
+  const storage = offlineUserStorage();
+  if (!storage) {
     return;
   }
   try {
-    window.localStorage.removeItem(LAST_VAULT_USER_ID_KEY);
+    storage.removeItem(LAST_VAULT_USER_ID_KEY);
   } catch {
     // Ignore.
   }

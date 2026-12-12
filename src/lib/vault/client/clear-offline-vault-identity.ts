@@ -1,3 +1,5 @@
+import { clearAccountScope, getActiveAccountUserId } from "@/lib/account/account-scope";
+import { ensureAccountRuntimeTeardownRegistered } from "@/lib/account/account-runtime-teardown";
 import { getInnerClientVaultStorage } from "@/lib/vault/client/local-storage";
 import {
   clearRememberedVaultUserId,
@@ -8,9 +10,15 @@ import {
  * Forget the remembered vault user id after an explicit sign-out. Local notes are
  * kept: they stay keyed by user id in IndexedDB and are never shown to another
  * account. Only call this for a user-initiated sign-out, never for passive auth loss.
+ *
+ * Also tears down in-memory Nostr signer, vault key session, relay publishers,
+ * and sync runtime so Account B cannot inherit Account A's secrets.
  */
 export function clearOfflineVaultIdentityOnSignOut(): void {
+  ensureAccountRuntimeTeardownRegistered();
+  const leaving = readOfflineVaultUserId() ?? getActiveAccountUserId();
   clearRememberedVaultUserId();
+  void clearAccountScope({ previousUserId: leaving, reason: "sign_out" });
 }
 
 /**

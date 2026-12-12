@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { VaultUnlockPanel } from "@/components/vault/VaultUnlockPanel";
-import { exportWrappedVaultKeyJson } from "@/lib/crypto/vault-key-storage";
 import { useUser } from "@clerk/nextjs";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { prepareLocalVaultEncryptionAtRest } from "@/lib/vault/client/encrypted-vault-at-rest";
@@ -145,9 +144,8 @@ export function VaultEncryptionSettings() {
   }
 
   function handleExportWrap() {
-    if (typeof globalThis.localStorage === "undefined") return;
-    const json = exportWrappedVaultKeyJson(globalThis.localStorage);
-    setExportedWrap(json);
+    const record = session.getWrappedRecord();
+    setExportedWrap(record ? JSON.stringify(record, null, 2) : null);
   }
 
   return (

@@ -19,8 +19,12 @@ export function resetRelayDecryptQuarantineForFingerprint(fingerprint: string): 
   }
 }
 
-export function resetRelayDecryptQuarantineForTests(): void {
+export function resetRelayDecryptQuarantine(): void {
   failuresByEventId.clear();
+}
+
+export function resetRelayDecryptQuarantineForTests(): void {
+  resetRelayDecryptQuarantine();
 }
 
 /** Record a decrypt failure; returns true when the event is quarantined (ignored for cursor clamp). */

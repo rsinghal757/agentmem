@@ -6,6 +6,11 @@ import { AlertTriangle, KeyRound, Link2, PlugZap, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  isAccountScopedStorageEventKey,
+  resolveAccountLocalStorageDriver,
+} from "@/lib/account/resolve-account-storage";
+import { getActiveAccountUserId } from "@/lib/account/account-scope";
 import { Nip07NostrSigner } from "@/lib/nostr/signers/nip07-signer";
 import { LocalKeyNostrSigner } from "@/lib/nostr/signers/local-key-signer";
 import { Nip46NostrSigner } from "@/lib/nostr/signers/nip46-signer";
@@ -48,18 +53,22 @@ export function NostrIdentitySettings() {
   const [replaceTargetPubkeyHex, setReplaceTargetPubkeyHex] = useState<string | null>(null);
   const [backedUpCurrentKey, setBackedUpCurrentKey] = useState(false);
 
+  const accountStorageDriver = useCallback(() => resolveAccountLocalStorageDriver(), []);
+
   const readStoredPubkeyHex = useCallback((): string | null => {
-    if (typeof globalThis.localStorage === "undefined") return null;
-    return LocalKeyNostrSigner.readPersistedPubkeyHex(globalThis.localStorage);
-  }, []);
+    const driver = accountStorageDriver();
+    if (!driver) return null;
+    return LocalKeyNostrSigner.readPersistedPubkeyHex(driver);
+  }, [accountStorageDriver]);
 
   const refreshPersistedKeyState = useCallback(() => {
-    if (typeof globalThis.localStorage === "undefined") {
+    const driver = accountStorageDriver();
+    if (!driver) {
       setHasPersistedLocalKey(false);
       return;
     }
-    setHasPersistedLocalKey(LocalKeyNostrSigner.hasPersistedKey(globalThis.localStorage));
-  }, []);
+    setHasPersistedLocalKey(LocalKeyNostrSigner.hasPersistedKey(driver));
+  }, [accountStorageDriver]);
 
   const refreshLinkStatus = useCallback(async () => {
     const response = await fetch("/api/identity/nostr/status");
@@ -70,7 +79,7 @@ export function NostrIdentitySettings() {
 
   const syncActiveSigner = useCallback(async (signer: NostrSigner | null) => {
     setActiveSigner(signer);
-    setNostrSigner(signer);
+    setNostrSigner(signer, getActiveAccountUserId());
     if (!signer) {
       setNpub(null);
       return;
@@ -188,7 +197,7 @@ export function NostrIdentitySettings() {
   useEffect(() => {
     if (typeof globalThis.window === "undefined") return;
     const onStorage = (event: StorageEvent) => {
-      if (event.key != null && event.key !== LOCAL_NOSTR_KEY_STORAGE_KEY) return;
+      if (!isAccountScopedStorageEventKey(event.key, LOCAL_NOSTR_KEY_STORAGE_KEY)) return;
       void resyncAfterExternalStorageChange();
     };
     // Storage events can be missed (e.g. throttled background tabs), so also re-check on return.
@@ -235,11 +244,12 @@ export function NostrIdentitySettings() {
   }
 
   async function copyPersistedLocalNsec(): Promise<boolean> {
-    if (typeof globalThis.localStorage === "undefined") {
+    const driver = accountStorageDriver();
+    if (!driver) {
       setError("Browser storage is not available");
       return false;
     }
-    const nsec = await LocalKeyNostrSigner.exportPersistedNsec(globalThis.localStorage);
+    const nsec = await LocalKeyNostrSigner.exportPersistedNsec(driver);
     if (!nsec) {
       setError("No stored local key to export");
       return false;
@@ -384,10 +394,10 @@ export function NostrIdentitySettings() {
   async function exportLocalNsec() {
     if (!activeSigner || activeSigner.kind !== "local-key") return;
     const localSigner = activeSigner as LocalKeyNostrSigner;
+    const driver = accountStorageDriver();
     const nsec =
-      typeof globalThis.localStorage !== "undefined" &&
-      LocalKeyNostrSigner.hasPersistedKey(globalThis.localStorage)
-        ? await LocalKeyNostrSigner.exportPersistedNsec(globalThis.localStorage)
+      driver && LocalKeyNostrSigner.hasPersistedKey(driver)
+        ? await LocalKeyNostrSigner.exportPersistedNsec(driver)
         : localSigner.exportSecretNsec();
     if (!nsec) {
       setError("No local key loaded to export");

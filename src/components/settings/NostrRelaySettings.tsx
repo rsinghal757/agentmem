@@ -5,7 +5,9 @@ import { RadioTower } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { resolveAccountLocalStorageDriver } from "@/lib/account/resolve-account-storage";
 import {
+  DEFAULT_RELAY_SETTINGS,
   readLocalRelaySettings,
   writeLocalRelaySettings,
   type RelaySettingsV1,
@@ -18,19 +20,19 @@ import { RelaySyncStatusPanel } from "@/components/settings/RelaySyncStatusPanel
 import { runClientRelaySyncNow } from "@/lib/vault/client/relay-sync-lifecycle";
 
 export function NostrRelaySettings() {
-  const [settings, setSettings] = useState<RelaySettingsV1>(() =>
-    typeof globalThis.localStorage !== "undefined"
-      ? readLocalRelaySettings(globalThis.localStorage)
-      : { version: 1, syncEnabled: false, relayUrls: [] },
-  );
+  const [settings, setSettings] = useState<RelaySettingsV1>(() => {
+    const driver = resolveAccountLocalStorageDriver();
+    return driver ? readLocalRelaySettings(driver) : { ...DEFAULT_RELAY_SETTINGS };
+  });
   const [relayDraft, setRelayDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const persistLocal = useCallback((next: RelaySettingsV1) => {
-    if (typeof globalThis.localStorage === "undefined") return;
-    writeLocalRelaySettings(globalThis.localStorage, next);
+    const driver = resolveAccountLocalStorageDriver();
+    if (!driver) return;
+    writeLocalRelaySettings(driver, next);
     setSettings(next);
   }, []);
 
