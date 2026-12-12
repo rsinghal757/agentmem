@@ -1,5 +1,19 @@
-import { randomUUID } from "node:crypto";
 import type { VaultStorage } from "@/types/vault";
+
+function randomConflictSuffix(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+  }
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+    bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return hex.slice(0, 8);
+  }
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.slice(0, 8);
+}
 
 const NUMBERED_HOSTED_COPY_SLOTS = 50;
 const HASH_SUFFIX_ATTEMPTS = 32;
@@ -40,7 +54,7 @@ export function hostedCopyConflictPathWithHashSuffix(
 /** Last-resort sibling path when numbered/hash slots are exhausted. */
 export function guaranteedUniqueConflictCopyPath(
   notePath: string,
-  suffix = randomUUID().replace(/-/g, "").slice(0, 8),
+  suffix = randomConflictSuffix(),
 ): string {
   if (!notePath.endsWith(".md")) {
     return `${notePath} (conflict ${suffix})`;

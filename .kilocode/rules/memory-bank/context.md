@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## 0xMem pre-main cleanup PR (2026-12-12)
+
+- Branch `cursor/pre-main-cleanup-ebec`: hosted CAS sealing APIs + `HostedCasVaultStorage`, atomic Postgres CAS with metadata scrub, safe plaintext revision purge (409 when unsealed), relay per-page EOSE/timeout tracking, decrypt-failure cursor clamp + quarantine, envelope v2 everyday writes, SW build artifacts gitignored, test isolation fixes. **808** tests.
+
 ## 0xMem pre-main hardening PR B (2026-12-12)
 
 - Branch `cursor/vault-hardening-pr-b-9402` (PR #75): envelope **v2** AEAD with caller note/revision identity checks on decrypt; head **writes** stay v1 until a post-commit revision id exists (restore/revision paths may emit v2). Vault wrap **v2** + unlock upgrade uses matching **active** key-ring entry during pending rotation. Nostr device key generated outside IDB write transactions; `createPersisted` awaits storage before bind. SW precache artifacts excluded from PR diff vs `dev`.

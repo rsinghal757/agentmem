@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   VaultKeySession,
   VaultLockedError,
@@ -18,6 +18,10 @@ function sharedLs() {
 
 describe("unlock vs peer lock race", () => {
   beforeEach(() => {
+    setAfterUnwrapBeforeUnlockInstallHookForTests(null);
+  });
+
+  afterEach(() => {
     setAfterUnwrapBeforeUnlockInstallHookForTests(null);
   });
 

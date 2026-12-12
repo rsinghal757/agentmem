@@ -850,10 +850,36 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
 
   async purgePlaintextRevisionsForUser(userId: string): Promise<number> {
     const { isEncryptedNoteEnvelope } = await import("@/lib/crypto/note-envelope");
+    const { HostedPlaintextPurgeBlockedError } = await import("./hosted-seal-state");
+
+    let unsealedNotes = 0;
+    for (const note of this.notesByPath.values()) {
+      if (note.userId !== userId || note.deleted) continue;
+      if (!isEncryptedNoteEnvelope(note.content)) {
+        unsealedNotes += 1;
+      }
+    }
+    if (unsealedNotes > 0) {
+      throw new HostedPlaintextPurgeBlockedError({
+        unsealedNoteCount: unsealedNotes,
+        unsealedRevisionCount: 0,
+      });
+    }
+
+    const protectedHeadRevisionIds = new Set<string>();
+    for (const note of this.notesByPath.values()) {
+      if (note.userId === userId && note.currentRevisionId) {
+        protectedHeadRevisionIds.add(note.currentRevisionId);
+      }
+    }
+
     const revisions = await this.listAllRevisionsForUser(userId);
     let purged = 0;
     for (const revision of revisions) {
       if (!revision.markdown || isEncryptedNoteEnvelope(revision.markdown)) {
+        continue;
+      }
+      if (protectedHeadRevisionIds.has(revision.revisionId)) {
         continue;
       }
       const key = noteIdentityKey(userId, revision.noteId);

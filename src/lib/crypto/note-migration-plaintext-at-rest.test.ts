@@ -114,8 +114,11 @@ describe("encrypt existing plaintext at rest", () => {
     const storage = new EncryptedVaultStorage(memory, buildVaultCryptoAccess(session));
     const unlocked = session.requireUnlocked();
     await encryptExistingPlaintextAtRest({ storage, userId: user, session: unlocked });
+    const head = await memory.getNoteHead(user, "n.md");
+    await memory.patchRevisionMarkdown(user, head!.currentRevisionId!, "plain-rev");
     const purged = await memory.purgePlaintextRevisionsForUser(user);
     expect(purged).toBe(0);
+    expect(await memory.getRevision(user, head!.currentRevisionId!)).not.toBeNull();
     const raw = await memory.read(user, "n.md");
     expect(isEncryptedNoteEnvelope(raw!)).toBe(true);
     expect(
