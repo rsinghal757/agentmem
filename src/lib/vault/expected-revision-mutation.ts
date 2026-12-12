@@ -4,8 +4,11 @@
  * Callers pass the revision they read (or the agent-edit afterRevisionId for
  * undo). On mismatch the live head is left untouched and the divergent write
  * is preserved as an orphan branch and/or conflict sibling copy.
+ *
+ * When storage exposes writeWithExpectedRevision / deleteWithExpectedRevision,
+ * the compare-and-swap runs inside the storage transaction (true atomic CAS).
  */
-import type { NoteHead, NoteRevision, VaultStorage } from "@/types/vault";
+import type { NoteHead, NoteRevision, RevisionCapableVaultStorage, VaultStorage } from "@/types/vault";
 import { guaranteedUniqueConflictCopyPath } from "@/lib/vault/client/import-conflict-path";
 import { VaultRevisionConflictError } from "@/lib/vault/errors";
 import {
@@ -19,16 +22,45 @@ export type RevisionPreservation = {
   conflictPath?: string;
 };
 
-function liveRevisionId(head: NoteHead | null): string | null {
-  if (!head || head.deleted) return null;
+/**
+ * Live head revision id for CAS comparisons.
+ * Deleted heads still expose their tombstone `currentRevisionId` so undoing a
+ * delete can compare against the agent edit's afterRevisionId.
+ */
+export function liveRevisionId(head: NoteHead | null): string | null {
+  if (!head) return null;
   return head.currentRevisionId;
 }
 
+/** True when the head is a live (non-deleted) note matching expected. */
 export function expectedRevisionMatches(
   head: NoteHead | null,
   expectedRevisionId: string | null,
 ): boolean {
-  return liveRevisionId(head) === expectedRevisionId;
+  if (!head || head.deleted) {
+    return expectedRevisionId === null;
+  }
+  return head.currentRevisionId === expectedRevisionId;
+}
+
+function hasAtomicWrite(
+  storage: RevisionCapableVaultStorage,
+): storage is RevisionCapableVaultStorage & {
+  writeWithExpectedRevision: NonNullable<
+    RevisionCapableVaultStorage["writeWithExpectedRevision"]
+  >;
+} {
+  return typeof storage.writeWithExpectedRevision === "function";
+}
+
+function hasAtomicDelete(
+  storage: RevisionCapableVaultStorage,
+): storage is RevisionCapableVaultStorage & {
+  deleteWithExpectedRevision: NonNullable<
+    RevisionCapableVaultStorage["deleteWithExpectedRevision"]
+  >;
+} {
+  return typeof storage.deleteWithExpectedRevision === "function";
 }
 
 async function tryStoreOrphanBranch(
@@ -129,6 +161,33 @@ export async function writeNoteWithExpectedRevision(
     return;
   }
 
+  if (hasAtomicWrite(storage)) {
+    const outcome = await storage.writeWithExpectedRevision(
+      userId,
+      normalizedPath,
+      content,
+      expectedRevisionId,
+    );
+    if (outcome === "written") return;
+
+    const head = await storage.getNoteHead(userId, normalizedPath);
+    const preservation = await preserveDivergentWrite(
+      storage,
+      userId,
+      normalizedPath,
+      content,
+      expectedRevisionId,
+      head,
+    );
+    throw new VaultRevisionConflictError(
+      normalizedPath,
+      expectedRevisionId,
+      liveRevisionId(head),
+      preservation,
+    );
+  }
+
+  // Legacy non-atomic fallback (adapters without CAS helpers).
   const head = await storage.getNoteHead(userId, normalizedPath);
   if (!expectedRevisionMatches(head, expectedRevisionId)) {
     const preservation = await preserveDivergentWrite(
@@ -163,9 +222,23 @@ export async function deleteNoteWithExpectedRevision(
     return;
   }
 
+  if (hasAtomicDelete(storage)) {
+    const outcome = await storage.deleteWithExpectedRevision(
+      userId,
+      normalizedPath,
+      expectedRevisionId,
+    );
+    if (outcome === "deleted") return;
+    const head = await storage.getNoteHead(userId, normalizedPath);
+    throw new VaultRevisionConflictError(
+      normalizedPath,
+      expectedRevisionId,
+      liveRevisionId(head),
+    );
+  }
+
   const head = await storage.getNoteHead(userId, normalizedPath);
   if (!expectedRevisionMatches(head, expectedRevisionId)) {
-    // Live note (and any newer edits) stay; rejected delete is a no-op preserve.
     throw new VaultRevisionConflictError(
       normalizedPath,
       expectedRevisionId,
@@ -179,6 +252,7 @@ export async function deleteNoteWithExpectedRevision(
 /**
  * Restore a historical revision only when the live head is still
  * {@link expectedHeadRevisionId} (typically the agent edit's afterRevisionId).
+ * For deletes, the expected head is the tombstone revision id.
  */
 export async function restoreRevisionWithExpectedHead(
   storage: VaultStorage,

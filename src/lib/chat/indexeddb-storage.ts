@@ -5,6 +5,7 @@ import type {
   ChatThreadRecord,
 } from "@/types/chat";
 import {
+  CHAT_THREAD_PREVIEW_MESSAGE_UUID,
   openChatFieldFromStorage,
   sealChatFieldForStorage,
 } from "./chat-envelope";
@@ -136,16 +137,31 @@ export class IndexedDbChatStorage implements ChatStorage {
       tx.objectStore(CHAT_THREADS_STORE).getAll(),
     );
     await idbTransactionDone(tx);
-    return rows
+    const filtered = rows
       .filter((row) => row.scopeId === scopeId)
-      .map((row) => ({
+      .sort(
+        (a, b) =>
+          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+      );
+
+    const opened: ChatThreadRecord[] = [];
+    for (const row of filtered) {
+      const preview = await openChatFieldFromStorage({
+        value: row.preview,
+        scopeId,
+        threadId: row.id,
+        messageUuid: CHAT_THREAD_PREVIEW_MESSAGE_UUID,
+        field: "preview",
+      });
+      opened.push({
         id: row.id,
         title: row.title,
-        preview: row.preview,
+        preview,
         createdAt: new Date(row.createdAt),
         updatedAt: new Date(row.updatedAt),
-      }))
-      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+      });
+    }
+    return opened;
   }
 
   async createThread(
@@ -353,7 +369,16 @@ export class IndexedDbChatStorage implements ChatStorage {
     }
 
     if (latestPreview) {
-      await this.updateThreadPreview(scopeId, threadId, latestPreview);
+      const sealedPreview = await sealChatFieldForStorage({
+        value: latestPreview,
+        scopeId,
+        threadId,
+        messageUuid: CHAT_THREAD_PREVIEW_MESSAGE_UUID,
+        field: "preview",
+      });
+      await this.updateThreadPreview(scopeId, threadId, sealedPreview);
+      // Return plaintext preview to callers (listThreads opens envelopes).
+      return latestPreview;
     } else {
       const db2 = await this.openDatabase();
       const pk = threadPrimaryKey(scopeId, threadId);

@@ -72,6 +72,27 @@ export class RelayOutboxVaultStorage implements RevisionCapableVaultStorage {
     await this.notifyLatestRevision(userId, path);
   }
 
+  async writeWithExpectedRevision(
+    userId: string,
+    path: string,
+    content: string,
+    expectedRevisionId: string | null,
+  ): Promise<"written" | "conflict"> {
+    if (typeof this.revisionInner.writeWithExpectedRevision !== "function") {
+      throw new Error("relay_outbox_underlying_missing_expected_revision_write");
+    }
+    const outcome = await this.revisionInner.writeWithExpectedRevision(
+      userId,
+      path,
+      content,
+      expectedRevisionId,
+    );
+    if (outcome === "written") {
+      await this.notifyLatestRevision(userId, path);
+    }
+    return outcome;
+  }
+
   async delete(userId: string, path: string): Promise<void> {
     const head = await this.revisionInner.getNoteHead(userId, path);
     const parentRevisionId = head?.currentRevisionId ?? null;
@@ -85,6 +106,35 @@ export class RelayOutboxVaultStorage implements RevisionCapableVaultStorage {
         rev.parentRevisionIds[0] === parentRevisionId,
     );
     if (tombstone) scheduleRelaySyncAfterRevision(userId, tombstone);
+  }
+
+  async deleteWithExpectedRevision(
+    userId: string,
+    path: string,
+    expectedRevisionId: string | null,
+  ): Promise<"deleted" | "conflict"> {
+    if (typeof this.revisionInner.deleteWithExpectedRevision !== "function") {
+      throw new Error("relay_outbox_underlying_missing_expected_revision_delete");
+    }
+    const head = await this.revisionInner.getNoteHead(userId, path);
+    const parentRevisionId = head?.currentRevisionId ?? null;
+    const outcome = await this.revisionInner.deleteWithExpectedRevision(
+      userId,
+      path,
+      expectedRevisionId,
+    );
+    if (outcome !== "deleted" || !head || !parentRevisionId) {
+      return outcome;
+    }
+    const revisions = await this.revisionInner.listRevisions(userId, head.noteId);
+    const tombstone = revisions.find(
+      (rev) =>
+        rev.operation === "delete" &&
+        rev.parentRevisionIds.length === 1 &&
+        rev.parentRevisionIds[0] === parentRevisionId,
+    );
+    if (tombstone) scheduleRelaySyncAfterRevision(userId, tombstone);
+    return outcome;
   }
 
   list(userId: string, directory: string, recursive: boolean) {

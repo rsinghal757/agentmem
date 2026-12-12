@@ -647,6 +647,132 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     await this.searchIndex.remove(userId, normalizedPath);
   }
 
+  async writeWithExpectedRevision(
+    userId: string,
+    filePath: string,
+    content: string,
+    expectedRevisionId: string | null,
+  ): Promise<"written" | "conflict"> {
+    const db = await this.openDatabase();
+    const normalizedPath = normalizeVaultPath(filePath);
+    const now = Date.now();
+
+    const tx = db.transaction([...VAULT_CORE_MUTATION_STORES], "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const noteHeads = tx.objectStore(VAULT_IDB_NOTE_HEADS_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+    const live =
+      existing && !existing.deleted ? existing.currentRevisionId : null;
+    if (live !== expectedRevisionId) {
+      await idbTransactionDone(tx);
+      return "conflict";
+    }
+
+    if (existing && !existing.deleted) {
+      const revision = createNoteRevision({
+        noteId: existing.noteId,
+        path: normalizedPath,
+        markdown: content,
+        operation: "update",
+        parentRevisionIds: revisionParentIds(headFromRecord(existing)),
+      });
+      const updated: VaultNoteRecord = {
+        ...existing,
+        content,
+        currentRevisionId: revision.revisionId,
+        updatedAt: now,
+      };
+      notes.put(updated);
+      syncNoteHeadRow(noteHeads, updated);
+      await this.putRevision(userId, revision, { notes, revisions });
+      await idbTransactionDone(tx);
+      await syncSearchAfterMutation(this.searchIndex, userId, normalizedPath, content, now);
+      return "written";
+    }
+
+    const createRev = createNoteRevision({
+      noteId: "pending",
+      path: normalizedPath,
+      markdown: content,
+      operation: "create",
+      parentRevisionIds: [],
+    });
+    const head = buildHeadForCreate(userId, normalizedPath, createRev.revisionId, now);
+    const revision = createNoteRevision({
+      noteId: head.noteId,
+      path: normalizedPath,
+      markdown: content,
+      operation: "create",
+      parentRevisionIds: [],
+      revisionId: createRev.revisionId,
+    });
+    const record: VaultNoteRecord = {
+      key: vaultStorageKey(userId, normalizedPath),
+      userId,
+      path: normalizedPath,
+      content,
+      noteId: head.noteId,
+      currentRevisionId: revision.revisionId,
+      createdAt: now,
+      updatedAt: now,
+      deleted: false,
+    };
+    notes.put(record);
+    syncNoteHeadRow(noteHeads, record);
+    await this.putRevision(userId, revision, { notes, revisions });
+    await idbTransactionDone(tx);
+    await syncSearchAfterMutation(this.searchIndex, userId, normalizedPath, content, now);
+    return "written";
+  }
+
+  async deleteWithExpectedRevision(
+    userId: string,
+    filePath: string,
+    expectedRevisionId: string | null,
+  ): Promise<"deleted" | "conflict"> {
+    const normalizedPath = normalizeVaultPath(filePath);
+    const db = await this.openDatabase();
+    const now = Date.now();
+    const tx = db.transaction([...VAULT_CORE_MUTATION_STORES], "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const noteHeads = tx.objectStore(VAULT_IDB_NOTE_HEADS_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+    const live =
+      existing && !existing.deleted ? existing.currentRevisionId : null;
+    if (live !== expectedRevisionId) {
+      await idbTransactionDone(tx);
+      return "conflict";
+    }
+    if (!existing || existing.deleted) {
+      await idbTransactionDone(tx);
+      return expectedRevisionId === null ? "deleted" : "conflict";
+    }
+
+    const revision = createNoteRevision({
+      noteId: existing.noteId,
+      path: normalizedPath,
+      markdown: existing.content,
+      operation: "delete",
+      parentRevisionIds: revisionParentIds(headFromRecord(existing)),
+    });
+    const tombstone: VaultNoteRecord = {
+      ...existing,
+      deleted: true,
+      currentRevisionId: revision.revisionId,
+      updatedAt: now,
+    };
+    notes.put(tombstone);
+    syncNoteHeadRow(noteHeads, tombstone);
+    await this.putRevision(userId, revision, { notes, revisions });
+    await idbTransactionDone(tx);
+    await this.searchIndex.remove(userId, normalizedPath);
+    return "deleted";
+  }
+
   async moveNoteCas(
     userId: string,
     fromPath: string,

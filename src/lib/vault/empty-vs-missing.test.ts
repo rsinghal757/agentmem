@@ -104,10 +104,12 @@ describe("empty vs missing — agent tools", () => {
     const storage = new InMemoryVaultStorage();
     await storage.write(userId, "from.md", "");
     await storage.write(userId, "to.md", "# Target\n");
+    const fromHead = await storage.getNoteHead(userId, "from.md");
     const link = await executeVaultLink(userId, storage, {
       fromPath: "from.md",
       toPath: "to.md",
       context: "link",
+      expectedRevisionId: fromHead?.currentRevisionId ?? null,
     });
     expect(link.success).toBe(true);
     const read = await executeVaultRead(userId, storage, "from.md");

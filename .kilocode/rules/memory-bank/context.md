@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 2 verification follow-up (2026-12-12)
+
+- Branch `cursor/wave2-verification-followup-8440` targeting `dev` (rebased onto `b2eee6f` after P2-2 / P2-3 / P2-5): fixes seven independent verification findings. (1) Atomic `expectedRevisionId` CAS inside DB/IDB/memory transactions via `writeWithExpectedRevision` / `deleteWithExpectedRevision`. (2) Relay pull keeps paginating under hard caps instead of treating `sorted.length < limit` as complete. (3) Undo delete compares against tombstone `currentRevisionId`. (4) Agent mutations require `expectedRevisionId` or session-tracked revision from `vault_read` (no silent overwrite). (5) Chat thread `preview` sealed when vault encryption is active. (6) Revision decrypt fallback without `revisionId` limited to delete/move. (7) Dev migration rollback matches journal `when`/`created_at` (hash-drift safe) + `db:rollback:dev`. Permanent regressions across wave2/relay/chat/crypto/migration suites.
+
 ## Wave 3 / P2-5 Meaningful semantic retrieval (2026-12-12)
 
 - Branch `cursor/semantic-retrieval-p2-5-8492` targeting `dev`: upgrades retrieval beyond naive `hash-vector` feature hashing. Default offline backend is `local-dense` (concept-lexicon dense vectors + residual n-grams). Hybrid mode uses BM25 + dense **RRF** with synonym query expansion. `retrievalMeta` reports backend/fusion and never advertises hash-vector as neural. Remote OpenAI-compatible embeddings are pluggable but fail closed without explicit consent. Search index version bumped to **3**. Permanent regressions in `src/lib/vault/retrieval/semantic-retrieval.test.ts`.

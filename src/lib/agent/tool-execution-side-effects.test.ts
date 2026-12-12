@@ -31,6 +31,7 @@ describe("tool execution side-effect failures", () => {
 
     const storage = new InMemoryVaultStorage();
     await storage.write(userId, "note.md", "before\n");
+    const head = await storage.getNoteHead(userId, "note.md");
     setClientVaultStorage(storage as unknown as IndexedDbVaultStorage);
 
     const outputs: unknown[] = [];
@@ -40,7 +41,12 @@ describe("tool execution side-effect failures", () => {
       threadId: "t",
       toolCallId: "audit-fail-approved",
       toolName: "vault_write",
-      input: { path: "note.md", content: "after\n", reason: "r" },
+      input: {
+        path: "note.md",
+        content: "after\n",
+        reason: "r",
+        expectedRevisionId: head?.currentRevisionId ?? null,
+      },
       permissionPolicy: DEFAULT_AGENT_SETTINGS.policy,
       contextDisclosure: DEFAULT_AGENT_SETTINGS.contextDisclosure,
       addToolOutput: (opts) => outputs.push(opts),
@@ -66,6 +72,7 @@ describe("tool execution side-effect failures", () => {
 
     const storage = new InMemoryVaultStorage();
     await storage.write(userId, "note.md", "before\n");
+    const head = await storage.getNoteHead(userId, "note.md");
     setClientVaultStorage(storage as unknown as IndexedDbVaultStorage);
 
     const outputs: unknown[] = [];
@@ -83,7 +90,12 @@ describe("tool execution side-effect failures", () => {
       toolCall: {
         toolCallId: "audit-fail-direct",
         toolName: "vault_write",
-        input: { path: "note.md", content: "after\n", reason: "r" },
+        input: {
+          path: "note.md",
+          content: "after\n",
+          reason: "r",
+          expectedRevisionId: head?.currentRevisionId ?? null,
+        },
       },
     } as Parameters<typeof handler>[0]);
 

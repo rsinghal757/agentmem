@@ -125,4 +125,25 @@ describe("pullRevisionEventsFromRelay pagination boundaries", () => {
       expect(pull.error).toBe(PAGINATION_TIMESTAMP_TIE_OVERFLOW);
     }
   });
+
+  test("Wave2 #82: relay capped below pageSize still drains all history before complete", async () => {
+    // Relay hard-caps at 5 events/page while the client requests limit 10.
+    // 12 total events must all be fetched; stopping on sorted.length < limit loses history.
+    const rows = Array.from({ length: 12 }, (_, index) => ({
+      createdAt: 10_000 - index,
+      path: `cap-${index}.md`,
+    }));
+    const events = await seedEvents({ signer, pubkey, vaultId, rows });
+    const publisher = cappedPublisher(events, 5);
+    const pull = await pullRevisionEventsFromRelay(
+      publisher,
+      relayUrl,
+      { authors: [pubkey], vaultId },
+      { pageSize: 10 },
+    );
+    expect(pull.status).toBe("complete");
+    expect(pull.events).toHaveLength(12);
+    const ids = new Set(pull.events.map((event) => event.id));
+    expect(ids.size).toBe(12);
+  });
 });

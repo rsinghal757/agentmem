@@ -61,6 +61,8 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
   private readonly notesById = new Map<string, StoredNote>();
   private readonly revisionsByNote = new Map<string, NoteRevision[]>();
   private readonly searchIndex = new MemoryVaultSearchIndex();
+  /** Serialize CAS mutations so concurrent expectedRevision writers cannot both win. */
+  private mutationChain: Promise<void> = Promise.resolve();
 
   getSearchIndex(): VaultSearchIndex {
     return this.searchIndex;
@@ -71,6 +73,16 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     this.notesById.clear();
     this.revisionsByNote.clear();
     this.searchIndex.clear();
+    this.mutationChain = Promise.resolve();
+  }
+
+  private async withMutationLock<T>(fn: () => Promise<T> | T): Promise<T> {
+    const run = this.mutationChain.then(() => fn());
+    this.mutationChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   private getStoredAtPath(userId: string, filePath: string): StoredNote | undefined {
@@ -314,7 +326,11 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     return note.content;
   }
 
-  async write(userId: string, filePath: string, content: string): Promise<void> {
+  private async writeUnlocked(
+    userId: string,
+    filePath: string,
+    content: string,
+  ): Promise<void> {
     const normalizedPath = normalizeVaultPath(filePath);
     const now = Date.now();
     const existing = this.getStoredAtPath(userId, normalizedPath);
@@ -376,7 +392,11 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     });
   }
 
-  async delete(userId: string, filePath: string): Promise<void> {
+  async write(userId: string, filePath: string, content: string): Promise<void> {
+    return this.withMutationLock(() => this.writeUnlocked(userId, filePath, content));
+  }
+
+  private async deleteUnlocked(userId: string, filePath: string): Promise<void> {
     const normalizedPath = normalizeVaultPath(filePath);
     const existing = this.getStoredAtPath(userId, normalizedPath);
     if (!existing || existing.deleted) return;
@@ -396,6 +416,51 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     existing.updatedAt = now;
     this.putStored(existing);
     await this.searchIndex.remove(userId, normalizedPath);
+  }
+
+  async delete(userId: string, filePath: string): Promise<void> {
+    return this.withMutationLock(() => this.deleteUnlocked(userId, filePath));
+  }
+
+  async writeWithExpectedRevision(
+    userId: string,
+    filePath: string,
+    content: string,
+    expectedRevisionId: string | null,
+  ): Promise<"written" | "conflict"> {
+    return this.withMutationLock(async () => {
+      const normalizedPath = normalizeVaultPath(filePath);
+      const existing = this.getStoredAtPath(userId, normalizedPath);
+      const live =
+        existing && !existing.deleted
+          ? existing.currentRevisionId
+          : null;
+      if (live !== expectedRevisionId) {
+        return "conflict";
+      }
+      await this.writeUnlocked(userId, normalizedPath, content);
+      return "written";
+    });
+  }
+
+  async deleteWithExpectedRevision(
+    userId: string,
+    filePath: string,
+    expectedRevisionId: string | null,
+  ): Promise<"deleted" | "conflict"> {
+    return this.withMutationLock(async () => {
+      const normalizedPath = normalizeVaultPath(filePath);
+      const existing = this.getStoredAtPath(userId, normalizedPath);
+      const live =
+        existing && !existing.deleted
+          ? existing.currentRevisionId
+          : null;
+      if (live !== expectedRevisionId) {
+        return "conflict";
+      }
+      await this.deleteUnlocked(userId, normalizedPath);
+      return "deleted";
+    });
   }
 
   async moveNoteCas(

@@ -150,6 +150,9 @@ export interface VaultStorage {
   exists(userId: string, path: string): Promise<boolean>;
 }
 
+/** Outcome of an atomic expectedRevisionId compare-and-swap mutation. */
+export type ExpectedRevisionMutationOutcome = "written" | "deleted" | "conflict";
+
 /** Vault storage with stable note ids and revision history. */
 export interface RevisionCapableVaultStorage extends VaultStorage {
   getNoteHead(userId: string, path: string): Promise<NoteHead | null>;
@@ -175,4 +178,24 @@ export interface RevisionCapableVaultStorage extends VaultStorage {
     userId: string,
     commit: import("@/lib/vault/revision-cas").MergeRevisionCommit,
   ): Promise<NoteHead>;
+  /**
+   * Atomic compare-and-swap write: check expectedRevisionId inside the storage
+   * transaction / row lock so concurrent writers cannot both succeed.
+   * Optional for thin hosted adapters that do not mutate locally.
+   */
+  writeWithExpectedRevision?(
+    userId: string,
+    path: string,
+    content: string,
+    expectedRevisionId: string | null,
+  ): Promise<"written" | "conflict">;
+  /**
+   * Atomic compare-and-swap delete against expectedRevisionId inside the
+   * storage transaction / row lock.
+   */
+  deleteWithExpectedRevision?(
+    userId: string,
+    path: string,
+    expectedRevisionId: string | null,
+  ): Promise<"deleted" | "conflict">;
 }

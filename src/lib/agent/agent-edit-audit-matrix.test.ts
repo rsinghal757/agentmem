@@ -44,6 +44,10 @@ class ThrowOnWriteStorage extends InMemoryVaultStorage {
   async write(): Promise<void> {
     throw new Error("disk full");
   }
+
+  override async writeWithExpectedRevision(): Promise<"written" | "conflict"> {
+    throw new Error("disk full");
+  }
 }
 
 const userId = "audit-matrix-user";
@@ -144,6 +148,26 @@ describe("agent edit audit mutation matrix", () => {
           requireApprovalForWriteOnExisting: false,
         };
 
+        let input = outcome.input as Record<string, unknown>;
+        if (
+          outcome.tool === "vault_write" ||
+          outcome.tool === "vault_delete"
+        ) {
+          const pathName = String(input.path ?? "");
+          const head = await storage.getNoteHead(userId, pathName);
+          input = {
+            ...input,
+            expectedRevisionId: head?.currentRevisionId ?? null,
+          };
+        } else if (outcome.tool === "vault_link") {
+          const fromPath = String(input.fromPath ?? "");
+          const head = await storage.getNoteHead(userId, fromPath);
+          input = {
+            ...input,
+            expectedRevisionId: head?.currentRevisionId ?? null,
+          };
+        }
+
         if (path === "direct") {
           const handler = createClientVaultToolOnToolCall({
             userId,
@@ -161,7 +185,7 @@ describe("agent edit audit mutation matrix", () => {
             toolCall: {
               toolCallId: `call-${outcome.tool}-${path}`,
               toolName: outcome.tool,
-              input: outcome.input,
+              input,
             },
           } as Parameters<typeof handler>[0]);
         } else {
@@ -171,7 +195,7 @@ describe("agent edit audit mutation matrix", () => {
             threadId: "t-audit",
             toolCallId: `call-${outcome.tool}-${path}`,
             toolName: outcome.tool,
-            input: outcome.input,
+            input,
             permissionPolicy: policy,
             contextDisclosure: DEFAULT_AGENT_SETTINGS.contextDisclosure,
             addToolOutput: () => {},

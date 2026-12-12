@@ -28,6 +28,10 @@ class FailAtDeleteStorage extends InMemoryVaultStorage {
     void filePath;
     throw new Error("Simulated delete failure");
   }
+
+  override async deleteWithExpectedRevision(): Promise<"deleted" | "conflict"> {
+    throw new Error("Simulated delete failure");
+  }
 }
 
 type FailureStep =
@@ -135,6 +139,7 @@ describe("client vault tool handler failures emit terminal output-error", () => 
         const storage = new FailAtDeleteStorage();
         setClientVaultStorage(storage as unknown as IndexedDbVaultStorage);
         await storage.write(userId, "n.md", "# n\n");
+        const head = await storage.getNoteHead(userId, "n.md");
 
         await executeApprovedLocalVaultTool({
           userId,
@@ -142,7 +147,11 @@ describe("client vault tool handler failures emit terminal output-error", () => 
           threadId: "t4",
           toolCallId: "approved-del-2",
           toolName: "vault_delete",
-          input: { path: "n.md", reason: "cleanup" },
+          input: {
+            path: "n.md",
+            reason: "cleanup",
+            expectedRevisionId: head?.currentRevisionId ?? null,
+          },
           permissionPolicy: basePolicy,
           contextDisclosure: DEFAULT_AGENT_SETTINGS.contextDisclosure,
           addToolOutput: (opts) => outputs.push(opts),

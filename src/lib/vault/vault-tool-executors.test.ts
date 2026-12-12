@@ -35,21 +35,32 @@ describe("vault tool executors", () => {
   it("read/write/search/list/link/delete against in-memory storage", async () => {
     const storage = new InMemoryVaultStorage();
     storage.clear();
+    const context = { knownRevisions: new Map<string, string | null>() };
 
-    const writeResult = await executeVaultWrite(USER, storage, {
-      path: "concepts/alpha.md",
-      content: `---
+    const writeResult = await executeVaultWrite(
+      USER,
+      storage,
+      {
+        path: "concepts/alpha.md",
+        content: `---
 title: Alpha
 type: concept
 ---
 
 # Alpha
 `,
-      reason: "test",
-    });
+        reason: "test",
+      },
+      context,
+    );
     expect(writeResult.success).toBe(true);
 
-    const readResult = await executeVaultRead(USER, storage, "concepts/alpha.md");
+    const readResult = await executeVaultRead(
+      USER,
+      storage,
+      "concepts/alpha.md",
+      context,
+    );
     expect(readResult.found).toBe(true);
     if (readResult.found) {
       expect(readResult.content).toContain("# Alpha");
@@ -77,29 +88,51 @@ type: concept
       }),
     );
 
-    await executeVaultWrite(USER, storage, {
-      path: "concepts/beta.md",
-      content: "# Beta\n",
-      reason: "target",
-    });
+    await executeVaultWrite(
+      USER,
+      storage,
+      {
+        path: "concepts/beta.md",
+        content: "# Beta\n",
+        reason: "target",
+      },
+      context,
+    );
 
-    const linkResult = await executeVaultLink(USER, storage, {
-      fromPath: "concepts/alpha.md",
-      toPath: "concepts/beta.md",
-      context: "relates to beta",
-    });
+    const linkResult = await executeVaultLink(
+      USER,
+      storage,
+      {
+        fromPath: "concepts/alpha.md",
+        toPath: "concepts/beta.md",
+        context: "relates to beta",
+      },
+      context,
+    );
     expect(linkResult.success).toBe(true);
 
-    const linked = await executeVaultRead(USER, storage, "concepts/alpha.md");
+    const linked = await executeVaultRead(
+      USER,
+      storage,
+      "concepts/alpha.md",
+      context,
+    );
     expect(linked.found).toBe(true);
     if (linked.found) {
       expect(linked.content).toContain("[[beta]]");
     }
 
-    const deleteResult = await executeVaultDelete(USER, storage, {
-      path: "concepts/beta.md",
-      reason: "cleanup",
-    });
+    const betaHead = await storage.getNoteHead(USER, "concepts/beta.md");
+    const deleteResult = await executeVaultDelete(
+      USER,
+      storage,
+      {
+        path: "concepts/beta.md",
+        reason: "cleanup",
+        expectedRevisionId: betaHead?.currentRevisionId ?? null,
+      },
+      context,
+    );
     expect(deleteResult.success).toBe(true);
 
     const missing = await executeVaultDelete(USER, storage, {

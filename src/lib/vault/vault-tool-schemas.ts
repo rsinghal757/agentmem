@@ -15,7 +15,7 @@ export const vaultWriteInputSchema = z.object({
     .nullable()
     .optional()
     .describe(
-      "Revision id from vault_read (null when creating). Rejects stale concurrent writes.",
+      "Revision id from vault_read (null when creating). Required for updates to existing notes; rejects stale concurrent writes. Omit only for brand-new creates or when the session already tracked the revision via vault_read.",
     ),
 });
 
@@ -48,7 +48,7 @@ export const vaultLinkInputSchema = z.object({
     .nullable()
     .optional()
     .describe(
-      "Revision id of fromPath from vault_read. Rejects stale concurrent link edits.",
+      "Revision id of fromPath from vault_read. Required for existing notes; rejects stale concurrent link edits.",
     ),
 });
 
@@ -60,7 +60,7 @@ export const vaultDeleteInputSchema = z.object({
     .nullable()
     .optional()
     .describe(
-      "Revision id from vault_read. Rejects stale concurrent deletes.",
+      "Revision id from vault_read. Required; rejects stale concurrent deletes and unconditional overwrites.",
     ),
 });
 
