@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 1 / P0-3 Agent routing (2026-12-12)
+
+- Branch `cursor/agent-routing-p0-3-7e89`: AI SDK chat remount on vault/user/thread change via composite `useChat` id + React key; live routing on transport body; abort superseded streams; `/api/chat` rejects mismatched vault/user targets. Tool callbacks stay live across Strict Mode effect replay; execution claims survive thread remounts. Nostr remount tests wait for async signer reload. **830+** tests.
+
 ## 0xMem pre-main cleanup PR (2026-12-12)
 
 - Branch `cursor/pre-main-cleanup-ebec`: hosted CAS sealing APIs + `HostedCasVaultStorage`, atomic Postgres CAS with metadata scrub, safe plaintext revision purge (409 when unsealed), relay per-page EOSE/timeout tracking, decrypt-failure cursor clamp + quarantine, envelope v2 everyday writes, SW build artifacts gitignored, test isolation fixes. **808** tests.

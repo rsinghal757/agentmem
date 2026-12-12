@@ -112,6 +112,19 @@ describe("NostrIdentitySettings", () => {
     });
   }
 
+  async function waitForText(
+    predicate: (text: string) => boolean,
+    timeoutMs = 1000,
+  ) {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      await flushEffects();
+      if (predicate(mountTarget.textContent ?? "")) {
+        return;
+      }
+    }
+  }
+
   test("closes forget confirmation when stored key changes in another tab", async () => {
     const keyA = generateSecretKey();
     const keyB = generateSecretKey();
@@ -214,9 +227,11 @@ describe("NostrIdentitySettings", () => {
     dom.window.localStorage.clear();
     await writeLocalNostrKeyRecord(dom.window.localStorage, keyB, true);
     await remount();
+    const expectedNpub = npubEncode(getPublicKey(keyB));
+    await waitForText((text) => text.includes(expectedNpub));
 
     const text = mountTarget.textContent ?? "";
-    expect(text).toContain(npubEncode(getPublicKey(keyB)));
+    expect(text).toContain(expectedNpub);
     expect(text).not.toContain(npubEncode(getPublicKey(keyA)));
     expect(text).toContain(STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE);
     expect(getNostrSigner()).not.toBe(staleSigner);
@@ -235,6 +250,11 @@ describe("NostrIdentitySettings", () => {
     act(() => root.unmount());
     dom.window.localStorage.clear();
     await remount();
+    await waitForText(
+      (text) =>
+        text.includes("No signer connected") &&
+        text.includes(STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE),
+    );
 
     const text = mountTarget.textContent ?? "";
     expect(text).toContain("No signer connected");
@@ -274,9 +294,11 @@ describe("NostrIdentitySettings", () => {
       dom.window.dispatchEvent(new dom.window.Event("focus"));
     });
     await flushEffects();
+    const expectedNpub = npubEncode(getPublicKey(keyB));
+    await waitForText((text) => text.includes(expectedNpub));
 
     const text = mountTarget.textContent ?? "";
-    expect(text).toContain(npubEncode(getPublicKey(keyB)));
+    expect(text).toContain(expectedNpub);
     expect(text).toContain(STORED_KEY_CHANGED_IN_OTHER_TAB_MESSAGE);
   });
 
