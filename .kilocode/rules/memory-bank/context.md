@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 2 / P1-1 Relay sync completeness (2026-12-12)
+
+- Branch `cursor/relay-sync-completeness-2715` targeting `dev`: harden Nostr relay pull so premature CLOSE, missing EOSE (timeout), pagination truncation, and partial multi-relay hydration never advance `lastSyncedAt`, reconcile checkpoints, or report success. `querySingleRelayPage` defers EOSE vs CLOSE (nostr-tools pool conflates them) and keeps synthetic EOSE beyond the page timeout; `pullRevisionsFromRelaysWithCursors` / `runRelaySyncCycle` expose `complete` / `syncComplete` and skip checkpoints on incomplete pulls. Permanent regressions in `relay-sync-completeness.test.ts`.
+
 ## Wave 1 / P0-1 Account isolation (2026-12-12)
 
 - Branch `cursor/account-isolation-p0-baeb` targeting `dev`: scopes Nostr signer, vault wrap/session, relay settings/sync consent, and offline vault id to `logicalKey::user:<userId>`; `AccountScopeHost` + sign-out teardown clear in-memory signer/vault session/relay publishers/sync runtime so Account B cannot inherit Account A's secrets. Legacy unscoped keys migrate only to the remembered owner, otherwise quarantine. Regression suite in `src/lib/account/account-isolation.test.ts`.

@@ -30,10 +30,7 @@ import {
   markRelaySyncOffline,
   patchRelaySyncRuntime,
 } from "./sync-runtime-state";
-import {
-  mergeRelayPullEvents,
-  pullRevisionEventsFromRelay,
-} from "./relay-revision-query";
+import { pullRevisionEventsFromRelay } from "./relay-revision-query";
 
 export const RELAY_SYNC_CYCLE_LOCK = "agentmem-relay-sync-cycle";
 
@@ -42,6 +39,17 @@ export type RelaySyncCycleResult = {
   appliedPaths: string[];
   pendingOutboxCount: number;
   archivedBranchCount: number;
+  /** False when any required relay pull/hydration step was incomplete or errored. */
+  syncComplete: boolean;
+};
+
+export type RelayPullWithCursorsResult = {
+  ingested: number;
+  appliedPaths: string[];
+  eventsByRelay: Map<string, Event[]>;
+  /** True only when every configured relay pull finished with status `complete`. */
+  complete: boolean;
+  incompleteRelays: Array<{ relayUrl: string; error: string }>;
 };
 
 let activeCyclePublisher: RelayPublisher | null = null;
@@ -159,11 +167,15 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
   forceFullHistory?: boolean;
   /** Relay REQ page size (tests may lower to simulate capped relays). */
   relayQueryPageSize?: number;
-}): Promise<{ ingested: number; appliedPaths: string[]; eventsByRelay: Map<string, Event[]> }> {
-  const empty = {
+  /** Per-page EOSE timeout (tests may lower to exercise missing-EOSE). */
+  relayPageTimeoutMs?: number;
+}): Promise<RelayPullWithCursorsResult> {
+  const empty: RelayPullWithCursorsResult = {
     ingested: 0,
-    appliedPaths: [] as string[],
+    appliedPaths: [],
     eventsByRelay: new Map<string, Event[]>(),
+    complete: true,
+    incompleteRelays: [],
   };
   if (!input.settings.syncEnabled || input.settings.relayUrls.length === 0) return empty;
 
@@ -181,7 +193,7 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
       input.publisher,
       relayUrl,
       { authors: [pubkey], vaultId: input.vaultId, since },
-      { pageSize: input.relayQueryPageSize },
+      { pageSize: input.relayQueryPageSize, pageTimeoutMs: input.relayPageTimeoutMs },
     );
     eventsByRelay.set(relayUrl, outcome.events);
     diagnostics.push({
@@ -194,7 +206,6 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
     });
   }
 
-  const merged = mergeRelayPullEvents([...eventsByRelay.values()].flat());
   let totalDecryptFailures = 0;
 
   const allRevisions = [];
@@ -215,7 +226,16 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
 
   const counts = await ingestRevisionBatch(input.storage, input.userId, allRevisions);
 
-  if (input.forceFullHistory === true) {
+  const incompleteRelays = diagnostics
+    .filter((diag) => !diag.pullComplete || diag.pullError != null)
+    .map((diag) => ({
+      relayUrl: diag.relayUrl,
+      error: diag.pullError ?? "relay_pull_incomplete",
+    }));
+  const allPullsComplete = incompleteRelays.length === 0;
+
+  // Never advance the full-reconciliation checkpoint unless every relay completed.
+  if (input.forceFullHistory === true && allPullsComplete) {
     await input.cursors.setReconcileMeta({
       userId: input.userId,
       vaultId: input.vaultId,
@@ -259,6 +279,8 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
     ingested: counts.applied + counts.stored,
     appliedPaths: counts.appliedPaths,
     eventsByRelay,
+    complete: allPullsComplete,
+    incompleteRelays,
   };
 }
 
@@ -286,6 +308,9 @@ export async function runRelaySyncCycle(input: {
   cursors?: SyncCursorStorage;
   outbox?: SyncOutboxStorage;
   forceFullHistory?: boolean;
+  /** Per-page EOSE timeout override (tests). */
+  relayPageTimeoutMs?: number;
+  relayQueryPageSize?: number;
 }): Promise<RelaySyncCycleResult> {
   if (typeof globalThis.navigator !== "undefined" && globalThis.navigator.onLine === false) {
     markRelaySyncOffline();
@@ -296,6 +321,7 @@ export async function runRelaySyncCycle(input: {
       appliedPaths: [],
       pendingOutboxCount,
       archivedBranchCount: 0,
+      syncComplete: false,
     };
   }
 
@@ -311,6 +337,7 @@ export async function runRelaySyncCycle(input: {
       appliedPaths: [],
       pendingOutboxCount: 0,
       archivedBranchCount: 0,
+      syncComplete: true,
     };
   }
   if (!isRevisionCapableStorage(input.storage)) {
@@ -319,6 +346,7 @@ export async function runRelaySyncCycle(input: {
       appliedPaths: [],
       pendingOutboxCount: 0,
       archivedBranchCount: 0,
+      syncComplete: false,
     };
   }
 
@@ -338,6 +366,7 @@ export async function runRelaySyncCycle(input: {
         appliedPaths: [],
         pendingOutboxCount: 0,
         archivedBranchCount: 0,
+        syncComplete: false,
       };
     }
 
@@ -383,6 +412,8 @@ export async function runRelaySyncCycle(input: {
       publisher,
       cursors,
       forceFullHistory: needsFullHistory,
+      relayQueryPageSize: input.relayQueryPageSize,
+      relayPageTimeoutMs: input.relayPageTimeoutMs,
     });
 
     await flushRelayOutboxNow({
@@ -395,20 +426,37 @@ export async function runRelaySyncCycle(input: {
 
     const pendingOutboxCount = await countPendingOutboxEntries(input.userId, outbox);
     const divergence = await summarizeSyncDivergence(input.storage, input.userId);
-    const now = Date.now();
-    patchRelaySyncRuntime({
-      phase: pendingOutboxCount > 0 ? "syncing" : "idle",
-      lastSyncedAt: now,
-      pendingOutboxCount,
-      archivedBranchCount: divergence.archivedBranchCount,
-      affectedNoteIds: divergence.affectedNoteIds,
-    });
+    const syncComplete = pull.complete;
+
+    if (!syncComplete) {
+      const detail =
+        pull.incompleteRelays
+          .map((row) => `${row.relayUrl}: ${row.error}`)
+          .join("; ") || "relay_pull_incomplete";
+      patchRelaySyncRuntime({
+        phase: "error",
+        lastError: `Incomplete relay sync: ${detail}`,
+        pendingOutboxCount,
+        archivedBranchCount: divergence.archivedBranchCount,
+        affectedNoteIds: divergence.affectedNoteIds,
+      });
+    } else {
+      patchRelaySyncRuntime({
+        phase: pendingOutboxCount > 0 ? "syncing" : "idle",
+        lastSyncedAt: Date.now(),
+        lastError: null,
+        pendingOutboxCount,
+        archivedBranchCount: divergence.archivedBranchCount,
+        affectedNoteIds: divergence.affectedNoteIds,
+      });
+    }
 
     return {
       ingested: pull.ingested,
       appliedPaths: pull.appliedPaths,
       pendingOutboxCount,
       archivedBranchCount: divergence.archivedBranchCount,
+      syncComplete,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
