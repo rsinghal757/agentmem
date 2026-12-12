@@ -140,6 +140,43 @@ describe("resolveInferenceForUser", () => {
     ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
   });
 
+  test("Item 5: local/accountless BYOK never auto-mints consent without explicit consents", async () => {
+    const storage = new InMemoryInferencePreferencesStorage();
+    await expect(
+      resolveInferenceForUser("local-guest:x", registry(), storage, {
+        localVaultMode: true,
+        inferenceMode: "byok",
+        byokConfigured: true,
+        byokCredentials: {
+          providerKind: "openai",
+          providerId: "openai",
+          modelId: "gpt-4o-mini",
+          apiKey: "sk-test",
+        },
+      }),
+    ).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+
+    const allowed = await resolveInferenceForUser(
+      "local-guest:x",
+      registry(),
+      storage,
+      {
+        localVaultMode: true,
+        inferenceMode: "byok",
+        byokConfigured: true,
+        byokCredentials: {
+          providerKind: "openai",
+          providerId: "openai",
+          modelId: "gpt-4o-mini",
+          apiKey: "sk-test",
+        },
+        explicitProviderConsents: { openai: new Date().toISOString() },
+      },
+    );
+    expect(allowed.inferenceMode).toBe("byok");
+    expect(allowed.providerId).toBe("openai");
+  });
+
   test("P2-3 BYOK mode is distinct from hosted and requires credentials", async () => {
     const storage = new InMemoryInferencePreferencesStorage();
     const unavailableChutes = new TestRegistry([

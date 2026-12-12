@@ -134,8 +134,27 @@ describe("accountless production mode (Item 5)", () => {
     expect(await requireUserId()).toBeNull();
   });
 
-  test("guest BYOK resolves in accountless local mode without hosted consent row", async () => {
+  test("guest BYOK in accountless local mode requires explicit client consent", async () => {
     const prefs = new InMemoryInferencePreferencesStorage();
+    await expect(
+      resolveInferenceForUser(
+        "local-guest:byok-user",
+        stubRegistry(),
+        prefs,
+        {
+          localVaultMode: true,
+          inferenceMode: "byok",
+          byokConfigured: true,
+          byokCredentials: {
+            apiKey: "sk-test",
+            providerKind: "openai",
+            providerId: "openai",
+            modelId: "gpt-4o-mini",
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+
     const resolved = await resolveInferenceForUser(
       "local-guest:byok-user",
       stubRegistry(),
@@ -149,6 +168,9 @@ describe("accountless production mode (Item 5)", () => {
           providerKind: "openai",
           providerId: "openai",
           modelId: "gpt-4o-mini",
+        },
+        explicitProviderConsents: {
+          openai: new Date().toISOString(),
         },
       },
     );

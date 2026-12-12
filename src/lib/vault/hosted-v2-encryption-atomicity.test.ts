@@ -157,4 +157,34 @@ describe("hosted V2 encryption atomicity (Item 7)", () => {
     );
     expect(outcome).toBe("missing");
   });
+
+  test("FIX: missing note row rolls back revision update (no half-applied dual CAS)", async () => {
+    const userId = `dual-missing-${randomUUID()}`;
+    const mock = createMockVaultDb();
+    const noteId = randomUUID();
+    const revisionId = randomUUID();
+    // Revision exists; note row is absent (asymmetric / deleted head).
+    mock.seedRevision({
+      revisionId,
+      userId,
+      noteId,
+      parentRevisionIds: "[]",
+      operation: "create",
+      content: "placeholder",
+      path: "orphan.md",
+      schemaVersion: 1,
+      meta: null,
+    });
+    const storage = new DatabaseVaultStorage(async () => mock.db as never);
+    const outcome = await storage.compareAndSetNoteAndRevision(
+      userId,
+      "orphan.md",
+      revisionId,
+      "placeholder",
+      fakeEnvelope("v2"),
+    );
+    expect(outcome.status).toBe("missing");
+    expect(mock.readRevisions()[0]?.content).toBe("placeholder");
+    expect(mock.readNotes()).toHaveLength(0);
+  });
 });

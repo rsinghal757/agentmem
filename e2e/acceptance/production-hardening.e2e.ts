@@ -6,9 +6,10 @@
  * ACCEPTANCE_E2E / Clerk keys, allows real service workers).
  */
 import { test, expect, type BrowserContext, type Page, type Response } from "@playwright/test";
-import { mkdirSync, existsSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { AcceptanceStepLog } from "../harness/step-log";
+import { CHAT_IDB_NAME, CHAT_THREADS_STORE } from "@/lib/chat/indexeddb-storage";
 
 const ARTIFACTS = join(process.cwd(), "artifacts");
 const STEP_LOG = join(ARTIFACTS, "production-hardening-acceptance.log.md");
@@ -349,21 +350,20 @@ test("Hardening Item 8 — production build, real SW, encrypted offline cold-sta
           page.getByText(/BYOK credentials saved|saved on this device|hint/i).first(),
         ).toBeVisible({ timeout: 30_000 });
 
-        // Validate exercises client probe + UI error path; must not 500 the app.
-        await page.getByRole("button", { name: /Validate key/i }).click();
-        await expect
-          .poll(
-            async () => {
-              const body = await page.locator("body").innerText();
-              if (/API key looks valid/i.test(body)) return "valid";
-              if (/validat|failed|error|refused|network|unauthorized|forbidden|invalid/i.test(body)) {
-                return "handled";
-              }
-              return "pending";
-            },
-            { timeout: 60_000, intervals: [500, 1000, 2000] },
+        // Validate exercises client probe + UI error/success path; must not 500.
+        // Assert the real result/status message — never the idle "Validate key" button label.
+        // Probe uses a 15s AbortSignal timeout so a hung provider cannot stall forever.
+        const validateBtn = page.getByRole("button", { name: /^Validate key$/i });
+        await expect(validateBtn).toBeEnabled({ timeout: 10_000 });
+        await validateBtn.click();
+        const validateOutcome = page
+          .getByText(
+            /API key looks valid for this provider\.|Could not reach the provider|rejected this API key|probe failed|Enter an API key to validate|Base URL is required|Invalid base URL|API key is empty|Model id is required/i,
           )
-          .not.toBe("pending");
+          .first();
+        await expect(validateOutcome).toBeVisible({ timeout: 30_000 });
+        // Explicit BYOK consent was exercised during save (checkbox checked above
+        // when visible); success banner already asserted.
 
         await page.reload({ waitUntil: "domcontentloaded" });
         await dismissOnboarding(page);
@@ -513,30 +513,135 @@ test("Hardening Item 8 — production build, real SW, encrypted offline cold-sta
 
     await log.run(
       8,
-      "Durable local chats across logout/account switch (PR #96 permanent coverage)",
+      "Durable local chats persist in IndexedDB across reload (keyless build)",
       async () => {
-        // Restore network for file-system assertion helpers only.
+        // Keyless accountless build has no multi-account Clerk switch UI.
+        // This step verifies durable local chat rows survive reload + runtime
+        // secret teardown in the real browser (IndexedDB), which is the
+        // accountless equivalent of logout/scope-switch durability.
         await context!.setOffline(false);
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await dismissOnboarding(page);
 
-        const regressionPath = join(
-          process.cwd(),
-          "src/lib/chat/durable-chat-account-lifecycle.test.ts",
+        const marker = `HARDENING_DURABLE_CHAT_${Date.now()}`;
+        const seeded = await page.evaluate(
+          async ({ dbName, storeName, markerText }) => {
+            const userId = localStorage.getItem("agentmem:last-vault-user-id");
+            if (!userId || !userId.startsWith("local-guest:")) {
+              return { ok: false as const, reason: "missing_guest" };
+            }
+            // Matches chatPersistenceScopeId(userId, "local") → `${userId}\0local`
+            const scopeId = `${userId}\0local`;
+            const threadId = crypto.randomUUID();
+            const pk = `${scopeId}\0${threadId}`;
+            await new Promise<void>((resolve, reject) => {
+              const open = indexedDB.open(dbName, 1);
+              open.onupgradeneeded = () => {
+                const db = open.result;
+                if (!db.objectStoreNames.contains(storeName)) {
+                  // Mirror IndexedDbChatStorage: keyPath "pk".
+                  db.createObjectStore(storeName, { keyPath: "pk" });
+                }
+              };
+              open.onerror = () => reject(open.error ?? new Error("idb_open"));
+              open.onsuccess = () => {
+                const db = open.result;
+                if (!db.objectStoreNames.contains(storeName)) {
+                  db.close();
+                  reject(new Error("missing_threads_store"));
+                  return;
+                }
+                const tx = db.transaction(storeName, "readwrite");
+                tx.objectStore(storeName).put({
+                  pk,
+                  scopeId,
+                  id: threadId,
+                  title: markerText,
+                  preview: markerText,
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                });
+                tx.oncomplete = () => {
+                  db.close();
+                  resolve();
+                };
+                tx.onerror = () => reject(tx.error ?? new Error("idb_put"));
+              };
+            });
+            return { ok: true as const, userId, scopeId, threadId, markerText };
+          },
+          {
+            dbName: CHAT_IDB_NAME,
+            storeName: CHAT_THREADS_STORE,
+            markerText: marker,
+          },
         );
-        expect(existsSync(regressionPath)).toBe(true);
-        const source = readFileSync(regressionPath, "utf8");
-        expect(source).toMatch(/durable local chats across account changes/i);
-        expect(source).toMatch(/preserves Account A chats/i);
-        expect(source).toMatch(/switch A→B does not delete A/i);
+        expect(seeded.ok).toBe(true);
+        if (!seeded.ok) {
+          throw new Error(seeded.reason);
+        }
+        const seededScopeId = seeded.scopeId;
+        const seededThreadId = seeded.threadId;
 
-        // Guest session still has a durable chat persistence scope id available.
-        const scopeHint = await page.evaluate(() => {
-          return {
-            userId: localStorage.getItem("agentmem:last-vault-user-id"),
-            mode: localStorage.getItem("agentmem:vault-persistence-mode"),
-          };
-        });
-        expect(scopeHint.userId).toMatch(/^local-guest:/);
-        expect(scopeHint.mode).toBe("local");
+        // Tear down in-memory runtime secrets (lock vault session if present).
+        await page.goto("/settings");
+        await dismissOnboarding(page);
+        const lockBtn = page.getByTestId("lock-vault-session");
+        if (await lockBtn.isVisible().catch(() => false)) {
+          await lockBtn.click();
+        }
+
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await dismissOnboarding(page);
+
+        const persisted = await page.evaluate(
+          async ({ dbName, storeName, scopeId, threadId, markerText }) => {
+            const pk = `${scopeId}\0${threadId}`;
+            const thread = await new Promise<Record<string, unknown> | null>(
+              (resolve, reject) => {
+                const open = indexedDB.open(dbName, 1);
+                open.onerror = () => reject(open.error ?? new Error("idb_open"));
+                open.onsuccess = () => {
+                  const db = open.result;
+                  if (!db.objectStoreNames.contains(storeName)) {
+                    db.close();
+                    resolve(null);
+                    return;
+                  }
+                  const tx = db.transaction(storeName, "readonly");
+                  const req = tx.objectStore(storeName).get(pk);
+                  req.onsuccess = () => {
+                    db.close();
+                    resolve((req.result as Record<string, unknown>) ?? null);
+                  };
+                  req.onerror = () => reject(req.error ?? new Error("idb_get"));
+                };
+              },
+            );
+            return {
+              found: thread != null,
+              title: typeof thread?.title === "string" ? thread.title : null,
+              preview:
+                typeof thread?.preview === "string" ? thread.preview : null,
+              matches: thread?.title === markerText,
+              userId: localStorage.getItem("agentmem:last-vault-user-id"),
+              mode: localStorage.getItem("agentmem:vault-persistence-mode"),
+            };
+          },
+          {
+            dbName: CHAT_IDB_NAME,
+            storeName: CHAT_THREADS_STORE,
+            scopeId: seededScopeId,
+            threadId: seededThreadId,
+            markerText: marker,
+          },
+        );
+
+        expect(persisted.found).toBe(true);
+        expect(persisted.matches).toBe(true);
+        expect(persisted.title).toBe(marker);
+        expect(persisted.userId).toMatch(/^local-guest:/);
+        expect(persisted.mode).toBe("local");
       },
     );
 

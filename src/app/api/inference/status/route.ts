@@ -10,6 +10,7 @@ import {
   agentMaxStepsResponseFields,
   withAgentMaxStepsHeaders,
 } from "@/lib/agent/agent-step-response";
+import { parseExplicitProviderConsentHeaders } from "@/lib/inference/credentials/headers";
 import type {
   ByokProviderKind,
   InferenceCredentialMode,
@@ -45,6 +46,8 @@ export async function GET(request: Request) {
       : undefined;
 
   try {
+    const explicitProviderConsents =
+      parseExplicitProviderConsentHeaders(request.headers);
     const resolved = await resolveInferenceForUser(
       userId,
       getInferenceRegistry(),
@@ -56,6 +59,7 @@ export async function GET(request: Request) {
         allowByokStatusWithoutKey: inferenceMode === "byok",
         byokProviderId: providerIdParam,
         byokProviderKind,
+        explicitProviderConsents,
       },
     );
     return withAgentMaxStepsHeaders(

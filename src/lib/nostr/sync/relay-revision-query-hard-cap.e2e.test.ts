@@ -1,0 +1,232 @@
+/**
+ * Item 6 regression: real `queryEventsPage` path against a local WebSocket
+ * relay with a silent/hard REQ cap. Must not report `complete` (or advance a
+ * complete-sync watermark) when same-timestamp ties are cut by the cap.
+ */
+import { describe, expect, test } from "bun:test";
+import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
+import type { Event } from "nostr-tools";
+import { MemoryNostrSigner } from "@/lib/nostr/signers/memory-signer";
+import { MockNostrRelay } from "@/lib/nostr/test/mock-relay";
+import { buildSignedRevisionEvent } from "@/lib/nostr/relay/event-builder";
+import { createNoteRevision } from "@/lib/vault/note-revision-engine";
+import {
+  createSimplePoolPublisher,
+} from "./relay-publisher";
+import {
+  PAGINATION_RELAY_HARD_CAP,
+  pullRevisionEventsFromRelay,
+} from "./relay-revision-query";
+
+async function seedEvents(input: {
+  signer: MemoryNostrSigner;
+  pubkey: string;
+  vaultId: string;
+  rows: { createdAt: number; path: string }[];
+}): Promise<Event[]> {
+  const out: Event[] = [];
+  for (const row of input.rows) {
+    const revision = createNoteRevision({
+      noteId: crypto.randomUUID(),
+      revisionId: crypto.randomUUID(),
+      path: row.path,
+      markdown: row.path,
+      operation: "create",
+      parentRevisionIds: [],
+      timestamp: row.createdAt * 1000,
+    });
+    const { event } = await buildSignedRevisionEvent({
+      signer: input.signer,
+      authorPubkeyHex: input.pubkey,
+      vaultId: input.vaultId,
+      revision,
+      created_at: row.createdAt,
+    });
+    out.push(event);
+  }
+  return out;
+}
+
+describe("Item 6 real queryEventsPage hard-cap (local WebSocket)", () => {
+  test("Scenario A: 8 same-timestamp events under cap 5 must not report complete", async () => {
+    const relay = new MockNostrRelay({ reqEventCap: 5 });
+    relay.start();
+    const secret = generateSecretKey();
+    const signer = new MemoryNostrSigner(secret);
+    const pubkey = getPublicKey(secret);
+    const vaultId = `hardcap-a-${crypto.randomUUID()}`;
+    try {
+      const events = await seedEvents({
+        signer,
+        pubkey,
+        vaultId,
+        rows: Array.from({ length: 8 }, (_, index) => ({
+          createdAt: 9_000,
+          path: `same-ts-${index}.md`,
+        })),
+      });
+      relay.events.push(...events);
+
+      const publisher = createSimplePoolPublisher({
+        relayUrls: [relay.url],
+        signer,
+      });
+      try {
+        const page = await publisher.queryEventsPage!(
+          relay.url,
+          {
+            kinds: [78],
+            authors: [pubkey],
+            limit: 10,
+            ["#k"]: [vaultId],
+          },
+          { pageTimeoutMs: 3_000 },
+        );
+        expect(page.status).toBe("complete");
+        if (page.status === "complete") {
+          expect(page.events.length).toBe(5);
+          expect(page.truncated).toBe(true);
+        }
+
+        const pull = await pullRevisionEventsFromRelay(
+          publisher,
+          relay.url,
+          { authors: [pubkey], vaultId },
+          { pageSize: 10, pageTimeoutMs: 3_000 },
+        );
+        expect(pull.status).toBe("error");
+        if (pull.status === "error") {
+          expect(pull.error).toBe(PAGINATION_RELAY_HARD_CAP);
+        }
+        expect(pull.events.length).toBeLessThan(8);
+      } finally {
+        publisher.destroy();
+      }
+    } finally {
+      relay.stop();
+    }
+  }, 20_000);
+
+  test("Scenario B: timestamp tie at page boundary under cap 5 must not report complete", async () => {
+    const relay = new MockNostrRelay({ reqEventCap: 5 });
+    relay.start();
+    const secret = generateSecretKey();
+    const signer = new MemoryNostrSigner(secret);
+    const pubkey = getPublicKey(secret);
+    const vaultId = `hardcap-b-${crypto.randomUUID()}`;
+    try {
+      // 15 events: 3 @ 3000, 8 @ 2000 (tie at boundary), 4 @ 1000
+      const rows: { createdAt: number; path: string }[] = [];
+      for (let index = 0; index < 3; index += 1) {
+        rows.push({ createdAt: 3_000, path: `hi-${index}.md` });
+      }
+      for (let index = 0; index < 8; index += 1) {
+        rows.push({ createdAt: 2_000, path: `mid-${index}.md` });
+      }
+      for (let index = 0; index < 4; index += 1) {
+        rows.push({ createdAt: 1_000, path: `lo-${index}.md` });
+      }
+      const events = await seedEvents({ signer, pubkey, vaultId, rows });
+      relay.events.push(...events);
+
+      const publisher = createSimplePoolPublisher({
+        relayUrls: [relay.url],
+        signer,
+      });
+      try {
+        const pull = await pullRevisionEventsFromRelay(
+          publisher,
+          relay.url,
+          { authors: [pubkey], vaultId },
+          { pageSize: 10, pageTimeoutMs: 3_000 },
+        );
+        expect(pull.status).toBe("error");
+        if (pull.status === "error") {
+          expect(pull.error).toBe(PAGINATION_RELAY_HARD_CAP);
+        }
+        expect(pull.events.length).toBeLessThan(15);
+      } finally {
+        publisher.destroy();
+      }
+    } finally {
+      relay.stop();
+    }
+  }, 20_000);
+
+  test("Scenario C: normal small vault with distinct timestamps still completes", async () => {
+    const relay = new MockNostrRelay();
+    relay.start();
+    const secret = generateSecretKey();
+    const signer = new MemoryNostrSigner(secret);
+    const pubkey = getPublicKey(secret);
+    const vaultId = `hardcap-c-${crypto.randomUUID()}`;
+    try {
+      const events = await seedEvents({
+        signer,
+        pubkey,
+        vaultId,
+        rows: [
+          { createdAt: 3_000, path: "a.md" },
+          { createdAt: 2_000, path: "b.md" },
+          { createdAt: 1_000, path: "c.md" },
+        ],
+      });
+      relay.events.push(...events);
+
+      const publisher = createSimplePoolPublisher({
+        relayUrls: [relay.url],
+        signer,
+      });
+      try {
+        const pull = await pullRevisionEventsFromRelay(
+          publisher,
+          relay.url,
+          { authors: [pubkey], vaultId },
+          { pageSize: 10, pageTimeoutMs: 3_000 },
+        );
+        expect(pull.status).toBe("complete");
+        expect(pull.events).toHaveLength(3);
+      } finally {
+        publisher.destroy();
+      }
+    } finally {
+      relay.stop();
+    }
+  }, 20_000);
+
+  test("Scenario C (15-step style): distinct timestamps under soft page size still complete", async () => {
+    const relay = new MockNostrRelay();
+    relay.start();
+    const secret = generateSecretKey();
+    const signer = new MemoryNostrSigner(secret);
+    const pubkey = getPublicKey(secret);
+    const vaultId = `hardcap-c15-${crypto.randomUUID()}`;
+    try {
+      const rows = Array.from({ length: 15 }, (_, index) => ({
+        createdAt: 10_000 - index,
+        path: `step-${index}.md`,
+      }));
+      const events = await seedEvents({ signer, pubkey, vaultId, rows });
+      relay.events.push(...events);
+
+      const publisher = createSimplePoolPublisher({
+        relayUrls: [relay.url],
+        signer,
+      });
+      try {
+        const pull = await pullRevisionEventsFromRelay(
+          publisher,
+          relay.url,
+          { authors: [pubkey], vaultId },
+          { pageSize: 5, pageTimeoutMs: 3_000 },
+        );
+        expect(pull.status).toBe("complete");
+        expect(pull.events).toHaveLength(15);
+      } finally {
+        publisher.destroy();
+      }
+    } finally {
+      relay.stop();
+    }
+  }, 30_000);
+});

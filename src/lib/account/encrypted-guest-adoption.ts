@@ -25,11 +25,13 @@ import {
 } from "@/lib/crypto/encrypted-vault-storage";
 import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import {
+  clearWrappedVaultKey,
   readVaultEncryptionEnabled,
   readWrappedVaultKey,
   writeVaultEncryptionEnabled,
   writeWrappedVaultKey,
 } from "@/lib/crypto/vault-key-storage";
+import type { WrappedVaultKeyRecord } from "@/lib/crypto/vault-key";
 import { VaultKeySession } from "@/lib/crypto/vault-session";
 import { getUnderlyingVaultStorage } from "@/lib/crypto/note-migration";
 import type { VaultStorage } from "@/types/vault";
@@ -184,42 +186,68 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
     );
   }
 
+  // Snapshot destination encryption state so rollback can fully unpollute the
+  // Clerk account if reseal / verification fails mid-adoption.
+  const priorDestinationWrap = readWrappedVaultKey(clerkDriver);
+  const priorDestinationEncryptionEnabled = readVaultEncryptionEnabled(clerkDriver);
+  let installedDestinationWrap = false;
+  let enabledDestinationEncryption = false;
+
   // Install destination wrap (same material) when the Clerk slot is empty so
   // resealed envelopes can unlock under the destination identity.
-  if (readWrappedVaultKey(clerkDriver) == null) {
+  if (priorDestinationWrap == null) {
     writeWrappedVaultKey(clerkDriver, guestWrap);
     writeVaultEncryptionEnabled(clerkDriver, true);
-  } else if (!readVaultEncryptionEnabled(clerkDriver)) {
+    installedDestinationWrap = true;
+    enabledDestinationEncryption = true;
+  } else if (!priorDestinationEncryptionEnabled) {
     writeVaultEncryptionEnabled(clerkDriver, true);
+    enabledDestinationEncryption = true;
   }
 
   const clerkSession = new VaultKeySession(clerkDriver);
-  try {
-    await clerkSession.unlock(input.guestPassphrase);
-  } catch (error) {
-    guestSession.lock();
-    throw new EncryptedGuestAdoptionError(
-      "reseal_failed",
-      error instanceof Error ? error.message : "destination_unlock_failed",
-    );
-  }
-
-  const guestStorage = new EncryptedVaultStorage(
-    underlying,
-    buildVaultCryptoAccess(guestSession),
-  );
-  const clerkStorage = new EncryptedVaultStorage(
-    underlying,
-    buildVaultCryptoAccess(clerkSession),
-  );
-
-  const paths = await underlying.list(input.guestUserId, "", true);
   const writtenPaths: string[] = [];
   let notesImported = 0;
   let notesSkipped = 0;
   let notesConflicted = 0;
 
+  const rollbackDestination = async () => {
+    for (const path of writtenPaths) {
+      try {
+        await underlying.delete(input.clerkUserId, path);
+      } catch {
+        // Best-effort note rollback.
+      }
+    }
+    restoreDestinationEncryptionBinding({
+      driver: clerkDriver,
+      priorWrap: priorDestinationWrap,
+      priorEncryptionEnabled: priorDestinationEncryptionEnabled,
+      installedDestinationWrap,
+      enabledDestinationEncryption,
+    });
+  };
+
   try {
+    try {
+      await clerkSession.unlock(input.guestPassphrase);
+    } catch (error) {
+      throw new EncryptedGuestAdoptionError(
+        "reseal_failed",
+        error instanceof Error ? error.message : "destination_unlock_failed",
+      );
+    }
+
+    const guestStorage = new EncryptedVaultStorage(
+      underlying,
+      buildVaultCryptoAccess(guestSession),
+    );
+    const clerkStorage = new EncryptedVaultStorage(
+      underlying,
+      buildVaultCryptoAccess(clerkSession),
+    );
+
+    const paths = await underlying.list(input.guestUserId, "", true);
     await clerkStorage.prepareEncryptionAtRest(input.clerkUserId);
     for (const path of paths) {
       let plaintext: string | null;
@@ -300,17 +328,35 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
       keysMigrated,
     };
   } catch (error) {
-    // Abort cleanly: remove partial destination writes; leave guest vault intact.
-    for (const path of writtenPaths) {
-      try {
-        await underlying.delete(input.clerkUserId, path);
-      } catch {
-        // Best-effort rollback.
-      }
-    }
+    // Abort cleanly: remove partial destination writes and restore the
+    // destination account's prior encryption key / encryption-on flag.
+    await rollbackDestination();
     throw error;
   } finally {
     guestSession.lock();
     clerkSession.lock();
+  }
+}
+
+function restoreDestinationEncryptionBinding(input: {
+  driver: NonNullable<ReturnType<typeof getAccountScopedStorageDriver>>;
+  priorWrap: WrappedVaultKeyRecord | null;
+  priorEncryptionEnabled: boolean;
+  installedDestinationWrap: boolean;
+  enabledDestinationEncryption: boolean;
+}): void {
+  try {
+    if (input.installedDestinationWrap) {
+      if (input.priorWrap == null) {
+        clearWrappedVaultKey(input.driver);
+      } else {
+        writeWrappedVaultKey(input.driver, input.priorWrap);
+      }
+    }
+    if (input.enabledDestinationEncryption) {
+      writeVaultEncryptionEnabled(input.driver, input.priorEncryptionEnabled);
+    }
+  } catch {
+    // Best-effort encryption-state rollback.
   }
 }

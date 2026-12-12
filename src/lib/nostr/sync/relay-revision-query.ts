@@ -51,6 +51,12 @@ function countCollectedAtTimestamp(events: Event[], createdAt: number): number {
   return count;
 }
 
+function countAtOldestTimestamp(events: Event[]): number {
+  if (events.length === 0) return 0;
+  const oldest = events[events.length - 1]!.created_at;
+  return countCollectedAtTimestamp(events, oldest);
+}
+
 type FilterParams = RelayRevisionQueryFilter & {
   relayUrl: string;
   limit: number;
@@ -89,7 +95,7 @@ async function probeTimestampCardinality(
   publisher: RelayPublisher,
   params: FilterParams,
   createdAt: number,
-): Promise<{ status: "ok"; count: number } | { status: "incomplete" }> {
+): Promise<{ status: "ok"; count: number; truncated?: boolean } | { status: "incomplete" }> {
   const page = await queryRelayPage(publisher, params, {
     since: createdAt,
     until: createdAt,
@@ -98,7 +104,11 @@ async function probeTimestampCardinality(
   if (page.status !== "complete") {
     return { status: "incomplete" };
   }
-  return { status: "ok", count: page.events.length };
+  return {
+    status: "ok",
+    count: page.events.length,
+    truncated: page.truncated === true,
+  };
 }
 
 async function finishDrainOrOverflow(
@@ -119,14 +129,18 @@ async function finishDrainOrOverflow(
     return { kind: "overflow", error: PAGINATION_TIMESTAMP_TIE_OVERFLOW };
   }
 
-  // Hard-cap ambiguity: a prior page was truncated by a relay REQ cap, and the
-  // cardinality probe returns exactly the observed capped page size while asking
-  // for more. More same-`created_at` events may exist — never treat as exhausted.
+  // Hard-cap / silent-cap ambiguity: a cardinality probe that asks for more than
+  // the largest page we observed still returns exactly that page size. More
+  // same-`created_at` events may exist — never treat as exhausted, and never
+  // step `until` to createdAt-1 (that would skip unseen ties).
   const probeHitHardCap =
-    seenTruncatedPage &&
+    probe.count < probeRequested &&
     observedMaxPageSize > 0 &&
     probe.count === observedMaxPageSize &&
-    probe.count < probeRequested;
+    (seenTruncatedPage ||
+      probe.truncated === true ||
+      atTimestamp > 1);
+
   if (probeHitHardCap) {
     return { kind: "overflow", error: PAGINATION_RELAY_HARD_CAP };
   }
@@ -156,6 +170,7 @@ export async function pullRevisionEventsFromRelay(
   let observedMaxPageSize = 0;
   let seenTruncatedPage = false;
   let pagesFetched = 0;
+  let previousNonEmptyPageLength: number | null = null;
 
   const params: FilterParams = { ...filter, relayUrl, limit };
   const pageTimeoutMs = options?.pageTimeoutMs ?? DEFAULT_RELAY_PAGE_TIMEOUT_MS;
@@ -189,19 +204,39 @@ export async function pullRevisionEventsFromRelay(
 
       pagesFetched += 1;
       observedMaxPageSize = Math.max(observedMaxPageSize, sorted.length);
-      // Infer truncation when a non-empty page is shorter than requested limit
-      // but we later discover more events (seenTruncatedPage set below on the
-      // subsequent page). Also treat an explicit truncated flag from the relay
-      // adapter. For same-timestamp drains, a short page under the client limit
-      // is only treated as a hard-cap when truncated was signaled.
-      const requestedLimit = limit;
+
+      const pageSingleTimestamp =
+        sorted[0]!.created_at === sorted[sorted.length - 1]!.created_at;
+      const oldestTieCount = countAtOldestTimestamp(sorted);
+
+      // Infer truncation / silent hard-cap without relying solely on a test double:
+      // (a) adapter flagged truncated (NOTICE / explicit cap)
+      // (b) non-empty page shorter than requested limit where every event shares
+      //     created_at (or oldest timestamp has a tie) — cannot prove exhaustion
+      // (c) consecutive non-empty pages return the exact same short length (fixed C)
       if (
-        sorted.length < requestedLimit &&
         sorted.length > 0 &&
-        pageOutcome.truncated === true
+        sorted.length < limit &&
+        ((pageSingleTimestamp && sorted.length > 1) || oldestTieCount > 1)
       ) {
         seenTruncatedPage = true;
       }
+      // Fixed silent cap C: two consecutive pages that each advance the drain
+      // with the exact same short length. Do NOT treat an inclusive `until`
+      // re-fetch of already-seen events (newInPage === 0) as a cap signal.
+      if (
+        previousNonEmptyPageLength != null &&
+        newInPage > 0 &&
+        sorted.length === previousNonEmptyPageLength &&
+        sorted.length < limit &&
+        sorted.length > 0
+      ) {
+        seenTruncatedPage = true;
+      }
+      if (newInPage > 0) {
+        previousNonEmptyPageLength = sorted.length;
+      }
+
       if (pagesFetched > maxPages) {
         return {
           status: "error",
@@ -239,6 +274,7 @@ export async function pullRevisionEventsFromRelay(
           }
           until = finish.until;
           drainBoundaryAt = null;
+          previousNonEmptyPageLength = null;
           continue;
         }
         return {
@@ -248,15 +284,14 @@ export async function pullRevisionEventsFromRelay(
         };
       }
 
-      const pageSingleTimestamp =
-        newestInPage.created_at === oldestInPage.created_at;
-
       if (pageSingleTimestamp) {
         drainBoundaryAt = oldestInPage.created_at;
         until = oldestInPage.created_at;
         continue;
       }
 
+      // Timestamp tie at the oldest boundary on a potentially capped page:
+      // stay on `until = oldest` so we do not step over unseen same-timestamp events.
       drainBoundaryAt = oldestInPage.created_at;
       until = oldestInPage.created_at;
     }

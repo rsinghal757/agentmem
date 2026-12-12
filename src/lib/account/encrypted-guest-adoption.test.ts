@@ -233,4 +233,55 @@ describe("consent-based encrypted guest adoption", () => {
     );
     expect(await guestStorage.read(guestId, "keep/secret.md")).toBe(SECRET);
   });
+
+  test("regression: adoption rollback restores destination encryption key and flag", async () => {
+    const { readWrappedVaultKey, readVaultEncryptionEnabled } = await import(
+      "@/lib/crypto/vault-key-storage"
+    );
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const clerkDriverBefore = getAccountScopedStorageDriver(clerkId)!;
+    expect(readWrappedVaultKey(clerkDriverBefore)).toBeNull();
+    expect(readVaultEncryptionEnabled(clerkDriverBefore)).toBe(false);
+
+    const failingStorage = {
+      read: (userId: string, path: string) => inner.read(userId, path),
+      write: async (userId: string, path: string, content: string) => {
+        if (userId === clerkId) {
+          throw new Error("forced_destination_write_fail");
+        }
+        return inner.write(userId, path, content);
+      },
+      delete: (userId: string, path: string) => inner.delete(userId, path),
+      list: (userId: string, prefix?: string, recursive?: boolean) =>
+        inner.list(userId, prefix ?? "", recursive ?? true),
+      exists: (userId: string, path: string) => inner.exists(userId, path),
+    };
+
+    await expect(
+      adoptEncryptedLocalGuestVaultOnSignIn({
+        guestUserId: guestId,
+        clerkUserId: clerkId,
+        consent: "adopt_encrypted",
+        guestPassphrase: passphrase,
+        storage: failingStorage as typeof inner,
+        baseStorage: ls,
+      }),
+    ).rejects.toMatchObject({ code: "reseal_failed" });
+
+    expect(await inner.read(clerkId, "keep/secret.md")).toBeNull();
+    expect(readWrappedVaultKey(clerkDriverBefore)).toBeNull();
+    expect(readVaultEncryptionEnabled(clerkDriverBefore)).toBe(false);
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const guestDriver = getAccountScopedStorageDriver(guestId)!;
+    const guestSession = new VaultKeySession(guestDriver);
+    resetVaultKeySessionForTests(guestSession);
+    await guestSession.unlock(passphrase);
+    const guestStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(guestSession),
+    );
+    expect(await guestStorage.read(guestId, "keep/secret.md")).toBe(SECRET);
+  });
 });

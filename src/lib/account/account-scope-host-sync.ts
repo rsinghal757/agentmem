@@ -1,0 +1,184 @@
+/**
+ * Pure-ish account-scope transition used by AccountScopeHost.
+ * Extracted so consent-gate clear / confirm / cancel can be regression-tested
+ * without mounting the full Clerk React tree.
+ */
+
+import {
+  bindAccountScope,
+  clearAccountScope,
+  getActiveAccountUserId,
+} from "@/lib/account/account-scope";
+import {
+  adoptEncryptedLocalGuestVaultOnSignIn,
+  localGuestVaultRequiresEncryptedAdoptionConsent,
+} from "@/lib/account/encrypted-guest-adoption";
+import {
+  beginEncryptedGuestAdoptionPrompt,
+  clearEncryptedGuestAdoptionGate,
+  getEncryptedGuestAdoptionDecision,
+  getPendingEncryptedGuestAdoption,
+  peekEncryptedGuestAdoptionPassphrase,
+} from "@/lib/account/guest-adoption-consent";
+import {
+  adoptLocalGuestVaultOnSignIn,
+  isLocalGuestUserId,
+} from "@/lib/account/local-guest-identity";
+import {
+  hasExplicitSignOutIntent,
+  readOfflineVaultUserId,
+  rememberVaultUserId,
+  shouldClearRememberedVaultUserOnExplicitSignOut,
+} from "@/lib/vault/client/offline-vault-user";
+import type { VaultStorage } from "@/types/vault";
+
+export type AccountScopeHostSyncDeps = {
+  isLoaded: boolean;
+  isSignedIn: boolean;
+  userId: string | null | undefined;
+  getInnerStorage: () => VaultStorage;
+  getClientStorage: () => VaultStorage;
+  ensureRelaySyncLifecycle?: () => void;
+};
+
+/**
+ * Run one account-scope reconciliation pass.
+ * Returns the effective user id that should be (or already is) bound, or null.
+ */
+export async function syncAccountScopeFromAuth(
+  deps: AccountScopeHostSyncDeps,
+): Promise<string | null> {
+  if (!deps.isLoaded) return null;
+
+  const signedIn = deps.isSignedIn === true;
+  const userId = deps.userId ?? null;
+  const remembered = readOfflineVaultUserId();
+  const explicitSignOut = shouldClearRememberedVaultUserOnExplicitSignOut({
+    isAuthLoaded: deps.isLoaded,
+    isSignedIn: signedIn,
+    explicitSignOutIntent: hasExplicitSignOutIntent(),
+  });
+
+  if (explicitSignOut) {
+    clearEncryptedGuestAdoptionGate();
+    const leaving = remembered ?? getActiveAccountUserId();
+    await clearAccountScope({ previousUserId: leaving, reason: "sign_out" });
+    return null;
+  }
+
+  const effectiveUserId = (signedIn && userId ? userId : null) ?? remembered;
+  if (!effectiveUserId) {
+    if (getActiveAccountUserId()) {
+      await clearAccountScope({ reason: "sign_out" });
+    }
+    return null;
+  }
+
+  if (
+    signedIn &&
+    userId &&
+    remembered &&
+    isLocalGuestUserId(remembered) &&
+    remembered !== userId
+  ) {
+    const needsEncryptedConsent =
+      await localGuestVaultRequiresEncryptedAdoptionConsent({
+        guestUserId: remembered,
+        storage: deps.getInnerStorage(),
+      });
+
+    if (needsEncryptedConsent) {
+      const pending = getPendingEncryptedGuestAdoption();
+      if (
+        !pending ||
+        pending.guestUserId !== remembered ||
+        pending.clerkUserId !== userId
+      ) {
+        beginEncryptedGuestAdoptionPrompt({
+          guestUserId: remembered,
+          clerkUserId: userId,
+        });
+      }
+
+      const decision = getEncryptedGuestAdoptionDecision();
+      if (!decision) {
+        // Stay on guest scope until the user consents or skips.
+        if (getActiveAccountUserId() !== remembered) {
+          await bindAccountScope({
+            userId: remembered,
+            rememberedUserId: remembered,
+          });
+          deps.ensureRelaySyncLifecycle?.();
+        }
+        return remembered;
+      }
+
+      if (decision === "adopt_encrypted") {
+        const passphrase = peekEncryptedGuestAdoptionPassphrase();
+        if (!passphrase) {
+          beginEncryptedGuestAdoptionPrompt({
+            guestUserId: remembered,
+            clerkUserId: userId,
+          });
+          return remembered;
+        }
+        try {
+          await adoptEncryptedLocalGuestVaultOnSignIn({
+            guestUserId: remembered,
+            clerkUserId: userId,
+            consent: "adopt_encrypted",
+            guestPassphrase: passphrase,
+            storage: deps.getClientStorage(),
+          });
+        } catch {
+          // Abort without switching — keep guest bound and re-prompt.
+          clearEncryptedGuestAdoptionGate();
+          beginEncryptedGuestAdoptionPrompt({
+            guestUserId: remembered,
+            clerkUserId: userId,
+          });
+          if (getActiveAccountUserId() !== remembered) {
+            await bindAccountScope({
+              userId: remembered,
+              rememberedUserId: remembered,
+            });
+          }
+          return remembered;
+        }
+      }
+
+      // decision handled (adopt success or skip): commit clerk remembered id
+      // BEFORE clearing the gate so subscriber re-entry does not see the stale
+      // guest id and re-prompt / re-bind guest.
+      rememberVaultUserId(userId);
+      clearEncryptedGuestAdoptionGate();
+    } else {
+      try {
+        await adoptLocalGuestVaultOnSignIn({
+          guestUserId: remembered,
+          clerkUserId: userId,
+          storage: deps.getInnerStorage(),
+        });
+      } catch {
+        // Plaintext adoption is best-effort; guest rows remain under guest id.
+      }
+    }
+  }
+
+  if (signedIn && userId) {
+    rememberVaultUserId(userId);
+  }
+
+  const bindTarget =
+    (signedIn && userId ? userId : null) ?? remembered ?? effectiveUserId;
+  await bindAccountScope({
+    userId: bindTarget,
+    rememberedUserId: readOfflineVaultUserId(),
+    reason:
+      getActiveAccountUserId() && getActiveAccountUserId() !== bindTarget
+        ? "account_switch"
+        : "account_switch",
+  });
+  deps.ensureRelaySyncLifecycle?.();
+  return bindTarget;
+}
