@@ -5,6 +5,7 @@ import {
   countAgentStepsSinceLastUserMessage,
   parsePriorAgentSteps,
 } from "./agent-step-budget";
+import { buildAgentChatInstanceId } from "./agent-chat-routing";
 
 /** Prior agent steps for the outgoing HTTP request (includes the new user message when applicable). */
 export function priorAgentStepsForOutgoingRequest(
@@ -34,6 +35,8 @@ export function buildChatTransportRequestBody(options: {
   outgoingMessages: UIMessage[];
   threadId: string;
   vaultMode: VaultPersistenceMode;
+  userId: string;
+  vaultCacheKey: string;
   localVaultContext?: string;
   agentSettings?: AgentSettings;
   localEmbeddingsEnabled?: boolean;
@@ -47,6 +50,12 @@ export function buildChatTransportRequestBody(options: {
     messages: options.outgoingMessages,
     threadId: options.threadId,
     vaultMode: options.vaultMode,
+    userId: options.userId,
+    vaultCacheKey: options.vaultCacheKey,
+    chatInstanceId: buildAgentChatInstanceId(
+      options.vaultCacheKey,
+      options.threadId,
+    ),
     priorAgentSteps,
     ...(options.localVaultContext !== undefined
       ? { localVaultContext: options.localVaultContext }
