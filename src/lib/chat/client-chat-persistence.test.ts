@@ -87,24 +87,40 @@ describe("client chat persistence — local vs hosted", () => {
     expect(hostedCalls).toEqual([]);
   });
 
-  test("local chat is scoped by userId + vaultCacheKey", async () => {
+  test("local chat survives lock-epoch / vaultCacheKey changes", async () => {
     const depsA = localDeps();
-    const depsB = {
+    const depsAfterUnlock = {
       ...depsA,
-      vaultCacheKey: "local:user-a:lk1",
+      // Unlock bumps lk epoch in vaultCacheKey; durable chat must stay visible.
+      vaultCacheKey: "local:user-a:lk99",
     };
 
     await clientCreateChatThread(depsA, { threadId: "t-a", title: "A" });
     await clientSaveChatMessages(depsA, "t-a", [
-      { messageUuid: "m", role: "user", content: "only in A" },
+      { messageUuid: "m", role: "user", content: "survives unlock" },
     ]);
 
-    expect(await clientListChatThreads(depsB)).toHaveLength(0);
-    expect(await clientLoadChatMessages(depsB, "t-a")).toHaveLength(0);
-    expect(await clientListChatThreads(depsA)).toHaveLength(1);
+    expect(await clientListChatThreads(depsAfterUnlock)).toHaveLength(1);
+    const messages = await clientLoadChatMessages(depsAfterUnlock, "t-a");
+    expect(messages[0]?.content).toBe("survives unlock");
 
-    expect(chatPersistenceScopeId("user-a", "local:user-a:lk0")).not.toBe(
-      chatPersistenceScopeId("user-a", "local:user-a:lk1"),
+    expect(chatPersistenceScopeId("user-a", "local")).toBe(
+      chatPersistenceScopeId("user-a", "local"),
+    );
+  });
+
+  test("local chat is isolated from a different userId", async () => {
+    const depsA = localDeps();
+    const depsOtherUser = {
+      ...depsA,
+      userId: "user-b",
+      vaultCacheKey: "local:user-b:lk0",
+    };
+
+    await clientCreateChatThread(depsA, { threadId: "t-a", title: "A" });
+    expect(await clientListChatThreads(depsOtherUser)).toHaveLength(0);
+    expect(chatPersistenceScopeId("user-a", "local")).not.toBe(
+      chatPersistenceScopeId("user-b", "local"),
     );
   });
 

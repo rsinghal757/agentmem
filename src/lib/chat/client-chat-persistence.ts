@@ -25,7 +25,7 @@ export type ClientChatPersistenceDeps = {
 };
 
 function scopeOf(deps: ClientChatPersistenceDeps): string {
-  return chatPersistenceScopeId(deps.userId, deps.vaultCacheKey);
+  return chatPersistenceScopeId(deps.userId, deps.vaultMode);
 }
 
 function localStore(deps: ClientChatPersistenceDeps): IndexedDbChatStorage {

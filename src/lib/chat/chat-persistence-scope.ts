@@ -11,12 +11,13 @@ export function usesLocalChatPersistence(
 }
 
 /**
- * Scope chat rows by account and active vault identity (mode + user + lock epoch).
- * Prevents hosted/local and lock-epoch chats from colliding in IndexedDB.
+ * Durable chat scope by account + vault mode only.
+ * Do **not** include lock-epoch / `vaultCacheKey`: unlock bumps epoch and must
+ * not orphan IndexedDB conversations. Runtime remount still uses vaultCacheKey.
  */
 export function chatPersistenceScopeId(
   userId: string,
-  vaultCacheKey: string,
+  vaultMode: VaultPersistenceMode,
 ): string {
-  return `${userId}\0${vaultCacheKey}`;
+  return `${userId}\0${vaultMode}`;
 }
