@@ -1,5 +1,6 @@
 import type { NoteRevision, RevisionCapableVaultStorage } from "@/types/vault";
 import type { NostrSigner } from "@/types/nostr-signer";
+import { getActiveAccountStorageDriver } from "@/lib/account/account-scope";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import {
@@ -51,16 +52,24 @@ export function getSyncOutboxStorage(
   return sharedOutbox;
 }
 
-export function resetSyncCoordinatorForTests(): void {
+export function destroyRelayPublishersForAccountTeardown(): void {
   activePublisher?.destroy();
   activePublisher = null;
   activePublisherKey = null;
+}
+
+export function resetSyncCoordinatorForTests(): void {
+  destroyRelayPublishersForAccountTeardown();
   sharedOutbox = null;
   resetSyncCursorStorageForTests();
   resetRelaySyncRuntimeForTests();
 }
 
 function resolveVaultIdDriver(): VaultIdDriver | null {
+  const scoped = getActiveAccountStorageDriver();
+  if (scoped) return scoped;
+  // Tests that pass an explicit driver to reconcileSyncVaultIdentity still work;
+  // production paths bind account scope first.
   return typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null;
 }
 

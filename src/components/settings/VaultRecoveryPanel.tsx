@@ -16,6 +16,7 @@ import {
   retryFailedOutboxEntries,
 } from "@/lib/nostr/sync/sync-recovery";
 import { runClientRelaySyncNow } from "@/lib/vault/client/relay-sync-lifecycle";
+import { resolveAccountLocalStorageDriver } from "@/lib/account/resolve-account-storage";
 import { ensurePersistedNostrSignerLoaded } from "@/lib/nostr/signer";
 import { resolveClientRelaySyncContext } from "@/lib/vault/client/relay-sync-context";
 import { resetRelayHydrationCursors } from "@/lib/nostr/sync/sync-recovery";
@@ -69,13 +70,11 @@ export function VaultRecoveryPanel() {
           onClick={() => {
             setBusy(true);
             void (async () => {
-              await ensurePersistedNostrSignerLoaded();
+              await ensurePersistedNostrSignerLoaded(userId);
               const ctx = resolveClientRelaySyncContext();
               if (!ctx) throw new Error("Sync not configured");
-              const vaultId =
-                typeof globalThis.localStorage !== "undefined"
-                  ? readLocalVaultId(globalThis.localStorage)
-                  : null;
+              const driver = resolveAccountLocalStorageDriver(userId);
+              const vaultId = driver ? readLocalVaultId(driver) : null;
               if (!vaultId) throw new Error("Vault identity not ready — connect Nostr signer");
               await resetRelayHydrationCursors({
                 userId: ctx.userId,
@@ -100,10 +99,8 @@ export function VaultRecoveryPanel() {
             void (async () => {
               const failed = await listFailedOutboxEntries(userId);
               const retried = await retryFailedOutboxEntries(userId);
-              const settings =
-                typeof globalThis.localStorage !== "undefined"
-                  ? readLocalRelaySettings(globalThis.localStorage)
-                  : null;
+              const driver = resolveAccountLocalStorageDriver(userId);
+              const settings = driver ? readLocalRelaySettings(driver) : null;
               if (settings?.syncEnabled) await runClientRelaySyncNow();
               setMessage(
                 `Outbox: ${failed.length} failed entr${failed.length === 1 ? "y" : "ies"}; retried ${retried}.`,

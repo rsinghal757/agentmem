@@ -1,4 +1,8 @@
 import {
+  getActiveAccountStorageDriver,
+  getActiveAccountUserId,
+} from "@/lib/account/account-scope";
+import {
   generateVaultKeyMaterial,
   unwrapVaultKey,
   wrapVaultKey,
@@ -551,14 +555,54 @@ export class VaultKeySession {
 }
 
 let browserSession: VaultKeySession | null = null;
+let browserSessionOwnerUserId: string | null | undefined = undefined;
+let testSessionOverride = false;
+
+function resolveSessionDriverForActiveAccount(): {
+  driver: VaultKeyStorageDriver | null;
+  ownerUserId: string | null;
+} {
+  const ownerUserId = getActiveAccountUserId();
+  if (ownerUserId) {
+    return {
+      driver: getActiveAccountStorageDriver(),
+      ownerUserId,
+    };
+  }
+  // Signed out: no driver so wrapped keys / unlock state cannot leak across accounts.
+  // Unit tests that need a driver should call resetVaultKeySessionForTests(...).
+  return { driver: null, ownerUserId: null };
+}
 
 export function getVaultKeySession(): VaultKeySession {
-  if (!browserSession) {
-    const driver =
-      typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null;
-    browserSession = new VaultKeySession(driver);
+  if (testSessionOverride && browserSession) {
+    return browserSession;
   }
+  const { driver, ownerUserId } = resolveSessionDriverForActiveAccount();
+  if (
+    browserSession &&
+    browserSessionOwnerUserId === ownerUserId &&
+    !testSessionOverride
+  ) {
+    return browserSession;
+  }
+  if (browserSession && browserSessionOwnerUserId !== ownerUserId) {
+    browserSession.lock();
+  }
+  browserSession = new VaultKeySession(driver);
+  browserSessionOwnerUserId = ownerUserId;
   return browserSession;
+}
+
+/** Lock and drop the browser vault key session (account teardown). */
+export function lockVaultKeySessionForAccountTeardown(): void {
+  if (testSessionOverride) {
+    browserSession?.lock();
+    return;
+  }
+  browserSession?.lock();
+  browserSession = new VaultKeySession(null);
+  browserSessionOwnerUserId = null;
 }
 
 /** Test hook */
@@ -568,4 +612,6 @@ export function resetVaultKeySessionForTests(session: VaultKeySession | null = n
   setAfterMigrateDecryptHookForTests(null);
   browserSession?.lock();
   browserSession = session;
+  testSessionOverride = session != null;
+  browserSessionOwnerUserId = undefined;
 }

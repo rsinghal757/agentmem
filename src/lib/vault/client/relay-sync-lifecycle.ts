@@ -1,5 +1,6 @@
 "use client";
 
+import { getActiveAccountUserId } from "@/lib/account/account-scope";
 import { runRelaySyncCycle, withRelaySyncCycleLock } from "@/lib/nostr/sync/multi-device-sync";
 import { ensurePersistedNostrSignerLoaded } from "@/lib/nostr/signer";
 import { cancelScheduledOutboxRetry } from "@/lib/nostr/sync/outbox-retry-scheduler";
@@ -12,22 +13,29 @@ const RELAY_PULL_INTERVAL_MS = 60_000;
 
 let activeCleanup: (() => void) | null = null;
 let syncCycleInFlight: Promise<void> | null = null;
+let syncLifecycleGeneration = 0;
 
 async function runRelaySyncCycleOnce(options?: { forceFullReconciliation?: boolean }): Promise<void> {
   if (syncCycleInFlight) {
     await syncCycleInFlight;
     return;
   }
+  const generation = syncLifecycleGeneration;
   syncCycleInFlight = (async () => {
-    await ensurePersistedNostrSignerLoaded();
+    const userId = getActiveAccountUserId();
+    if (!userId) return;
+    await ensurePersistedNostrSignerLoaded(userId);
+    if (generation !== syncLifecycleGeneration) return;
     if (typeof globalThis.navigator !== "undefined" && globalThis.navigator.onLine === false) {
       markRelaySyncOffline();
       return;
     }
     const ctx = resolveClientRelaySyncContext();
     if (!ctx || !ctx.settings.syncEnabled || ctx.settings.relayUrls.length === 0) return;
+    if (generation !== syncLifecycleGeneration || ctx.userId !== userId) return;
 
     await withRelaySyncCycleLock(async () => {
+      if (generation !== syncLifecycleGeneration) return;
       const result = await runRelaySyncCycle({
         userId: ctx.userId,
         signer: ctx.signer,
@@ -35,6 +43,7 @@ async function runRelaySyncCycleOnce(options?: { forceFullReconciliation?: boole
         storage: ctx.storage,
         forceFullHistory: options?.forceFullReconciliation === true,
       });
+      if (generation !== syncLifecycleGeneration) return;
       const vaultCacheKey = readOfflineVaultCacheKey();
       if (vaultCacheKey && result.appliedPaths.length > 0) {
         await revalidateVaultCachesForPaths(vaultCacheKey, result.appliedPaths);
@@ -66,6 +75,7 @@ export function ensureClientRelaySyncLifecycle(): () => void {
   kick();
 
   const cleanup = () => {
+    syncLifecycleGeneration += 1;
     globalThis.window.removeEventListener("online", onOnline);
     globalThis.document.removeEventListener("visibilitychange", onVisibility);
     globalThis.clearInterval(interval);
@@ -74,6 +84,16 @@ export function ensureClientRelaySyncLifecycle(): () => void {
   };
   activeCleanup = cleanup;
   return cleanup;
+}
+
+/** Stop timers/subscriptions immediately (account teardown). */
+export function stopClientRelaySyncLifecycle(): void {
+  if (activeCleanup) {
+    activeCleanup();
+  } else {
+    syncLifecycleGeneration += 1;
+    cancelScheduledOutboxRetry();
+  }
 }
 
 /** Manual "Sync now" from settings — same cycle as lifecycle scheduler. */

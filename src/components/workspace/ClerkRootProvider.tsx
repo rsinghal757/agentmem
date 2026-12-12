@@ -1,6 +1,7 @@
 "use client";
 
 import { ClerkProvider } from "@clerk/nextjs";
+import { AccountScopeHost } from "@/components/workspace/AccountScopeHost";
 import { OfflineVaultUserLifecycle } from "@/components/workspace/OfflineVaultUserLifecycle";
 import { AFTER_SIGN_OUT_URL } from "@/lib/vault/client/offline-vault-user";
 
@@ -17,6 +18,7 @@ export function ClerkRootProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <ClerkProvider publishableKey={publishableKey} afterSignOutUrl={AFTER_SIGN_OUT_URL}>
+      <AccountScopeHost />
       <OfflineVaultUserLifecycle />
       {children}
     </ClerkProvider>

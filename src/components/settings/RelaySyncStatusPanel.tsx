@@ -9,7 +9,9 @@ import {
 } from "@/lib/nostr/sync/sync-runtime-state";
 import { runClientRelaySyncNow } from "@/lib/vault/client/relay-sync-lifecycle";
 import { ConflictResolutionPanel } from "@/components/settings/ConflictResolutionPanel";
+import { resolveAccountLocalStorageDriver } from "@/lib/account/resolve-account-storage";
 import {
+  DEFAULT_RELAY_SETTINGS,
   readLocalRelaySettings,
   subscribeLocalRelaySettings,
   type RelaySettingsV1,
@@ -41,19 +43,19 @@ export type RelaySyncStatusPanelProps = {
 export function RelaySyncStatusPanel({ settings: controlledSettings }: RelaySyncStatusPanelProps) {
   const [snapshot, setSnapshot] = useState(readRelaySyncRuntimeSnapshot);
   const [busy, setBusy] = useState(false);
-  const [localSettings, setLocalSettings] = useState<RelaySettingsV1>(() =>
-    typeof globalThis.localStorage !== "undefined"
-      ? readLocalRelaySettings(globalThis.localStorage)
-      : { version: 1, syncEnabled: false, relayUrls: [] },
-  );
+  const [localSettings, setLocalSettings] = useState<RelaySettingsV1>(() => {
+    const driver = resolveAccountLocalStorageDriver();
+    return driver ? readLocalRelaySettings(driver) : { ...DEFAULT_RELAY_SETTINGS };
+  });
 
   useEffect(() => subscribeRelaySyncRuntime(setSnapshot), []);
 
   useEffect(() => {
     if (controlledSettings) return;
-    if (typeof globalThis.localStorage === "undefined") return;
-    const sync = () =>
-      setLocalSettings(readLocalRelaySettings(globalThis.localStorage));
+    const sync = () => {
+      const driver = resolveAccountLocalStorageDriver();
+      setLocalSettings(driver ? readLocalRelaySettings(driver) : { ...DEFAULT_RELAY_SETTINGS });
+    };
     sync();
     return subscribeLocalRelaySettings((next) => setLocalSettings(next));
   }, [controlledSettings]);

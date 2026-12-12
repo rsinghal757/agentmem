@@ -47,10 +47,14 @@ export type RelaySyncCycleResult = {
 let activeCyclePublisher: RelayPublisher | null = null;
 let activeCyclePublisherKey: string | null = null;
 
-export function resetMultiDeviceSyncForTests(): void {
+export function destroyMultiDevicePublishersForAccountTeardown(): void {
   activeCyclePublisher?.destroy();
   activeCyclePublisher = null;
   activeCyclePublisherKey = null;
+}
+
+export function resetMultiDeviceSyncForTests(): void {
+  destroyMultiDevicePublishersForAccountTeardown();
 }
 
 async function resolveCyclePublisher(

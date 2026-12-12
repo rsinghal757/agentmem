@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 1 / P0-1 Account isolation (2026-12-12)
+
+- Branch `cursor/account-isolation-p0-baeb` targeting `dev`: scopes Nostr signer, vault wrap/session, relay settings/sync consent, and offline vault id to `logicalKey::user:<userId>`; `AccountScopeHost` + sign-out teardown clear in-memory signer/vault session/relay publishers/sync runtime so Account B cannot inherit Account A's secrets. Legacy unscoped keys migrate only to the remembered owner, otherwise quarantine. Regression suite in `src/lib/account/account-isolation.test.ts`.
+
 ## Wave 1 / P0-4 Privacy (2026-12-12)
 
 - Branch `cursor/privacy-p0-4-d2c8`: Consent is asserted **before** `/api/chat` body construction (`prepareChatSendOrThrow` + consent-guarded fetch) so `_core.md` / tool outputs are never attached without an explicit gate pass. Local vault chat threads/messages persist in IndexedDB (`agentmem-chat`, scoped by `userId` + `vaultCacheKey`) with zero hosted `/api/chat/threads|history` writes; hosted APIs reject `vaultMode=local` persistence. Preserves P0-3 `chatInstanceId` remount. **851** tests.
