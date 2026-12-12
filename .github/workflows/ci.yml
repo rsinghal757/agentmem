@@ -22,5 +22,5 @@ jobs:
           OUTPUT="$(bunx drizzle-kit generate 2>&1)"
           echo "$OUTPUT"
           echo "$OUTPUT" | grep -q "No schema changes, nothing to migrate"
-      - run: SW_BUILD_ID="${{ github.sha }}" bun run build
+      - run: SW_BUILD_ID="$(echo "${{ github.sha }}" | cut -c1-12)" bun run build
       - run: test -z "$(git status --porcelain public/sw.js src/lib/pwa/generated-sw-precache.ts src/lib/pwa/generated-sw-build-id.ts)"

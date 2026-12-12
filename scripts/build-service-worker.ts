@@ -17,7 +17,14 @@ function readGitHeadShort(): string | null {
   }
 }
 
-const buildId = process.env.SW_BUILD_ID ?? readGitHeadShort() ?? resolveSwBuildId();
+function normalizeSwBuildId(raw: string): string {
+  const trimmed = raw.trim();
+  return trimmed.length > 12 ? trimmed.slice(0, 12) : trimmed;
+}
+
+const buildId = normalizeSwBuildId(
+  process.env.SW_BUILD_ID ?? readGitHeadShort() ?? resolveSwBuildId(),
+);
 
 function writeIfChanged(path: string, content: string): void {
   if (existsSync(path) && readFileSync(path, "utf8") === content) {
