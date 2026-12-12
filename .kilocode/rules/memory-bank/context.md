@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Hardening follow-up PR 3 — Item 5 (2026-12-12)
+
+- Branch `cursor/raw-idb-e2e-ci-aa07` targeting `dev` @ `3a55772` (includes #101+#102): (Item 5) Upgrade `production-hardening.e2e.ts` with genuine raw IndexedDB inspection of app-written records — (a) encrypted vault `agentmem-vault`/`notes` asserts `0xmem:enc:v1:` envelope and no plaintext after UI save; (b) durable local chats written via AgentDock “New conversation” into real `agentmem-chat`/`chat_threads`, survive reload+lock, isolated by `${local-guest:…}\0local` scope; (c) create-only collision UI Open existing / Choose another name with raw IDB byte-identical non-overwrite. Wire `e2e-hardening` + `e2e-acceptance` GitHub Actions jobs (Playwright Chromium, no Clerk secrets) parallel with `quality`. Roadmap `17-wave3-acceptance-and-roadmap.md` documents follow-up Items 1–5.
+
 ## Hardening follow-up PR 2 — Items 3 & 4 (2026-12-12)
 
 - Branch `cursor/relay-cap-v1v2-reseal-18ab` targeting `dev` @ `8022232` (rebased onto #101): (Item 3) NIP-11 `limitation.max_limit` best-effort fetch/cache + explicit pull completeness (`verified_complete` / `unverified_ambiguous` / `incomplete_capped`); L1 silent-cap never claims verified completeness or advances watermarks; soft ambiguous keeps reconciliation eligible without fatal sync phase; uncapped same-second with NIP-11 headroom stays verified. (Item 4) Idempotent/resumable hosted V1→V2 reseal (`resealHostedHeadToV2` recover already-v2 / asymmetric tip heal; `upgradeV1EnvelopesToV2` with interrupt hooks + schema flip); HostedCas 409→outcome; local dual-CAS reseal. Regressions: `relay-nip11.test.ts`, `relay-silent-cap-ambiguity.test.ts`, `hosted-v1-v2-reseal-recovery.test.ts`.

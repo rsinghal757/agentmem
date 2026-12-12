@@ -1,6 +1,6 @@
 # Wave 3 — Final acceptance & roadmap honesty
 
-**Status:** Implemented + Verified — Hardening Pass Items 1–8 follow-up on branch targeting `dev`  
+**Status:** Implemented + Verified — Hardening Pass Items 1–8 + focused follow-up Items 1–5 on branch targeting `dev`  
 **Date:** 2026-12-12  
 **Canonical 15-step scenario:** [`00-master-plan.md`](./00-master-plan.md) §8 “End-to-end MVP scenario” / checklist in [`09-product-requirements.md`](./09-product-requirements.md)
 
@@ -32,12 +32,12 @@
 |------|--------|----------------|
 | **1** | Encrypted offline cold-start fail-closed binding | Unit: `offline-encryption-binding.test.ts`; E2E: `test:e2e:hardening` steps 6–7 |
 | **2** | Consent-based encrypted guest adoption + full destination rollback (wrap + encryption-on flag) + consent-gate clear without stale guest re-bind | Unit: `encrypted-guest-adoption.test.ts`, `account-scope-host-sync.test.ts` |
-| **3** | Durable local chats across logout / account switch | Unit: `durable-chat-account-lifecycle.test.ts`; E2E hardening step 8 (browser IndexedDB persistence across reload + runtime secret teardown in keyless builds) |
+| **3** | Durable local chats across logout / account switch | Unit: `durable-chat-account-lifecycle.test.ts`; E2E hardening step 8 (app-written chat via AgentDock → real `agentmem-chat` IndexedDB, survives reload + lock, account-scoped) |
 | **4** | Atomic note + revision reads | Unit: `atomic-note-snapshot.test.ts` |
 | **5** | Accountless production (no Clerk 500s) + guest BYOK/settings with **explicit** consent (no auto-mint, no swallow of `CONSENT_REQUIRED`) | Unit: `accountless-production.test.ts`, `byok-local-consent.test.ts`, `InferenceSettingsPanel.test.tsx`, `resolve.test.ts`; E2E hardening steps 1, 3, 4 |
 | **6** | Relay sync never false-complete under silent/hard REQ caps (real `queryEventsPage` + local WebSocket) | Unit/E2E-style: `relay-revision-query.test.ts`, `relay-revision-query-hard-cap.e2e.test.ts`, `relay-sync-completeness.test.ts` |
 | **7** | Hosted V2 encryption dual-CAS atomicity (missing note rolls back revision write) | Unit: `hosted-v2-encryption-atomicity.test.ts`, `cas-routes.test.ts` |
-| **8** | Ordinary production build + real SW + encrypted offline cold-start E2E | `bun run test:e2e:hardening` (8/8) + re-verify `bun run test:e2e:acceptance` (15/15) |
+| **8** | Ordinary production build + real SW + encrypted offline cold-start E2E | `bun run test:e2e:hardening` (9/9) + re-verify `bun run test:e2e:acceptance` (15/15); both suites also run in GitHub Actions CI |
 
 ### What Item 8 genuinely exercises
 
@@ -45,9 +45,11 @@
 - Real service worker registration & activation (`navigator.serviceWorker.ready` / active `sw.js`)
 - Guest agent folder permissions + note exclusions persist without Clerk
 - BYOK save **with explicit consent checkbox** + Validate click asserting the real validation result/status (not the idle “Validate key” button label); zero app HTTP 500s (live provider probe may fail closed in UI without real keys)
-- Local vault encryption enable → encrypted note write → lock / offline SW cold-start reload → plaintext **not** exposed → unlock offline → read/edit → reload still fail-closed
-- Step 8: durable local chat thread seeded into IndexedDB survives reload + vault-session lock (keyless builds have no Clerk multi-account switch UI; this is the browser-level durability check)
+- Local vault encryption enable → encrypted note write → **raw `agentmem-vault` IndexedDB inspect** asserts `0xmem:enc:v1:` envelope and **no plaintext** at rest → lock / offline SW cold-start reload → plaintext **not** exposed → unlock offline → read/edit → reload still fail-closed
+- Step 8: **app-written** durable local chat via AgentDock “New conversation” (not a synthetic IDB put) → raw `agentmem-chat` / `chat_threads` inspect under `${local-guest:…}\0local` → survives reload + vault-session lock; absent under a forged foreign scope
+- Step 9: create-only collision in the real browser — UI offers **Open existing note** / **Choose another name**; raw vault IDB content is byte-identical (not overwritten)
 - Clean process-group teardown (no orphan listeners on the hardening port)
+- GitHub Actions: `e2e-hardening` + `e2e-acceptance` jobs run in parallel with `quality` on PRs and pushes to `dev`/`main` (Playwright Chromium; no Clerk secrets required)
 
 ### Accountless `local-guest:` header trust boundary
 
@@ -71,8 +73,18 @@ bunx drizzle-kit check
 bunx drizzle-kit generate
 bun run build
 bun run test:e2e:acceptance   # 15/15 + clean teardown
-bun run test:e2e:hardening    # 8/8 + clean teardown
+bun run test:e2e:hardening    # 9/9 + clean teardown
 ```
+
+### GitHub Actions CI (browser suites)
+
+`.github/workflows/ci.yml` runs three jobs in parallel on pull requests and pushes to `dev`/`main`:
+
+| Job | Command | Notes |
+|-----|---------|-------|
+| `quality` | typecheck / lint / unit tests / drizzle / build | Postgres service `agentmem_ci` |
+| `e2e-hardening` | `bunx playwright install --with-deps chromium` then `bun run test:e2e:hardening` | Ordinary production bake; **no** Clerk / acceptance secrets; timeout 20m |
+| `e2e-acceptance` | `bunx playwright install --with-deps chromium` then `bun run test:e2e:acceptance` | Acceptance stubs only; **no** Clerk keys; timeout 20m |
 
 ## What the E2E suites stub (honest)
 
@@ -84,7 +96,9 @@ bun run test:e2e:hardening    # 8/8 + clean teardown
 | Service workers | **Blocked** (`serviceWorkers: "block"`) | **Allowed** (real SW register/activate + offline shell) |
 | BYOK validate | Settings save/persist; probe may be mocked | Save with explicit consent + Validate UI result message; probe hits network and may error without live keys |
 | Encryption / SW cold-start | Not covered | Covered end-to-end |
-| Durable chats | Not covered | Step 8: real-browser IndexedDB persistence across reload (not a unit-test source read) |
+| Durable chats | Not covered | Step 8: app UI → real `agentmem-chat` IDB persistence across reload + scope isolation |
+| Raw vault IDB ciphertext | Not covered | Step 5: `page.evaluate` on `agentmem-vault` / `notes` asserts envelope, no plaintext |
+| Create-only collision UI | Not covered | Step 9: Open existing / Choose another name + raw IDB non-overwrite |
 
 ## Semantic retrieval — live vs deferred
 
@@ -107,7 +121,8 @@ bun run test:e2e:hardening    # 8/8 + clean teardown
 | `bunx drizzle-kit check` / `generate` | Pass / no schema drift | terminal output for this branch |
 | `bun run build` | Pass | terminal output for this branch |
 | 15-step two-profile multi-relay E2E | **15 / 15 PASS** | `artifacts/mvp-15-step-acceptance.log.md` + clean process teardown |
-| Production + real SW + encrypted offline cold-start | **8 / 8 PASS** | `artifacts/production-hardening-acceptance.log.md` + clean process teardown |
+| Production + real SW + encrypted offline cold-start + raw IDB | **9 / 9 PASS** | `artifacts/production-hardening-acceptance.log.md` + clean process teardown |
+| GitHub Actions `e2e-hardening` + `e2e-acceptance` | Wired | `.github/workflows/ci.yml` parallel jobs (no Clerk secrets) |
 
 ### 15-step E2E checklist
 
@@ -133,10 +148,11 @@ bun run test:e2e:hardening    # 8/8 + clean teardown
 2. Real service worker registers and activates — PASS  
 3. Guest settings: agent folder permissions + exclusions (zero 500s) — PASS  
 4. BYOK configuration with explicit consent + validate result message (zero HTTP 500s) — PASS  
-5. Enable local vault encryption + save encrypted note — PASS  
+5. Enable local vault encryption + save encrypted note + **raw IDB ciphertext envelope** — PASS  
 6. Encrypted offline cold-start fail-closed before unlock — PASS  
 7. Unlock offline and read/edit encrypted note — PASS  
-8. Durable local chat IndexedDB persistence across reload + runtime secret teardown (keyless; no Clerk multi-account UI) — PASS  
+8. App-written durable local chat in real IndexedDB across reload + runtime secret teardown + account-scope isolation (keyless; no Clerk multi-account UI) — PASS  
+9. Create-only collision UI (**Open existing note** / **Choose another name**) + raw IDB non-overwrite — PASS  
 
 ## Outstanding / remaining limitations (honest)
 
@@ -146,7 +162,8 @@ bun run test:e2e:hardening    # 8/8 + clean teardown
 - Long-lived external relay / NIP-42 auth against public relays remains a follow-up ops concern
 - In-browser neural / WebGPU embedding model weights remain deferred (see table above)
 - Hardening BYOK “Validate key” may fail against the real provider without live credentials; the gate asserts **no app HTTP 500s** and a handled UI validation **result** (not the button label)
-- Keyless hardening step 8 does **not** exercise a Clerk account A→B switch UI (that UI is absent without Clerk); it proves IndexedDB durability across reload/lock instead. Multi-account switch durability remains covered by unit tests in `durable-chat-account-lifecycle.test.ts`
+- Keyless hardening step 8 does **not** exercise a Clerk account A→B switch UI (that UI is absent without Clerk); it proves app-written IndexedDB durability + scope isolation across reload/lock instead. Multi-account switch durability remains covered by unit tests in `durable-chat-account-lifecycle.test.ts`
+- Hardening step 8 does not Send a chat turn (vault locked after offline cold-start refuses plaintext chat writes; no LLM stub); it proves the app-created `chat_threads` row via AgentDock “New conversation”
 
 ## Bugs fixed in Wave 3 verification cleanup
 
@@ -159,7 +176,23 @@ bun run test:e2e:hardening    # 8/8 + clean teardown
 7. Remote embeddings module unused → wired into semantic/hybrid search with local fallback  
 8. `KeylessAccountScopeHost` leaked window listeners; BYOK wrap AAD unbound to userId; rollback default soft  
 
-## Follow-up hardening audit fixes (this PR)
+## Focused hardening follow-up Items 1–5 (PRs #101, #102, this PR)
+
+| Item | PR | What landed | Verification |
+|------|-----|-------------|--------------|
+| **1** | [#101](https://github.com/rsinghal757/agentmem/pull/101) | Guest→destination encryption adoption matrix (all 4 plaintext/encrypted combos); raw IDB ciphertext/AAD verify before finalize; full wrap + encryption-on rollback | Unit: `encrypted-guest-adoption-matrix.test.ts` |
+| **2** | [#101](https://github.com/rsinghal757/agentmem/pull/101) | Atomic create-only note creation (IndexedDB txn, Postgres conditional insert, API `createOnly` → 409 `NOTE_ALREADY_EXISTS`, UI Open existing / Choose another name) | Unit: `create-only-atomicity.test.ts`, `route.put.test.ts`; **browser:** hardening step 9 (raw IDB non-overwrite) |
+| **3** | [#102](https://github.com/rsinghal757/agentmem/pull/102) | NIP-11 silent/hard REQ-cap completeness (`verified_complete` / `unverified_ambiguous` / `incomplete_capped`); never false-completes | Unit: `relay-nip11.test.ts`, `relay-silent-cap-ambiguity.test.ts` |
+| **4** | [#102](https://github.com/rsinghal757/agentmem/pull/102) | Hosted V1→V2 reseal recovery (idempotent/resumable; asymmetric tip heal; local dual-CAS) | Unit: `hosted-v1-v2-reseal-recovery.test.ts` |
+| **5** | this PR | Raw IndexedDB inspection of **app-written** records in Playwright + wire both browser suites into GitHub Actions | Hardening steps 5/8/9; CI jobs `e2e-hardening` + `e2e-acceptance` |
+
+### Item 5 raw IndexedDB checks (Playwright `page.evaluate`)
+
+1. **Encrypted vault (`agentmem-vault` / `notes`)** — after UI save of an encrypted note, stored `content` starts with `0xmem:enc:v1:` and does **not** contain the plaintext body  
+2. **Durable local chats (`agentmem-chat` / `chat_threads`)** — thread created through AgentDock “New conversation” (not a test-seeded store); survives reload + vault lock; present under `${local-guest:…}\0local` and absent under a forged foreign scope  
+3. **Create-only collision** — colliding create offers **Open existing note** / **Choose another name**; raw vault note bytes unchanged after collision  
+
+### Earlier audit follow-up fixes (pre-#101)
 
 1. Real relay `queryEventsPage` + drain logic detects silent/hard REQ caps (NOTICE + same-timestamp heuristics); never false-completes Scenarios A/B  
 2. BYOK consent: no pre-tick on settings failure; no swallow of `CONSENT_REQUIRED`; no server-side auto-mint in local/accountless `resolve.ts`  

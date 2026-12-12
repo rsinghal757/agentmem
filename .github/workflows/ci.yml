@@ -40,3 +40,71 @@ jobs:
           echo "$OUTPUT" | grep -q "No schema changes, nothing to migrate"
       - run: bun run build
       - run: test -z "$(git status --porcelain)"
+
+  e2e-hardening:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: agentmem
+          POSTGRES_PASSWORD: agentmem
+          POSTGRES_DB: agentmem_e2e_hardening
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U agentmem -d agentmem_e2e_hardening"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://agentmem:agentmem@127.0.0.1:5432/agentmem_e2e_hardening
+      # Ordinary production bake: no Clerk / acceptance secrets required.
+      NEXT_PUBLIC_ENABLE_LOCAL_VAULT: "true"
+      ACCEPTANCE_E2E: ""
+      NEXT_PUBLIC_ACCEPTANCE_E2E: ""
+      CLERK_SECRET_KEY: ""
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ""
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run test:e2e:hardening
+
+  e2e-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: agentmem
+          POSTGRES_PASSWORD: agentmem
+          POSTGRES_DB: agentmem_e2e_acceptance
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U agentmem -d agentmem_e2e_acceptance"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://agentmem:agentmem@127.0.0.1:5432/agentmem_e2e_acceptance
+      # Acceptance stubs only — no Clerk publishable/secret keys required.
+      NEXT_PUBLIC_ENABLE_LOCAL_VAULT: "true"
+      CLERK_SECRET_KEY: ""
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ""
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run test:e2e:acceptance
