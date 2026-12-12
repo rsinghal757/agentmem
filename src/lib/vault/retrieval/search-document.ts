@@ -6,13 +6,19 @@ import {
   parseFrontmatter,
 } from "@/lib/vault/markdown";
 import { countWords } from "@/lib/vault/markdown";
-import { localTextEmbedding } from "./embeddings";
+import {
+  DEFAULT_EMBEDDING_BACKEND,
+  embedTextLocal,
+  type EmbeddingBackendId,
+} from "./embeddings";
 import { hashVaultNoteContent } from "./content-hash";
 import type { VaultSearchDocument } from "./types";
 
 export interface BuildSearchDocumentOptions {
   updatedAt?: number;
   embeddingsEnabled?: boolean;
+  /** Defaults to offline local-dense. Never silently uses remote. */
+  embeddingBackend?: EmbeddingBackendId;
 }
 
 /** Build a derived {@link VaultSearchDocument} from canonical markdown content. */
@@ -65,7 +71,13 @@ export function buildSearchDocument(
   };
 
   if (options.embeddingsEnabled) {
-    doc.embedding = localTextEmbedding(corpus);
+    const backend =
+      options.embeddingBackend === "remote-openai-compatible"
+        ? DEFAULT_EMBEDDING_BACKEND
+        : (options.embeddingBackend ?? DEFAULT_EMBEDDING_BACKEND);
+    // Index writes stay local-sync; remote embeddings are query-time / explicit only.
+    doc.embedding = embedTextLocal(corpus, backend === "hash-vector" ? "hash-vector" : "local-dense");
+    doc.embeddingBackend = backend === "hash-vector" ? "hash-vector" : "local-dense";
   }
 
   return doc;

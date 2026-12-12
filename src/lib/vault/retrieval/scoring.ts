@@ -1,6 +1,12 @@
-import type { VaultSearchResult } from "@/types/vault";
+import type { VaultSearchResult, VaultSearchRetrievalMeta } from "@/types/vault";
 import { countTermOccurrences } from "@/lib/vault/search";
-import { cosineSimilarity, localTextEmbedding } from "./embeddings";
+import {
+  cosineSimilarity,
+  embedTextLocal,
+  resolveEmbeddingBackend,
+  type EmbeddingBackendId,
+} from "./embeddings";
+import { expandQueryTerms } from "./query-expansion";
 import { queryTermsFromSearchQuery } from "./tokenize";
 import type { VaultSearchDocument, VaultSearchMode } from "./types";
 
@@ -8,6 +14,8 @@ export interface ScoreDocumentInput {
   doc: VaultSearchDocument;
   query: string;
   queryTerms: string[];
+  /** Synonym-expanded terms for light lexical boosts in semantic/hybrid. */
+  expandedTerms?: string[];
   queryLower: string;
   mode: VaultSearchMode;
   /** When false, semantic/hybrid modes fall back to lexical scoring. */
@@ -17,6 +25,9 @@ export interface ScoreDocumentInput {
   maxUpdatedAt: number;
   minUpdatedAt: number;
   backlinkCounts: Map<string, number>;
+  /** Query embedding matching document embedding backend/dims. */
+  queryEmbedding?: number[];
+  embeddingBackend?: EmbeddingBackendId | "none";
 }
 
 export interface ScoredDocument {
@@ -25,6 +36,7 @@ export interface ScoredDocument {
   semanticScore: number;
   recencyScore: number;
   graphScore: number;
+  bm25Score: number;
 }
 
 const WEIGHT_FULLTEXT = 0.55;
@@ -34,6 +46,7 @@ const WEIGHT_GRAPH = 0.05;
 
 export function scoreSearchDocument(input: ScoreDocumentInput): ScoredDocument {
   const { doc, queryLower, queryTerms, mode, now, contextPath } = input;
+  const expandedTerms = input.expandedTerms ?? queryTerms;
 
   let fulltextScore = 0;
 
@@ -64,15 +77,31 @@ export function scoreSearchDocument(input: ScoreDocumentInput): ScoredDocument {
     }
   }
 
+  // Light synonym expansion boost (does not replace BM25 / dense ranks).
+  if (mode === "semantic" || mode === "hybrid") {
+    for (const term of expandedTerms) {
+      if (queryTerms.includes(term)) continue;
+      const hits = countTermOccurrences(doc.corpus, term);
+      if (hits > 0) fulltextScore += Math.min(hits, 3) * 0.75;
+    }
+  }
+
   if (fulltextScore === 0 && queryLower.length > 0 && doc.corpus.includes(queryLower)) {
     fulltextScore += countTermOccurrences(doc.corpus, queryLower) || 1;
   }
 
   let semanticScore = 0;
   const useEmbeddings =
-    input.embeddingsAvailable && (mode === "semantic" || mode === "hybrid") && Boolean(doc.embedding);
+    input.embeddingsAvailable &&
+    (mode === "semantic" || mode === "hybrid") &&
+    Boolean(doc.embedding);
   if (useEmbeddings) {
-    const queryEmbedding = localTextEmbedding(queryLower);
+    const backend: EmbeddingBackendId =
+      doc.embeddingBackend === "hash-vector" ? "hash-vector" : "local-dense";
+    const queryEmbedding =
+      input.queryEmbedding && input.queryEmbedding.length === doc.embedding!.length
+        ? input.queryEmbedding
+        : embedTextLocal(queryLower, backend);
     semanticScore = cosineSimilarity(queryEmbedding, doc.embedding!);
   }
 
@@ -112,6 +141,7 @@ export function scoreSearchDocument(input: ScoreDocumentInput): ScoredDocument {
     semanticScore,
     recencyScore,
     graphScore,
+    bm25Score: 0,
   };
 }
 
@@ -120,6 +150,7 @@ export function buildSearchResult(
   queryTerms: string[],
   scored: ScoredDocument,
   maxScore: number,
+  retrievalMeta?: VaultSearchRetrievalMeta,
 ): VaultSearchResult {
   const primaryTerm = queryTerms[0] ?? "";
   const snippetSource =
@@ -137,6 +168,28 @@ export function buildSearchResult(
     type: doc.type,
     snippet,
     similarity: normalized,
+    retrievalMeta,
+  };
+}
+
+export function buildRetrievalMeta(
+  embeddingBackend: EmbeddingBackendId | "none",
+  fusion: VaultSearchRetrievalMeta["fusion"],
+): VaultSearchRetrievalMeta {
+  if (embeddingBackend === "none") {
+    return {
+      embeddingBackend: "none",
+      fusion: fusion ?? "lexical-only",
+      isSemantic: false,
+      isNeuralEmbedding: false,
+    };
+  }
+  const meta = resolveEmbeddingBackend(embeddingBackend);
+  return {
+    embeddingBackend,
+    fusion,
+    isSemantic: meta.isSemantic,
+    isNeuralEmbedding: meta.isNeuralEmbedding,
   };
 }
 
@@ -169,6 +222,10 @@ export function extractSnippet(
 
 export function queryTermsFromQuery(query: string): string[] {
   return queryTermsFromSearchQuery(query);
+}
+
+export function expandedQueryTermsFromQuery(query: string): string[] {
+  return expandQueryTerms(queryTermsFromSearchQuery(query));
 }
 
 export function computeBacklinkCounts(docs: VaultSearchDocument[]): Map<string, number> {
