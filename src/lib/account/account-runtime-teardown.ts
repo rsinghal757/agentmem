@@ -13,13 +13,15 @@ import { resetRelayDecryptQuarantine } from "@/lib/nostr/sync/relay-decrypt-quar
 import { cancelScheduledOutboxRetry } from "@/lib/nostr/sync/outbox-retry-scheduler";
 import { stopClientRelaySyncLifecycle } from "@/lib/vault/client/relay-sync-lifecycle";
 import { invalidateClientVaultStorageForAccountTeardown } from "@/lib/vault/client/local-storage";
+import { chatPersistenceScopeId } from "@/lib/chat/chat-persistence-scope";
+import { getIndexedDbChatStorage } from "@/lib/chat/indexeddb-storage";
 
 let registered = false;
 
 export function ensureAccountRuntimeTeardownRegistered(): void {
   if (registered) return;
   registered = true;
-  registerAccountTeardown(() => {
+  registerAccountTeardown(async (details) => {
     stopClientRelaySyncLifecycle();
     cancelScheduledOutboxRetry();
     destroyRelayPublishersForAccountTeardown();
@@ -29,5 +31,15 @@ export function ensureAccountRuntimeTeardownRegistered(): void {
     clearNostrSignerForAccountTeardown();
     lockVaultKeySessionForAccountTeardown();
     invalidateClientVaultStorageForAccountTeardown();
+    const leaving = details.previousUserId;
+    if (leaving && typeof globalThis.indexedDB !== "undefined") {
+      try {
+        const chat = getIndexedDbChatStorage();
+        await chat.clearScope(chatPersistenceScopeId(leaving, "local"));
+        await chat.clearScope(chatPersistenceScopeId(leaving, "hosted"));
+      } catch {
+        // Best-effort privacy cleanup; IndexedDB may be unavailable in some tests.
+      }
+    }
   });
 }

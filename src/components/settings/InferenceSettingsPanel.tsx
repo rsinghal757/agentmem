@@ -13,6 +13,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { useVaultMode } from "@/components/workspace/VaultModeProvider";
+import { notifyInferenceConsentChanged } from "@/lib/inference/inference-consent-state";
 import { pickListedModelId } from "@/lib/inference/model-selection";
 import type { InferenceCatalogue, InferenceCatalogueProvider } from "@/types/inference";
 
@@ -23,7 +24,7 @@ type SavedPreferences = {
 };
 
 export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolean }) {
-  const { mode: vaultMode } = useVaultMode();
+  const { mode: vaultMode, userId } = useVaultMode();
   const [catalogue, setCatalogue] = useState<InferenceCatalogue | null>(null);
   const [saved, setSaved] = useState<SavedPreferences | null>(null);
   const [providerId, setProviderId] = useState("openrouter");
@@ -151,6 +152,7 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
       }
       setSaved(data as SavedPreferences);
       setSuccess("Inference settings saved.");
+      notifyInferenceConsentChanged(userId);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Save failed");
     } finally {
