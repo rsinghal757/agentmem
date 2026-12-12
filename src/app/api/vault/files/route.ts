@@ -97,7 +97,17 @@ export async function PUT(request: Request) {
 
   try {
     await getPolicyVaultStorage(userId).write(userId, normalizedPath, content);
-    return NextResponse.json({ success: true, path: normalizedPath });
+    const storage = getVaultStorage();
+    const noteHead =
+      isRevisionCapableStorage(storage)
+        ? await storage.getNoteHead(userId, normalizedPath)
+        : null;
+    return NextResponse.json({
+      success: true,
+      path: normalizedPath,
+      noteId: noteHead?.noteId ?? null,
+      currentRevisionId: noteHead?.currentRevisionId ?? null,
+    });
   } catch (error) {
     if (
       error instanceof Error &&

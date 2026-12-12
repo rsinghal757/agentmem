@@ -4,6 +4,7 @@ import {
 } from "@/lib/account/account-scope";
 import {
   generateVaultKeyMaterial,
+  parseWrappedVaultKeyRecord,
   unwrapVaultKey,
   wrapVaultKey,
   type WrappedVaultKeyRecord,
@@ -551,6 +552,41 @@ export class VaultKeySession {
     clearVaultRotationArtifacts(this.driver);
     writeVaultEncryptionEnabled(this.driver, false);
     this.lock();
+  }
+
+  /**
+   * Fresh-device / multi-device recovery: import an exported wrapped vault key JSON,
+   * verify the passphrase by unwrapping, persist scoped to this session driver, and unlock.
+   */
+  async importWrappedKey(params: {
+    wrappedKeyJson: string;
+    passphrase: string;
+  }): Promise<void> {
+    if (!this.driver) {
+      throw new Error("vault_storage_unavailable");
+    }
+    const candidate = parseWrappedVaultKeyRecord(params.wrappedKeyJson);
+    if (!candidate) {
+      throw new Error("vault_wrap_invalid");
+    }
+    // Verify passphrase before mutating local storage.
+    const verifiedKey = await unwrapVaultKey(candidate, params.passphrase);
+    verifiedKey.fill(0);
+
+    await withVaultKeyMutationLock(async () => {
+      const existing = readWrappedVaultKey(this.driver!);
+      if (existing) {
+        if (existing.keyId !== candidate.keyId || existing.vaultId !== candidate.vaultId) {
+          throw new Error("vault_wrap_already_present");
+        }
+        return;
+      }
+      writeWrappedVaultKey(this.driver!, candidate);
+      writeVaultEncryptionEnabled(this.driver!, true);
+      clearVaultRotationArtifacts(this.driver!);
+      broadcastVaultSessionSync({ type: "encryption_enabled" });
+    });
+    await this.unlock(params.passphrase);
   }
 }
 

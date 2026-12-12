@@ -71,3 +71,20 @@ export function exportWrappedVaultKeyJson(driver: VaultKeyStorageDriver): string
   if (!record) return null;
   return JSON.stringify(record, null, 2);
 }
+
+/**
+ * Parse and persist a wrapped vault key export for the active account/driver.
+ * Does not unlock — callers must verify the passphrase via unwrap/unlock.
+ */
+export function importWrappedVaultKeyJson(
+  driver: VaultKeyStorageDriver,
+  raw: string,
+): WrappedVaultKeyRecord {
+  const record = parseWrappedVaultKeyRecord(raw);
+  if (!record) {
+    throw new Error("vault_wrap_invalid");
+  }
+  writeWrappedVaultKey(driver, record);
+  writeVaultEncryptionEnabled(driver, true);
+  return record;
+}

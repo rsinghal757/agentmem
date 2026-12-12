@@ -36,6 +36,8 @@ export function VaultEncryptionSettings() {
   const [serverFlag, setServerFlag] = useState<HostedEncryptionPolicyState | null>(null);
   const [serverSyncError, setServerSyncError] = useState<string | null>(null);
   const [exportedWrap, setExportedWrap] = useState<string | null>(null);
+  const [importWrapJson, setImportWrapJson] = useState("");
+  const [importPassphrase, setImportPassphrase] = useState("");
   const [unencryptedCount, setUnencryptedCount] = useState<number | null>(null);
   const [migrateProgress, setMigrateProgress] = useState<EncryptExistingVaultProgress | null>(
     null,
@@ -148,6 +150,44 @@ export function VaultEncryptionSettings() {
     setExportedWrap(record ? JSON.stringify(record, null, 2) : null);
   }
 
+  async function handleImportWrap() {
+    setError(null);
+    setServerSyncError(null);
+    if (!importWrapJson.trim()) {
+      setError("Paste a wrapped vault key JSON export to import.");
+      return;
+    }
+    if (importPassphrase.length < 1) {
+      setError("Enter the passphrase that unwraps this key.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await session.importWrappedKey({
+        wrappedKeyJson: importWrapJson,
+        passphrase: importPassphrase,
+      });
+      if (user?.id) {
+        await prepareLocalVaultEncryptionAtRest(user.id);
+      }
+      const sync = await syncHostedEncryptionPolicy(true);
+      if (!sync.ok) {
+        setServerSyncError(sync.message);
+        setError("Wrapped key imported locally, but the hosted policy was not synced.");
+        refresh();
+        return;
+      }
+      setServerFlag(sync.state);
+      setImportWrapJson("");
+      setImportPassphrase("");
+      refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Import failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <Card>
       <CardHeader>
@@ -235,6 +275,36 @@ export function VaultEncryptionSettings() {
             <Button disabled={busy} onClick={() => void handleEnable()}>
               Enable encryption
             </Button>
+            <div className="rounded-md border p-3 space-y-2">
+              <p className="text-sm font-medium">Import wrapped key (fresh device)</p>
+              <p className="text-[13px] text-[var(--text-muted)]">
+                Paste a wrapped vault key JSON exported from another device, then enter the same
+                passphrase to unlock existing encrypted notes on this account.
+              </p>
+              <textarea
+                className="w-full rounded-md border p-2 font-mono text-xs"
+                rows={6}
+                placeholder="{ &quot;version&quot;: 2, &quot;vaultId&quot;: &quot;…&quot;, … }"
+                value={importWrapJson}
+                onChange={(e) => setImportWrapJson(e.target.value)}
+                spellCheck={false}
+              />
+              <Input
+                type="password"
+                placeholder="Passphrase for wrapped key"
+                value={importPassphrase}
+                onChange={(e) => setImportPassphrase(e.target.value)}
+                autoComplete="current-password"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void handleImportWrap()}
+              >
+                Import wrapped key
+              </Button>
+            </div>
           </div>
         ) : (
           <div className="space-y-3">
