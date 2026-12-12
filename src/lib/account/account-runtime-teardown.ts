@@ -12,6 +12,7 @@ import { resetRelaySyncRuntime } from "@/lib/nostr/sync/sync-runtime-state";
 import { resetRelayDecryptQuarantine } from "@/lib/nostr/sync/relay-decrypt-quarantine";
 import { cancelScheduledOutboxRetry } from "@/lib/nostr/sync/outbox-retry-scheduler";
 import { stopClientRelaySyncLifecycle } from "@/lib/vault/client/relay-sync-lifecycle";
+import { invalidateClientVaultStorageForAccountTeardown } from "@/lib/vault/client/local-storage";
 
 let registered = false;
 
@@ -27,5 +28,6 @@ export function ensureAccountRuntimeTeardownRegistered(): void {
     resetRelayDecryptQuarantine();
     clearNostrSignerForAccountTeardown();
     lockVaultKeySessionForAccountTeardown();
+    invalidateClientVaultStorageForAccountTeardown();
   });
 }

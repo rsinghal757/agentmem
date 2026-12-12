@@ -22,6 +22,7 @@ export type AccountTeardownFn = (details: {
 
 let activeUserId: string | null = null;
 const teardownFns = new Set<AccountTeardownFn>();
+const accountChangeListeners = new Set<(userId: string | null) => void>();
 let teardownInFlight: Promise<void> | null = null;
 /** Test-only override so suites can avoid clobbering globalThis.localStorage. */
 let storageOverrideForTests: StorageDriver | null = null;
@@ -32,6 +33,12 @@ function resolveBaseStorage(): StorageDriver | null {
   return globalThis.localStorage;
 }
 
+function emitAccountChange(userId: string | null): void {
+  for (const listener of accountChangeListeners) {
+    listener(userId);
+  }
+}
+
 /** Prefer this in unit tests instead of replacing `globalThis.localStorage`. */
 export function setAccountScopeStorageForTests(driver: StorageDriver | null): void {
   storageOverrideForTests = driver;
@@ -39,6 +46,14 @@ export function setAccountScopeStorageForTests(driver: StorageDriver | null): vo
 
 export function getActiveAccountUserId(): string | null {
   return activeUserId;
+}
+
+/** Subscribe to active account id changes (bind / clear). */
+export function subscribeActiveAccountUserId(
+  listener: (userId: string | null) => void,
+): () => void {
+  accountChangeListeners.add(listener);
+  return () => accountChangeListeners.delete(listener);
 }
 
 export function registerAccountTeardown(fn: AccountTeardownFn): () => void {
@@ -140,6 +155,7 @@ export async function bindAccountScope(input: {
     rememberedUserId: adoptAs === nextUserId ? nextUserId : adoptAs,
   });
   activeUserId = nextUserId;
+  emitAccountChange(activeUserId);
 }
 
 /** Clear active account (sign-out). Migrates any remaining unscoped keys to the leaving user. */
@@ -160,6 +176,7 @@ export async function clearAccountScope(input?: {
     reason: input?.reason ?? "sign_out",
   });
   activeUserId = null;
+  emitAccountChange(null);
 }
 
 export async function runAccountTeardown(details: {
@@ -184,4 +201,5 @@ export async function resetAccountScopeForTests(): Promise<void> {
     reason: "test_reset",
   });
   activeUserId = null;
+  emitAccountChange(null);
 }

@@ -9,6 +9,8 @@ import { LocalKeyNostrSigner } from "./signers/local-key-signer";
 let activeSigner: NostrSigner | null = null;
 let activeSignerOwnerUserId: string | null = null;
 let persistedSignerLoad: Promise<boolean> | null = null;
+/** Bumped on account teardown so in-flight hydrate cannot reinstall a stale signer. */
+let signerTeardownGeneration = 0;
 
 /** Active browser signer session (client). Injectable in tests via {@link setNostrSigner}. */
 export function getNostrSigner(expectedUserId?: string | null): NostrSigner | null {
@@ -43,19 +45,24 @@ export function setNostrSigner(
   activeSignerOwnerUserId = ownerUserId ?? getActiveAccountUserId();
 }
 
-/** Zero and drop the in-memory signer (account teardown). */
-export function clearNostrSignerForAccountTeardown(): void {
+function dropActiveSignerWithoutTeardownBump(): void {
   const previous = activeSigner;
   activeSigner = null;
   activeSignerOwnerUserId = null;
-  persistedSignerLoad = null;
   if (previous && typeof previous.disconnect === "function") {
     try {
       void previous.disconnect();
     } catch {
-      // ignore disconnect failures during teardown
+      // ignore
     }
   }
+}
+
+/** Zero and drop the in-memory signer (account teardown). */
+export function clearNostrSignerForAccountTeardown(): void {
+  signerTeardownGeneration += 1;
+  persistedSignerLoad = null;
+  dropActiveSignerWithoutTeardownBump();
 }
 
 /**
@@ -68,12 +75,15 @@ export async function ensurePersistedNostrSignerLoaded(
   const scopeUserId = userId ?? getActiveAccountUserId();
   if (activeSigner) {
     if (scopeUserId != null && activeSignerOwnerUserId !== scopeUserId) {
-      return false;
+      // Stale owner after a switch — drop and fall through to load this account's key.
+      dropActiveSignerWithoutTeardownBump();
+    } else {
+      return true;
     }
-    return true;
   }
   if (!scopeUserId) return false;
   if (persistedSignerLoad) return persistedSignerLoad;
+  const generationAtStart = signerTeardownGeneration;
   persistedSignerLoad = (async () => {
     const driver =
       getAccountScopedStorageDriver(scopeUserId) ?? getActiveAccountStorageDriver();
@@ -81,10 +91,27 @@ export async function ensurePersistedNostrSignerLoaded(
     if (!LocalKeyNostrSigner.hasPersistedKey(driver)) return false;
     const local = new LocalKeyNostrSigner(driver);
     if (!(await local.loadFromStorage())) return false;
+    if (
+      generationAtStart !== signerTeardownGeneration ||
+      getActiveAccountUserId() !== scopeUserId
+    ) {
+      try {
+        await local.disconnect();
+      } catch {
+        // ignore
+      }
+      return false;
+    }
     if (!activeSigner) {
       setNostrSigner(local, scopeUserId);
+    } else {
+      try {
+        await local.disconnect();
+      } catch {
+        // ignore
+      }
     }
-    return true;
+    return activeSignerOwnerUserId === scopeUserId;
   })();
   try {
     return await persistedSignerLoad;

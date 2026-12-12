@@ -1,4 +1,7 @@
-import { EncryptedVaultStorage, buildVaultCryptoAccess } from "@/lib/crypto/encrypted-vault-storage";
+import {
+  EncryptedVaultStorage,
+  type VaultCryptoAccess,
+} from "@/lib/crypto/encrypted-vault-storage";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import type { VaultStorage } from "@/types/vault";
@@ -8,15 +11,23 @@ import { unwrapVaultStorageChain } from "./vault-storage-unwrap";
 let innerVaultStorage: IndexedDbVaultStorage | null = null;
 let clientVaultStorage: VaultStorage | null = null;
 
+/**
+ * Always resolve crypto through the current account's vault session so an
+ * account switch cannot leave the decorator closed over a previous session.
+ */
+function liveVaultCryptoAccess(): VaultCryptoAccess {
+  return {
+    encryptionEnabled: () => getVaultKeySession().isEncryptionEnabled(),
+    getUnlockedSession: () => getVaultKeySession().getUnlocked(),
+    getCryptoEpoch: () => getVaultKeySession().getCryptoEpoch(),
+  };
+}
+
 function buildClientVaultStorage(): VaultStorage {
   if (!innerVaultStorage) {
     innerVaultStorage = new IndexedDbVaultStorage();
   }
-  const session = getVaultKeySession();
-  const encrypted = new EncryptedVaultStorage(
-    innerVaultStorage,
-    buildVaultCryptoAccess(session),
-  );
+  const encrypted = new EncryptedVaultStorage(innerVaultStorage, liveVaultCryptoAccess());
   return new RelayOutboxVaultStorage(encrypted);
 }
 
@@ -26,6 +37,11 @@ export function getClientVaultStorage(): VaultStorage {
     clientVaultStorage = buildClientVaultStorage();
   }
   return clientVaultStorage;
+}
+
+/** Drop the decorator stack on account teardown so the next caller rebuilds it. */
+export function invalidateClientVaultStorageForAccountTeardown(): void {
+  clientVaultStorage = null;
 }
 
 /** Raw IndexedDB storage without encryption decorator (rotation / tests). */

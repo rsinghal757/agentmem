@@ -14,6 +14,7 @@ import {
   rememberVaultUserId,
   shouldClearRememberedVaultUserOnExplicitSignOut,
 } from "@/lib/vault/client/offline-vault-user";
+import { ensureClientRelaySyncLifecycle } from "@/lib/vault/client/relay-sync-lifecycle";
 
 /**
  * Binds Nostr / vault-key / relay preference storage to the active Clerk user
@@ -62,6 +63,9 @@ export function AccountScopeHost() {
         getActiveAccountUserId() && getActiveAccountUserId() !== effectiveUserId
           ? "account_switch"
           : "account_switch",
+    }).then(() => {
+      // Teardown stops relay timers; restart them for the newly bound account.
+      ensureClientRelaySyncLifecycle();
     });
   }, [isLoaded, signedIn, userId]);
 

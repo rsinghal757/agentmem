@@ -317,4 +317,73 @@ describe("P0-1 account isolation", () => {
     expect(ACCOUNT_ISOLATED_STORAGE_KEYS).toContain(WRAPPED_VAULT_KEY_STORAGE_KEY);
     expect(ACCOUNT_ISOLATED_STORAGE_KEYS).toContain("0xmem.vault.encryption-enabled");
   });
+
+  test("client vault storage crypto access follows the active account session", async () => {
+    const { getClientVaultStorage, invalidateClientVaultStorageForAccountTeardown } =
+      await import("@/lib/vault/client/local-storage");
+    const { isEncryptedNoteEnvelope } = await import("@/lib/crypto/note-envelope");
+
+    await signInAs("user_A");
+    resetVaultKeySessionForTests(null);
+    invalidateClientVaultStorageForAccountTeardown();
+    const sessionA = getVaultKeySession();
+    await sessionA.enableEncryption({
+      passphrase: "user-a-passphrase",
+      acknowledgedLockout: true,
+    });
+    const storage = getClientVaultStorage();
+    await storage.write("user_A", "a-enc.md", "secret A");
+    expect(isEncryptedNoteEnvelope((await inner.read("user_A", "a-enc.md"))!)).toBe(true);
+
+    await explicitSignOut();
+    await signInAs("user_B");
+    resetVaultKeySessionForTests(null);
+    invalidateClientVaultStorageForAccountTeardown();
+    // Same getClientVaultStorage singleton path must not seal with A's leftover session.
+    const storageB = getClientVaultStorage();
+    await storageB.write("user_B", "b-plain.md", "plain B");
+    expect(isEncryptedNoteEnvelope((await inner.read("user_B", "b-plain.md"))!)).toBe(false);
+
+    const sessionB = getVaultKeySession();
+    await sessionB.enableEncryption({
+      passphrase: "user-b-passphrase",
+      acknowledgedLockout: true,
+    });
+    await storageB.write("user_B", "b-enc.md", "secret B");
+    expect(isEncryptedNoteEnvelope((await inner.read("user_B", "b-enc.md"))!)).toBe(true);
+  });
+
+  test("stale ensurePersistedNostrSignerLoaded does not reinstall after teardown", async () => {
+    await signInAs("user_A");
+    const secret = generateSecretKey();
+    const driverA = getAccountScopedStorageDriver("user_A")!;
+    await LocalKeyNostrSigner.createPersisted(secret, {
+      driver: driverA,
+      acknowledgedRisk: true,
+    });
+
+    let releaseLoad: (() => void) | null = null;
+    const loadBarrier = new Promise<void>((resolve) => {
+      releaseLoad = resolve;
+    });
+    const originalLoad = LocalKeyNostrSigner.prototype.loadFromStorage;
+    LocalKeyNostrSigner.prototype.loadFromStorage = async function patched(this: LocalKeyNostrSigner) {
+      await loadBarrier;
+      return originalLoad.call(this);
+    };
+
+    try {
+      const pending = ensurePersistedNostrSignerLoaded("user_A");
+      await explicitSignOut();
+      releaseLoad!();
+      expect(await pending).toBe(false);
+      expect(getNostrSigner()).toBeNull();
+
+      await signInAs("user_B");
+      expect(await ensurePersistedNostrSignerLoaded("user_B")).toBe(false);
+      expect(getNostrSigner("user_B")).toBeNull();
+    } finally {
+      LocalKeyNostrSigner.prototype.loadFromStorage = originalLoad;
+    }
+  });
 });
