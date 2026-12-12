@@ -31,8 +31,12 @@ describe("agent chat request prior steps", () => {
       outgoingMessages: outgoing,
       threadId: "t1",
       vaultMode: "local",
+      userId: "user-1",
+      vaultCacheKey: "local:user-1:lk0",
     });
     expect(body.priorAgentSteps).toBe(0);
+    expect(body.userId).toBe("user-1");
+    expect(body.vaultCacheKey).toBe("local:user-1:lk0");
   });
 
   it("counts steps for tool-loop continuations within the same user turn", () => {

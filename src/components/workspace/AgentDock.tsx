@@ -28,6 +28,12 @@ import { setAgentChatStreamActive } from "@/lib/agent/agent-chat-stream-lock";
 import { shouldAutoSubmitLocalToolContinuation } from "@/lib/agent/local-tool-continuation";
 import { buildChatTransportRequestBody } from "@/lib/agent/agent-chat-request";
 import {
+  buildAgentChatInstanceId,
+  isSupersededChatGeneration,
+  routingTargetsMatch,
+  type AgentChatRoutingTarget,
+} from "@/lib/agent/agent-chat-routing";
+import {
   applyMaxAgentStepsFromPayload,
   applyMaxAgentStepsFromResponse,
 } from "@/lib/agent/agent-step-budget-client";
@@ -52,7 +58,6 @@ import {
   pendingWriteApprovalStorageKey,
 } from "@/lib/agent/client-vault-tool-handler";
 import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
-import { readClientAgentSettings } from "@/lib/agent/permissions/client-storage";
 import { collectNotePathsUsedSinceLastUserMessage } from "@/lib/agent/collect-notes-used-from-messages";
 import { reconstructPendingWriteApprovalsFromMessages } from "@/lib/agent/reconstruct-pending-write-approvals";
 import { enrichMessagePartsWithToolOrigins } from "@/lib/agent/enrich-tool-origins-for-persistence";
@@ -107,11 +112,54 @@ const OPENERS = [
   "Draft a short note from what we just worked through.",
 ];
 
+/**
+ * Owns vault/user/thread routing for the AI SDK chat instance.
+ * Remounts `AgentDockChat` via React key whenever the composite chat id
+ * changes so prior transports, streams, and tool callbacks cannot leak.
+ */
 export function AgentDock({ onClose }: { onClose?: () => void }) {
+  const { vaultCacheKey } = useVaultMode();
+  const [activeThreadId, setActiveThreadIdState] = useState(DEFAULT_THREAD_ID);
+  const [boundVaultCacheKey, setBoundVaultCacheKey] = useState(vaultCacheKey);
+  if (boundVaultCacheKey !== vaultCacheKey) {
+    setBoundVaultCacheKey(vaultCacheKey);
+    setActiveThreadIdState(DEFAULT_THREAD_ID);
+  }
+
+  const setActiveThreadId = useCallback((threadId: string) => {
+    setActiveThreadIdState(threadId);
+  }, []);
+
+  const chatInstanceId = useMemo(
+    () => buildAgentChatInstanceId(vaultCacheKey, activeThreadId),
+    [vaultCacheKey, activeThreadId],
+  );
+
+  return (
+    <AgentDockChat
+      key={chatInstanceId}
+      chatInstanceId={chatInstanceId}
+      activeThreadId={activeThreadId}
+      setActiveThreadId={setActiveThreadId}
+      onClose={onClose}
+    />
+  );
+}
+
+function AgentDockChat({
+  chatInstanceId,
+  activeThreadId,
+  setActiveThreadId,
+  onClose,
+}: {
+  chatInstanceId: string;
+  activeThreadId: string;
+  setActiveThreadId: (threadId: string) => void;
+  onClose?: () => void;
+}) {
   const { mode: vaultMode, userId, vaultCacheKey } = useVaultMode();
   const pathname = usePathname();
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState(DEFAULT_THREAD_ID);
   const [isLoadingHistory, setIsLoadingHistory] = useState(true);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [input, setInput] = useState("");
@@ -128,6 +176,20 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     Record<string, PendingLocalToolApproval>
   >({});
   const executedApprovalToolCalls = useRef<Set<string>>(new Set());
+  const chatGenerationRef = useRef(0);
+  const sessionActiveRef = useRef(true);
+  const routingRef = useRef<AgentChatRoutingTarget>({
+    userId: userId ?? "",
+    vaultCacheKey,
+    threadId: activeThreadId,
+    vaultMode,
+  });
+  routingRef.current = {
+    userId: userId ?? "",
+    vaultCacheKey,
+    threadId: activeThreadId,
+    vaultMode,
+  };
 
   const prunePendingApprovals = useCallback(
     (threadMessages: UIMessage[], threadId: string) => {
@@ -150,8 +212,9 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
 
   const syncActiveChatRequestVaultMode = useCallback(
     (approvalId?: string) => {
+      const routing = routingRef.current;
       const derived = deriveChatRequestVaultMode(messagesRef.current, {
-        uiVaultMode: vaultMode,
+        uiVaultMode: routing.vaultMode,
         pendingWriteApprovals,
         pendingLocalToolApprovals,
         approvalId,
@@ -159,72 +222,14 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
       activeChatVaultModeRef.current = derived;
       activeChatSessionRef.current = makeToolCallOrigin(
         derived,
-        userId,
-        vaultCacheKey,
+        routing.userId,
+        routing.vaultCacheKey,
       );
     },
-    [vaultMode, userId, vaultCacheKey, pendingWriteApprovals, pendingLocalToolApprovals],
+    [pendingWriteApprovals, pendingLocalToolApprovals],
   );
   const toolCallOriginsRef = useRef(
     new Map<string, import("@/lib/agent/tool-call-origin").AgentToolCallOrigin>(),
-  );
-
-  const transport = useMemo(
-    () =>
-      new DefaultChatTransport({
-        api: "/api/chat",
-        prepareSendMessagesRequest: async ({ messages: outgoingMessages, body }) => {
-          const modeForRequest = vaultMode;
-          activeChatVaultModeRef.current = modeForRequest;
-          activeChatSessionRef.current = makeToolCallOrigin(
-            modeForRequest,
-            userId,
-            vaultCacheKey,
-          );
-          const settingsForRequest = resolveSettingsForAgentRequest(
-            userId,
-            modeForRequest,
-            agentSettingsRef.current,
-          );
-          let localVaultContext: string | undefined;
-          if (modeForRequest === "local" && userId) {
-            const coreRaw =
-              (await getClientVaultStorage().read(userId, "_core.md")) || "";
-            localVaultContext = resolveCoreContextForAgent(
-              settingsForRequest.contextDisclosure,
-              coreRaw,
-              settingsForRequest.policy,
-            ).text;
-          }
-          const { readVaultRetrievalSettings } = await import(
-            "@/lib/vault/retrieval/settings"
-          );
-          const retrieval = readVaultRetrievalSettings();
-          return {
-            body: buildChatTransportRequestBody({
-              outgoingMessages,
-              threadId: activeThreadId,
-              vaultMode: modeForRequest,
-              localVaultContext,
-              agentSettings: settingsForRequest,
-              localEmbeddingsEnabled: retrieval.localEmbeddingsEnabled,
-              baseBody: body,
-            }),
-          };
-        },
-        fetch: (async (url, init) => {
-          const response = await fetch(url, init);
-          applyMaxAgentStepsFromResponse(response);
-          const gate = await inferenceGateFromResponse(response);
-          if (gate) {
-            setInferenceGateRef.current(gate);
-          } else if (response.ok) {
-            setInferenceGateRef.current(null);
-          }
-          return response;
-        }) as typeof fetch,
-      }),
-    [activeThreadId, vaultMode, userId, vaultCacheKey],
   );
 
   const addToolOutputRef = useRef<
@@ -248,9 +253,86 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
 
   const messagesRef = useRef<UIMessage[]>([]);
 
-  const onLocalVaultToolCall = useMemo(
+  const transport = useMemo(
     () =>
-      createClientVaultToolOnToolCall({
+      new DefaultChatTransport({
+        api: "/api/chat",
+        prepareSendMessagesRequest: async ({ messages: outgoingMessages, body }) => {
+          const routing = routingRef.current;
+          const modeForRequest = routing.vaultMode;
+          activeChatVaultModeRef.current = modeForRequest;
+          activeChatSessionRef.current = makeToolCallOrigin(
+            modeForRequest,
+            routing.userId,
+            routing.vaultCacheKey,
+          );
+          const settingsForRequest = resolveSettingsForAgentRequest(
+            routing.userId || null,
+            modeForRequest,
+            agentSettingsRef.current,
+          );
+          let localVaultContext: string | undefined;
+          if (modeForRequest === "local" && routing.userId) {
+            const coreRaw =
+              (await getClientVaultStorage().read(routing.userId, "_core.md")) ||
+              "";
+            localVaultContext = resolveCoreContextForAgent(
+              settingsForRequest.contextDisclosure,
+              coreRaw,
+              settingsForRequest.policy,
+            ).text;
+          }
+          const { readVaultRetrievalSettings } = await import(
+            "@/lib/vault/retrieval/settings"
+          );
+          const retrieval = readVaultRetrievalSettings();
+          return {
+            body: buildChatTransportRequestBody({
+              outgoingMessages,
+              threadId: routing.threadId,
+              vaultMode: modeForRequest,
+              userId: routing.userId,
+              vaultCacheKey: routing.vaultCacheKey,
+              localVaultContext,
+              agentSettings: settingsForRequest,
+              localEmbeddingsEnabled: retrieval.localEmbeddingsEnabled,
+              baseBody: body,
+            }),
+          };
+        },
+        fetch: (async (url, init) => {
+          const generationAtStart = chatGenerationRef.current;
+          const routingAtStart = { ...routingRef.current };
+          const response = await fetch(url, init);
+          if (
+            !sessionActiveRef.current ||
+            isSupersededChatGeneration(
+              chatGenerationRef.current,
+              generationAtStart,
+            ) ||
+            !routingTargetsMatch(routingRef.current, routingAtStart)
+          ) {
+            // Drop late responses from a superseded vault/user/thread.
+            return new Response(null, { status: 499, statusText: "Superseded" });
+          }
+          applyMaxAgentStepsFromResponse(response);
+          const gate = await inferenceGateFromResponse(response);
+          if (gate) {
+            setInferenceGateRef.current(gate);
+          } else if (response.ok) {
+            setInferenceGateRef.current(null);
+          }
+          return response;
+        }) as typeof fetch,
+      }),
+    // chatInstanceId is stable for this mounted session (parent remounts on change).
+    [],
+  );
+
+  const onLocalVaultToolCall = useMemo(
+    () => {
+      const generationAtCreate = chatGenerationRef.current;
+      return createClientVaultToolOnToolCall({
         userId,
         vaultCacheKey,
         threadId: activeThreadId,
@@ -258,14 +340,32 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
         getMessages: () => messagesRef.current,
         getAgentSettings: () =>
           resolveLiveAgentSettings(
-            userId,
+            routingRef.current.userId || null,
             activeChatVaultModeRef.current,
             agentSettingsRef.current,
           ),
         onRegisterToolCallOrigin: (toolCallId, origin) => {
+          if (
+            !sessionActiveRef.current ||
+            isSupersededChatGeneration(
+              chatGenerationRef.current,
+              generationAtCreate,
+            )
+          ) {
+            return;
+          }
           toolCallOriginsRef.current.set(toolCallId, origin);
         },
         onPendingWriteApproval: (update) => {
+          if (
+            !sessionActiveRef.current ||
+            isSupersededChatGeneration(
+              chatGenerationRef.current,
+              generationAtCreate,
+            )
+          ) {
+            return;
+          }
           setPendingWriteApprovals((current) => {
             if (update.kind === "clear") {
               const key = pendingWriteApprovalStorageKey(
@@ -286,6 +386,15 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           });
         },
         onPendingLocalToolApproval: (update) => {
+          if (
+            !sessionActiveRef.current ||
+            isSupersededChatGeneration(
+              chatGenerationRef.current,
+              generationAtCreate,
+            )
+          ) {
+            return;
+          }
           setPendingLocalToolApprovals((current) => {
             if (update.kind === "clear") {
               const key = pendingLocalToolApprovalStorageKey(
@@ -306,9 +415,19 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
           });
         },
         addToolOutput: (...args) => {
+          if (
+            !sessionActiveRef.current ||
+            isSupersededChatGeneration(
+              chatGenerationRef.current,
+              generationAtCreate,
+            )
+          ) {
+            return;
+          }
           void addToolOutputRef.current?.(...args);
         },
-      }),
+      });
+    },
     [userId, vaultCacheKey, activeThreadId],
   );
 
@@ -327,9 +446,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     sendMessage,
     status,
     error,
+    stop,
     addToolOutput,
     addToolApprovalResponse,
   } = useChat({
+    id: chatInstanceId,
     transport,
     onToolCall: onLocalVaultToolCall,
     sendAutomaticallyWhen,
@@ -337,6 +458,19 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
 
   addToolOutputRef.current = addToolOutput;
   messagesRef.current = messages;
+
+  useEffect(() => {
+    sessionActiveRef.current = true;
+    const abortThisInstance = stop;
+    const generationAtMount = chatGenerationRef.current;
+    return () => {
+      sessionActiveRef.current = false;
+      chatGenerationRef.current = generationAtMount + 1;
+      abortThisInstance();
+      setAgentChatStreamActive(false);
+      resetToolCallExecutionClaims();
+    };
+  }, [chatInstanceId, stop]);
 
   useEffect(() => {
     setAgentChatStreamActive(status === "streaming" || status === "submitted");
@@ -493,7 +627,7 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
     if (!loaded.find((thread) => thread.id === activeThreadId)) {
       setActiveThreadId(loaded[0].id);
     }
-  }, [activeThreadId]);
+  }, [activeThreadId, setActiveThreadId]);
 
   const loadHistory = useCallback(
     async (threadId: string) => {
@@ -743,10 +877,11 @@ export function AgentDock({ onClose }: { onClose?: () => void }) {
   }
 
   function submit() {
-    if (!input.trim() || isLoading) return;
+    if (!input.trim() || isLoading || !userId) return;
     const text = input.trim();
     setInput("");
     if (inputRef.current) inputRef.current.style.height = "auto";
+    syncActiveChatRequestVaultMode();
     sendMessage({ text });
   }
 

@@ -21,6 +21,7 @@ import {
 import { resolveAgentSettingsForChat } from "@/lib/agent/resolve-agent-settings";
 import { getAgentSettingsStorage } from "@/lib/agent/permissions/database-storage";
 import { resolveCoreContextForAgent } from "@/lib/agent/context-disclosure";
+import { validateChatRequestRouting } from "@/lib/agent/agent-chat-routing";
 
 export async function POST(request: Request) {
   const {
@@ -30,13 +31,37 @@ export async function POST(request: Request) {
     priorAgentSteps,
     agentSettings,
     localEmbeddingsEnabled,
+    userId: claimedUserId,
+    vaultCacheKey: claimedVaultCacheKey,
+    threadId: claimedThreadId,
   } = await request.json();
-  const localVaultMode = vaultMode === "local";
   const userId = await requireUserId();
 
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  const routing = validateChatRequestRouting({
+    authenticatedUserId: userId,
+    claimedUserId,
+    claimedVaultCacheKey,
+    claimedThreadId,
+    claimedVaultMode: vaultMode,
+  });
+  if (!routing.ok) {
+    return withAgentMaxStepsHeaders(
+      NextResponse.json(
+        {
+          error: routing.error,
+          message: routing.message,
+          ...agentMaxStepsResponseFields(),
+        },
+        { status: routing.status },
+      ),
+    );
+  }
+
+  const localVaultMode = routing.vaultMode === "local";
 
   const parsedPriorSteps = resolveEffectivePriorAgentSteps(
     messages,
