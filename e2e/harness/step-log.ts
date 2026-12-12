@@ -12,13 +12,21 @@ export type StepResult = {
 export class AcceptanceStepLog {
   private readonly results: StepResult[] = [];
   private readonly logPath: string;
+  private readonly expectedTotal: number;
 
-  constructor(logPath: string) {
+  constructor(
+    logPath: string,
+    options?: {
+      title?: string;
+      expectedTotal?: number;
+    },
+  ) {
     this.logPath = logPath;
+    this.expectedTotal = options?.expectedTotal ?? 15;
     mkdirSync(dirname(logPath), { recursive: true });
     writeFileSync(
       logPath,
-      `# 0xMem Wave 3 — 15-step MVP acceptance E2E\n\nStarted: ${new Date().toISOString()}\n\n`,
+      `# ${options?.title ?? "0xMem Wave 3 — 15-step MVP acceptance E2E"}\n\nStarted: ${new Date().toISOString()}\n\n`,
     );
   }
 
@@ -47,7 +55,7 @@ export class AcceptanceStepLog {
     const passed = this.results.filter((r) => r.status === "pass").length;
     const failed = this.results.filter((r) => r.status === "fail").length;
     this.write(
-      `\n---\n\nSummary: ${passed} passed, ${failed} failed, ${this.results.length}/15 executed.\nFinished: ${new Date().toISOString()}\n`,
+      `\n---\n\nSummary: ${passed} passed, ${failed} failed, ${this.results.length}/${this.expectedTotal} executed.\nFinished: ${new Date().toISOString()}\n`,
     );
     return this.results;
   }

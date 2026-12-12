@@ -49,7 +49,7 @@ export function VaultUnlockPanel({
       : "Enter your vault passphrase to decrypt notes in this browser session.";
 
   return (
-    <div className={className}>
+    <div className={className} data-testid="vault-unlock-panel">
       <div className="flex flex-col gap-3">
         <div>
           <p className="flex items-center gap-2 text-[15px] font-medium text-[var(--text-strong)]">

@@ -92,8 +92,10 @@ function OfflineWorkspaceBody() {
   if (accessGate.status === "bind_required") {
     return (
       <OfflineMessage>
-        Encrypted local vault is locked until account encryption binding is ready.
-        Re-open the offline workspace once the local scope has rebound.
+        <span data-testid="offline-encryption-bind-required">
+          Encrypted local vault is locked until account encryption binding is ready.
+          Re-open the offline workspace once the local scope has rebound.
+        </span>
       </OfflineMessage>
     );
   }
