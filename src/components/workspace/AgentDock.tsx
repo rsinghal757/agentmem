@@ -29,8 +29,7 @@ import { shouldAutoSubmitLocalToolContinuation } from "@/lib/agent/local-tool-co
 import { buildChatTransportRequestBody } from "@/lib/agent/agent-chat-request";
 import {
   buildAgentChatInstanceId,
-  isSupersededChatGeneration,
-  routingTargetsMatch,
+  shouldApplyMountedChatCallback,
   type AgentChatRoutingTarget,
 } from "@/lib/agent/agent-chat-routing";
 import {
@@ -176,8 +175,13 @@ function AgentDockChat({
     Record<string, PendingLocalToolApproval>
   >({});
   const executedApprovalToolCalls = useRef<Set<string>>(new Set());
-  const chatGenerationRef = useRef(0);
   const sessionActiveRef = useRef(true);
+  const mountedRoutingRef = useRef<AgentChatRoutingTarget>({
+    userId: userId ?? "",
+    vaultCacheKey,
+    threadId: activeThreadId,
+    vaultMode,
+  });
   const routingRef = useRef<AgentChatRoutingTarget>({
     userId: userId ?? "",
     vaultCacheKey,
@@ -301,16 +305,14 @@ function AgentDockChat({
           };
         },
         fetch: (async (url, init) => {
-          const generationAtStart = chatGenerationRef.current;
-          const routingAtStart = { ...routingRef.current };
+          const routingAtStart = { ...mountedRoutingRef.current };
           const response = await fetch(url, init);
           if (
-            !sessionActiveRef.current ||
-            isSupersededChatGeneration(
-              chatGenerationRef.current,
-              generationAtStart,
-            ) ||
-            !routingTargetsMatch(routingRef.current, routingAtStart)
+            !shouldApplyMountedChatCallback({
+              sessionActive: sessionActiveRef.current,
+              active: routingRef.current,
+              mounted: routingAtStart,
+            })
           ) {
             // Drop late responses from a superseded vault/user/thread.
             return new Response(null, { status: 499, statusText: "Superseded" });
@@ -331,7 +333,13 @@ function AgentDockChat({
 
   const onLocalVaultToolCall = useMemo(
     () => {
-      const generationAtCreate = chatGenerationRef.current;
+      const mounted = { ...mountedRoutingRef.current };
+      const live = () =>
+        shouldApplyMountedChatCallback({
+          sessionActive: sessionActiveRef.current,
+          active: routingRef.current,
+          mounted,
+        });
       return createClientVaultToolOnToolCall({
         userId,
         vaultCacheKey,
@@ -345,25 +353,13 @@ function AgentDockChat({
             agentSettingsRef.current,
           ),
         onRegisterToolCallOrigin: (toolCallId, origin) => {
-          if (
-            !sessionActiveRef.current ||
-            isSupersededChatGeneration(
-              chatGenerationRef.current,
-              generationAtCreate,
-            )
-          ) {
+          if (!live()) {
             return;
           }
           toolCallOriginsRef.current.set(toolCallId, origin);
         },
         onPendingWriteApproval: (update) => {
-          if (
-            !sessionActiveRef.current ||
-            isSupersededChatGeneration(
-              chatGenerationRef.current,
-              generationAtCreate,
-            )
-          ) {
+          if (!live()) {
             return;
           }
           setPendingWriteApprovals((current) => {
@@ -386,13 +382,7 @@ function AgentDockChat({
           });
         },
         onPendingLocalToolApproval: (update) => {
-          if (
-            !sessionActiveRef.current ||
-            isSupersededChatGeneration(
-              chatGenerationRef.current,
-              generationAtCreate,
-            )
-          ) {
+          if (!live()) {
             return;
           }
           setPendingLocalToolApprovals((current) => {
@@ -415,13 +405,7 @@ function AgentDockChat({
           });
         },
         addToolOutput: (...args) => {
-          if (
-            !sessionActiveRef.current ||
-            isSupersededChatGeneration(
-              chatGenerationRef.current,
-              generationAtCreate,
-            )
-          ) {
+          if (!live()) {
             return;
           }
           void addToolOutputRef.current?.(...args);
@@ -462,13 +446,12 @@ function AgentDockChat({
   useEffect(() => {
     sessionActiveRef.current = true;
     const abortThisInstance = stop;
-    const generationAtMount = chatGenerationRef.current;
     return () => {
+      // Strict Mode replays this cleanup/setup on the same mount. Restore
+      // sessionActive on the next setup so memoized tool handlers stay live.
       sessionActiveRef.current = false;
-      chatGenerationRef.current = generationAtMount + 1;
       abortThisInstance();
       setAgentChatStreamActive(false);
-      resetToolCallExecutionClaims();
     };
   }, [chatInstanceId, stop]);
 

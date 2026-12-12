@@ -3,6 +3,7 @@ import {
   buildAgentChatInstanceId,
   isSupersededChatGeneration,
   routingTargetsMatch,
+  shouldApplyMountedChatCallback,
   shouldRecreateAiSdkChatInstance,
   userIdFromVaultCacheKey,
   validateChatRequestRouting,
@@ -282,6 +283,43 @@ describe("stale in-flight generation / routing guards", () => {
   it("ignores callbacks from a superseded chat generation", () => {
     expect(isSupersededChatGeneration(2, 1)).toBe(true);
     expect(isSupersededChatGeneration(2, 2)).toBe(false);
+  });
+
+  it("applies tool callbacks while the mounted session is still active", () => {
+    const mounted = {
+      userId: "user-a",
+      vaultCacheKey: "local:user-a:lk0",
+      threadId: "thread-1",
+    };
+    expect(
+      shouldApplyMountedChatCallback({
+        sessionActive: true,
+        active: mounted,
+        mounted,
+      }),
+    ).toBe(true);
+    // Strict Mode cleanup/setup replay restores sessionActive without remounting.
+    expect(
+      shouldApplyMountedChatCallback({
+        sessionActive: true,
+        active: mounted,
+        mounted,
+      }),
+    ).toBe(true);
+    expect(
+      shouldApplyMountedChatCallback({
+        sessionActive: false,
+        active: mounted,
+        mounted,
+      }),
+    ).toBe(false);
+    expect(
+      shouldApplyMountedChatCallback({
+        sessionActive: true,
+        active: { ...mounted, threadId: "thread-2" },
+        mounted,
+      }),
+    ).toBe(false);
   });
 
   it("detects routing target drift for late tool outputs", () => {

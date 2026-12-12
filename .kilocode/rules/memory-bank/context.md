@@ -2,7 +2,7 @@
 
 ## Wave 1 / P0-3 Agent routing (2026-12-12)
 
-- Branch `cursor/agent-routing-p0-3-7e89`: AI SDK chat remount on vault/user/thread change via composite `useChat` id + React key; live `routingRef` on transport body (`userId`/`vaultCacheKey`/`threadId`); abort superseded streams; `/api/chat` rejects mismatched vault/user targets. **829** tests.
+- Branch `cursor/agent-routing-p0-3-7e89`: AI SDK chat remount on vault/user/thread change via composite `useChat` id + React key; live routing on transport body; abort superseded streams; `/api/chat` rejects mismatched vault/user targets. Tool callbacks stay live across Strict Mode effect replay; execution claims survive thread remounts. Nostr remount tests wait for async signer reload. **830+** tests.
 
 ## 0xMem pre-main cleanup PR (2026-12-12)
 

@@ -45,6 +45,21 @@ export function isSupersededChatGeneration(
   return callbackGeneration !== activeGeneration;
 }
 
+/**
+ * Callbacks from a mounted chat session stay live while the session is active
+ * and still targeting the same vault/user/thread. Strict Mode effect replay
+ * must restore `sessionActive` on setup; generation is not bumped on cleanup.
+ */
+export function shouldApplyMountedChatCallback(options: {
+  sessionActive: boolean;
+  active: Pick<AgentChatRoutingTarget, "userId" | "vaultCacheKey" | "threadId">;
+  mounted: Pick<AgentChatRoutingTarget, "userId" | "vaultCacheKey" | "threadId">;
+}): boolean {
+  return (
+    options.sessionActive && routingTargetsMatch(options.active, options.mounted)
+  );
+}
+
 export function routingTargetsMatch(
   left: Pick<AgentChatRoutingTarget, "userId" | "vaultCacheKey" | "threadId">,
   right: Pick<AgentChatRoutingTarget, "userId" | "vaultCacheKey" | "threadId">,
