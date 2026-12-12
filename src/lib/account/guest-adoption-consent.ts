@@ -1,6 +1,6 @@
 /**
- * Explicit consent gate for adopting an encrypted local-guest vault into a
- * Clerk account. Encrypted adoption never proceeds silently.
+ * Explicit consent gate for adopting a local-guest vault into a Clerk account
+ * when either side requires encryption unlock. Never proceeds silently.
  */
 
 export type EncryptedGuestAdoptionDecision = "adopt_encrypted" | "skip";
@@ -8,12 +8,16 @@ export type EncryptedGuestAdoptionDecision = "adopt_encrypted" | "skip";
 export type PendingEncryptedGuestAdoption = {
   guestUserId: string;
   clerkUserId: string;
+  needsGuestPassphrase: boolean;
+  needsDestinationPassphrase: boolean;
 };
 
 let pending: PendingEncryptedGuestAdoption | null = null;
 let decision: EncryptedGuestAdoptionDecision | null = null;
-/** Passphrase supplied with adopt consent (never logged). */
+/** Guest vault passphrase supplied with adopt consent (never logged). */
 let adoptPassphrase: string | null = null;
+/** Destination vault passphrase when the Clerk account is already encrypted. */
+let adoptDestinationPassphrase: string | null = null;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -39,14 +43,24 @@ export function peekEncryptedGuestAdoptionPassphrase(): string | null {
   return adoptPassphrase;
 }
 
-/** Called when sign-in detects an encrypted guest vault that needs consent. */
+export function peekEncryptedGuestAdoptionDestinationPassphrase(): string | null {
+  return adoptDestinationPassphrase;
+}
+
+/** Called when sign-in detects a guest/destination pair that needs unlock consent. */
 export function beginEncryptedGuestAdoptionPrompt(input: {
   guestUserId: string;
   clerkUserId: string;
+  needsGuestPassphrase?: boolean;
+  needsDestinationPassphrase?: boolean;
 }): void {
+  const needsGuestPassphrase = input.needsGuestPassphrase ?? true;
+  const needsDestinationPassphrase = input.needsDestinationPassphrase ?? false;
   if (
     pending?.guestUserId === input.guestUserId &&
     pending?.clerkUserId === input.clerkUserId &&
+    pending.needsGuestPassphrase === needsGuestPassphrase &&
+    pending.needsDestinationPassphrase === needsDestinationPassphrase &&
     decision == null
   ) {
     return;
@@ -54,26 +68,35 @@ export function beginEncryptedGuestAdoptionPrompt(input: {
   pending = {
     guestUserId: input.guestUserId,
     clerkUserId: input.clerkUserId,
+    needsGuestPassphrase,
+    needsDestinationPassphrase,
   };
   decision = null;
   adoptPassphrase = null;
+  adoptDestinationPassphrase = null;
   emit();
 }
 
 export function resolveEncryptedGuestAdoptionConsent(input: {
   decision: EncryptedGuestAdoptionDecision;
   passphrase?: string;
+  destinationPassphrase?: string;
 }): void {
   if (!pending) {
     throw new Error("encrypted_guest_adoption_not_pending");
   }
   if (input.decision === "adopt_encrypted") {
-    if (!input.passphrase) {
+    if (pending.needsGuestPassphrase && !input.passphrase) {
       throw new Error("encrypted_guest_adoption_requires_passphrase");
     }
-    adoptPassphrase = input.passphrase;
+    if (pending.needsDestinationPassphrase && !input.destinationPassphrase) {
+      throw new Error("encrypted_guest_adoption_requires_destination_passphrase");
+    }
+    adoptPassphrase = input.passphrase ?? null;
+    adoptDestinationPassphrase = input.destinationPassphrase ?? null;
   } else {
     adoptPassphrase = null;
+    adoptDestinationPassphrase = null;
   }
   decision = input.decision;
   emit();
@@ -84,6 +107,7 @@ export function clearEncryptedGuestAdoptionGate(): void {
   pending = null;
   decision = null;
   adoptPassphrase = null;
+  adoptDestinationPassphrase = null;
   emit();
 }
 

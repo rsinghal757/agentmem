@@ -439,6 +439,22 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     return this.withMutationLock(() => this.deleteUnlocked(userId, filePath));
   }
 
+  async writeCreateOnly(
+    userId: string,
+    filePath: string,
+    content: string,
+  ): Promise<"created" | "already_exists"> {
+    return this.withMutationLock(async () => {
+      const normalizedPath = normalizeVaultPath(filePath);
+      const existing = this.getStoredAtPath(userId, normalizedPath);
+      if (existing && !existing.deleted) {
+        return "already_exists";
+      }
+      await this.writeUnlocked(userId, normalizedPath, content);
+      return "created";
+    });
+  }
+
   async writeWithExpectedRevision(
     userId: string,
     filePath: string,

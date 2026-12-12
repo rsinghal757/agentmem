@@ -668,6 +668,65 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     await this.searchIndex.remove(userId, normalizedPath);
   }
 
+  /**
+   * Atomic create-only: existence check + insert inside one readwrite transaction.
+   * Never overwrites a live note at the canonical path.
+   */
+  async writeCreateOnly(
+    userId: string,
+    filePath: string,
+    content: string,
+  ): Promise<"created" | "already_exists"> {
+    const db = await this.openDatabase();
+    const normalizedPath = normalizeVaultPath(filePath);
+    const now = Date.now();
+
+    const tx = db.transaction([...VAULT_CORE_MUTATION_STORES], "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const noteHeads = tx.objectStore(VAULT_IDB_NOTE_HEADS_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+    if (existing && !existing.deleted) {
+      await idbTransactionDone(tx);
+      return "already_exists";
+    }
+
+    const createRev = createNoteRevision({
+      noteId: "pending",
+      path: normalizedPath,
+      markdown: content,
+      operation: "create",
+      parentRevisionIds: [],
+    });
+    const head = buildHeadForCreate(userId, normalizedPath, createRev.revisionId, now);
+    const revision = createNoteRevision({
+      noteId: head.noteId,
+      path: normalizedPath,
+      markdown: content,
+      operation: "create",
+      parentRevisionIds: [],
+      revisionId: createRev.revisionId,
+    });
+    const record: VaultNoteRecord = {
+      key: vaultStorageKey(userId, normalizedPath),
+      userId,
+      path: normalizedPath,
+      content,
+      noteId: head.noteId,
+      currentRevisionId: revision.revisionId,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      deleted: false,
+    };
+    notes.put(record);
+    syncNoteHeadRow(noteHeads, record);
+    await this.putRevision(userId, revision, { notes, revisions });
+    await idbTransactionDone(tx);
+    await syncSearchAfterMutation(this.searchIndex, userId, normalizedPath, content, now);
+    return "created";
+  }
+
   async writeWithExpectedRevision(
     userId: string,
     filePath: string,

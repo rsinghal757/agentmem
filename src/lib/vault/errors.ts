@@ -48,6 +48,20 @@ export class VaultFileNotFoundError extends Error {
 }
 
 /**
+ * Thrown when a create-only write targets a path that already has a live note.
+ * Existing content is left untouched — never overwritten.
+ */
+export class VaultNoteAlreadyExistsError extends Error {
+  readonly code = "already_exists" as const;
+  readonly errorCode = "NOTE_ALREADY_EXISTS" as const;
+
+  constructor(public readonly path: string) {
+    super(`Note already exists at path "${path}"`);
+    this.name = "VaultNoteAlreadyExistsError";
+  }
+}
+
+/**
  * Thrown when a mutation's expectedRevisionId does not match the live head.
  * Divergent content is preserved (orphan branch and/or conflict sibling path)
  * before this error is raised — never silent data loss.

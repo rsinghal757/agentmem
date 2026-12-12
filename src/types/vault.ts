@@ -213,6 +213,15 @@ export interface RevisionCapableVaultStorage extends VaultStorage {
     expectedRevisionId: string | null,
   ): Promise<"written" | "conflict">;
   /**
+   * Atomic create-only write: existence check + insert inside one storage
+   * transaction / row lock. Never overwrites a live note at the path.
+   */
+  writeCreateOnly?(
+    userId: string,
+    path: string,
+    content: string,
+  ): Promise<"created" | "already_exists">;
+  /**
    * Atomic compare-and-swap delete against expectedRevisionId inside the
    * storage transaction / row lock.
    */

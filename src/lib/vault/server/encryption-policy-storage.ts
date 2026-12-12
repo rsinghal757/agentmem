@@ -141,6 +141,22 @@ export class EncryptionPolicyVaultStorage implements VaultStorage {
     );
   }
 
+  /** Atomic create-only — never overwrites an existing live note path. */
+  async writeCreateOnly(
+    userId: string,
+    filePath: string,
+    content: string,
+  ): Promise<"created" | "already_exists"> {
+    this.assertUser(userId);
+    await this.assertWriteAllowed(filePath, content);
+    await this.assertEnvelopeKeyMatchesLiveNote(filePath, content);
+    const inner = this.revisionInner();
+    if (typeof inner.writeCreateOnly !== "function") {
+      throw new Error("underlying_storage_no_create_only_write");
+    }
+    return inner.writeCreateOnly(userId, filePath, content);
+  }
+
   async delete(userId: string, filePath: string): Promise<void> {
     this.assertUser(userId);
     await this.inner.delete(userId, filePath);

@@ -30,9 +30,13 @@ import {
 import { HostedCasVaultStorage } from "./hosted-cas-vault-storage";
 import {
   VaultFileNotFoundError,
+  VaultNoteAlreadyExistsError,
   VaultRevisionConflictError,
 } from "@/lib/vault/errors";
-import { writeNoteWithExpectedRevision } from "@/lib/vault/expected-revision-mutation";
+import {
+  writeNoteCreateOnly,
+  writeNoteWithExpectedRevision,
+} from "@/lib/vault/expected-revision-mutation";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
 
@@ -49,6 +53,8 @@ export type VaultFileReadResponse = {
 export type VaultWriteOptions = {
   /** When set (including null for creates), reject stale concurrent writes. */
   expectedRevisionId?: string | null;
+  /** When true, refuse to overwrite an existing live note (atomic create-only). */
+  createOnly?: boolean;
 };
 export type VaultWriteResponse = {
   success: true;
@@ -176,6 +182,7 @@ export async function vaultClientWriteFile(
 ): Promise<VaultWriteResponse> {
   const normalizedPath = normalizeVaultPath(path);
   const expectedRevisionId = options?.expectedRevisionId;
+  const createOnly = options?.createOnly === true;
   if (mode === "hosted") {
     const session = getVaultKeySession();
     let outbound = content;
@@ -198,6 +205,7 @@ export async function vaultClientWriteFile(
       body: JSON.stringify({
         path: normalizedPath,
         content: outbound,
+        ...(createOnly ? { createOnly: true } : {}),
         ...(expectedRevisionId !== undefined
           ? { expectedRevisionId }
           : {}),
@@ -206,11 +214,18 @@ export async function vaultClientWriteFile(
     if (!response.ok) {
       const data = (await response.json().catch(() => ({}))) as {
         error?: string;
+        code?: string;
         expectedRevisionId?: string | null;
         actualRevisionId?: string | null;
         orphanRevisionId?: string;
         conflictPath?: string;
       };
+      if (
+        response.status === 409 &&
+        (data.code === "NOTE_ALREADY_EXISTS" || data.code === "already_exists")
+      ) {
+        throw new VaultNoteAlreadyExistsError(normalizedPath);
+      }
       if (response.status === 409) {
         throw new VaultRevisionConflictError(
           normalizedPath,
@@ -247,7 +262,9 @@ export async function vaultClientWriteFile(
   }
 
   const storage = getClientVaultStorage();
-  if (expectedRevisionId !== undefined) {
+  if (createOnly) {
+    await writeNoteCreateOnly(storage, userId, normalizedPath, content);
+  } else if (expectedRevisionId !== undefined) {
     await writeNoteWithExpectedRevision(
       storage,
       userId,

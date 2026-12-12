@@ -37,7 +37,14 @@ function relativeTime(value: string | null) {
 export function Desk() {
   const router = useRouter();
   const { notes, isLoading, refresh } = useRecentNotes(9);
-  const { create, isCreating, error: createError } = useCreateNote();
+  const {
+    create,
+    isCreating,
+    error: createError,
+    collision,
+    openExisting,
+    chooseAnotherName,
+  } = useCreateNote();
   const { readFile, writeFile } = useVaultClient();
   const [newNotePath, setNewNotePath] = useState("");
   const [isOpeningJournal, setIsOpeningJournal] = useState(false);
@@ -152,9 +159,49 @@ export function Desk() {
                 )}
               </Button>
             </div>
-            <span className="mt-1.5 text-[11px] leading-snug text-[var(--text-faint)]">
-              {createError || "Slashes make folders."}
-            </span>
+            {collision ? (
+              <div
+                className="mt-2 w-full space-y-1.5 rounded-md border border-border bg-[var(--surface-sunken)] p-2"
+                role="alertdialog"
+                aria-label="Note already exists"
+                data-testid="note-create-collision"
+              >
+                <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+                  A note already exists at{" "}
+                  <span className="font-mono text-[var(--text-strong)]">
+                    {collision.path}
+                  </span>
+                  .
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    data-testid="note-create-open-existing"
+                    onClick={() => {
+                      openExisting(collision.path);
+                      setNewNotePath("");
+                    }}
+                  >
+                    Open existing note
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="note-create-choose-another"
+                    onClick={() => chooseAnotherName()}
+                  >
+                    Choose another name
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <span className="mt-1.5 text-[11px] leading-snug text-[var(--text-faint)]">
+                {createError || "Slashes make folders."}
+              </span>
+            )}
           </form>
         </div>
 

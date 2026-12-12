@@ -1,11 +1,16 @@
 /**
- * Consent-based adoption of an encrypted local-guest vault into a Clerk user.
+ * Consent-based adoption of a local-guest vault into a Clerk user across all
+ * guest/destination encryption combinations:
  *
- * Flow (only after explicit consent):
- * 1. Decrypt guest notes under the guest key/scope
- * 2. Reseal under the destination identity
- * 3. Verify readability under the destination before committing the switch
- * 4. On any failure, roll back destination writes and leave the guest vault intact
+ * 1. plaintext → plaintext: copy without clobbering (caller uses plain adopt)
+ * 2. plaintext → encrypted: unlock destination; seal every imported note under dest AAD
+ * 3. encrypted → plaintext: unlock guest; seal existing dest plaintext BEFORE enabling
+ *    encryption on dest; decrypt guest notes and reseal under dest key/AAD
+ * 4. encrypted → encrypted: distinct source + destination passphrases; decrypt under
+ *    guest key, reseal under dest key/AAD
+ *
+ * Before finalizing, verifies raw IndexedDB (ciphertext envelope + dest AAD).
+ * On any failure: restore destination notes / key / encryption-on flag; leave guest intact.
  */
 
 import {
@@ -23,7 +28,10 @@ import {
   EncryptedVaultStorage,
   buildVaultCryptoAccess,
 } from "@/lib/crypto/encrypted-vault-storage";
-import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
+import {
+  decryptNoteContent,
+  isEncryptedNoteEnvelope,
+} from "@/lib/crypto/note-envelope";
 import {
   clearWrappedVaultKey,
   readVaultEncryptionEnabled,
@@ -33,7 +41,12 @@ import {
 } from "@/lib/crypto/vault-key-storage";
 import type { WrappedVaultKeyRecord } from "@/lib/crypto/vault-key";
 import { VaultKeySession } from "@/lib/crypto/vault-session";
-import { getUnderlyingVaultStorage } from "@/lib/crypto/note-migration";
+import {
+  encryptExistingPlaintextAtRest,
+  getUnderlyingVaultStorage,
+  readRawVaultBlob,
+  writeRawVaultBlob,
+} from "@/lib/crypto/note-migration";
 import type { VaultStorage } from "@/types/vault";
 import {
   isLocalGuestUserId,
@@ -43,8 +56,10 @@ import {
 export type EncryptedGuestAdoptionErrorCode =
   | "consent_required"
   | "guest_decrypt_failed"
+  | "destination_unlock_failed"
   | "reseal_failed"
   | "readability_verification_failed"
+  | "raw_storage_verification_failed"
   | "adopt_requires_local_guest_user"
   | "adopt_requires_clerk_user";
 
@@ -58,10 +73,33 @@ export class EncryptedGuestAdoptionError extends Error {
   }
 }
 
+export type GuestAdoptionEncryptionNeeds = {
+  guestEncrypted: boolean;
+  destinationEncrypted: boolean;
+  needsGuestPassphrase: boolean;
+  needsDestinationPassphrase: boolean;
+  /** True when unlock/consent is required (any encrypted side). */
+  requiresConsent: boolean;
+};
+
 function resolveBaseStorage(base?: StorageDriver | null): StorageDriver | null {
   if (base) return base;
   if (typeof globalThis.localStorage === "undefined") return null;
   return globalThis.localStorage as unknown as StorageDriver;
+}
+
+async function guestVaultHasEncryptedNotes(
+  underlying: VaultStorage,
+  guestUserId: string,
+): Promise<boolean> {
+  const paths = await underlying.list(guestUserId, "", true);
+  for (const path of paths) {
+    const raw = await underlying.read(guestUserId, path);
+    if (raw != null && isEncryptedNoteEnvelope(raw)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** True when the guest vault has a wrap and/or ciphertext that needs reseal. */
@@ -69,23 +107,46 @@ export async function localGuestVaultRequiresEncryptedAdoptionConsent(input: {
   guestUserId: string;
   storage: VaultStorage;
   baseStorage?: StorageDriver | null;
+  /** When set, also require consent if the destination account is already encrypted. */
+  clerkUserId?: string;
 }): Promise<boolean> {
+  const needs = await inspectGuestAdoptionEncryptionNeeds(input);
+  return needs.requiresConsent;
+}
+
+/** Inspect which passphrases/consent are required for guest → destination adoption. */
+export async function inspectGuestAdoptionEncryptionNeeds(input: {
+  guestUserId: string;
+  storage: VaultStorage;
+  baseStorage?: StorageDriver | null;
+  clerkUserId?: string;
+}): Promise<GuestAdoptionEncryptionNeeds> {
   if (!isLocalGuestUserId(input.guestUserId)) {
-    return false;
+    return {
+      guestEncrypted: false,
+      destinationEncrypted: false,
+      needsGuestPassphrase: false,
+      needsDestinationPassphrase: false,
+      requiresConsent: false,
+    };
   }
   const base = resolveBaseStorage(input.baseStorage);
-  if (accountHasLocalEncryptionBinding(input.guestUserId, base)) {
-    return true;
-  }
   const underlying = getUnderlyingVaultStorage(input.storage);
-  const paths = await underlying.list(input.guestUserId, "", true);
-  for (const path of paths) {
-    const raw = await underlying.read(input.guestUserId, path);
-    if (raw != null && isEncryptedNoteEnvelope(raw)) {
-      return true;
-    }
-  }
-  return false;
+  const guestEncrypted =
+    accountHasLocalEncryptionBinding(input.guestUserId, base) ||
+    (await guestVaultHasEncryptedNotes(underlying, input.guestUserId));
+  const destinationEncrypted =
+    input.clerkUserId != null &&
+    !isLocalGuestUserId(input.clerkUserId) &&
+    accountHasLocalEncryptionBinding(input.clerkUserId, base);
+
+  return {
+    guestEncrypted,
+    destinationEncrypted,
+    needsGuestPassphrase: guestEncrypted,
+    needsDestinationPassphrase: destinationEncrypted,
+    requiresConsent: guestEncrypted || destinationEncrypted,
+  };
 }
 
 function migrateNonVaultIsolatedKeys(input: {
@@ -117,7 +178,91 @@ function migrateNonVaultIsolatedKeys(input: {
 }
 
 /**
- * Adopt an encrypted guest vault only after explicit consent.
+ * Verify a migrated note is genuinely sealed under the destination identity in
+ * raw storage (ciphertext envelope + AAD), not merely readable via decrypt helpers.
+ */
+export async function verifyAdoptedNoteRawSealedUnderDestination(input: {
+  storage: VaultStorage;
+  clerkUserId: string;
+  guestUserId: string;
+  path: string;
+  plaintext: string;
+  destinationSession: VaultKeySession;
+}): Promise<void> {
+  const underlying = getUnderlyingVaultStorage(input.storage);
+  const raw = await readRawVaultBlob(underlying, input.clerkUserId, input.path);
+  if (raw == null) {
+    throw new EncryptedGuestAdoptionError(
+      "raw_storage_verification_failed",
+      "destination_raw_missing",
+    );
+  }
+  if (!isEncryptedNoteEnvelope(raw)) {
+    throw new EncryptedGuestAdoptionError(
+      "raw_storage_verification_failed",
+      "destination_raw_not_encrypted",
+    );
+  }
+  if (raw.includes(input.plaintext)) {
+    throw new EncryptedGuestAdoptionError(
+      "raw_storage_verification_failed",
+      "destination_raw_plaintext_leak",
+    );
+  }
+
+  const unlocked = input.destinationSession.getUnlocked();
+  if (!unlocked) {
+    throw new EncryptedGuestAdoptionError(
+      "raw_storage_verification_failed",
+      "destination_locked_during_verify",
+    );
+  }
+
+  // Decrypt under destination userId AAD must succeed.
+  let underDest: string;
+  try {
+    underDest = await decryptNoteContent({
+      vaultKey: unlocked.vaultKey,
+      userId: input.clerkUserId,
+      path: input.path,
+      envelope: raw,
+    });
+  } catch (error) {
+    throw new EncryptedGuestAdoptionError(
+      "raw_storage_verification_failed",
+      error instanceof Error ? error.message : "destination_aad_decrypt_failed",
+    );
+  }
+  if (underDest !== input.plaintext) {
+    throw new EncryptedGuestAdoptionError(
+      "raw_storage_verification_failed",
+      "destination_plaintext_mismatch",
+    );
+  }
+
+  // Decrypt under guest userId AAD must fail — proves reseal bound to destination.
+  let guestAadSucceeded = false;
+  try {
+    await decryptNoteContent({
+      vaultKey: unlocked.vaultKey,
+      userId: input.guestUserId,
+      path: input.path,
+      envelope: raw,
+    });
+    guestAadSucceeded = true;
+  } catch {
+    guestAadSucceeded = false;
+  }
+  if (guestAadSucceeded) {
+    throw new EncryptedGuestAdoptionError(
+      "raw_storage_verification_failed",
+      "destination_still_bound_to_guest_aad",
+    );
+  }
+}
+
+/**
+ * Adopt a guest vault that requires encryption handling (cases 2–4).
  * Does not bind account scope or clear the guest pointer — caller commits the
  * switch only after this resolves successfully.
  */
@@ -126,7 +271,15 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
   clerkUserId: string;
   /** Must be the literal consent token — silent / missing consent throws. */
   consent: "adopt_encrypted";
-  guestPassphrase: string;
+  /** Required when the guest vault is encrypted. */
+  guestPassphrase?: string;
+  /**
+   * Required when the destination account is already encrypted.
+   * May differ from the guest passphrase (case 4).
+   * When destination is plaintext and guest is encrypted, defaults to guestPassphrase
+   * for installing/unlocking the copied wrap.
+   */
+  destinationPassphrase?: string;
   storage: VaultStorage;
   baseStorage?: StorageDriver | null;
 }): Promise<AdoptLocalGuestVaultResult> {
@@ -167,46 +320,50 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
   }
 
   const underlying = getUnderlyingVaultStorage(input.storage);
+  const needs = await inspectGuestAdoptionEncryptionNeeds({
+    guestUserId: input.guestUserId,
+    clerkUserId: input.clerkUserId,
+    storage: underlying,
+    baseStorage: base,
+  });
+
+  if (!needs.requiresConsent) {
+    throw new EncryptedGuestAdoptionError(
+      "consent_required",
+      "encrypted_adoption_not_required_use_plaintext_path",
+    );
+  }
+
+  const guestPassphrase = input.guestPassphrase?.trim() ?? "";
+  const destinationPassphrase =
+    input.destinationPassphrase?.trim() ||
+    (needs.destinationEncrypted ? "" : guestPassphrase);
+
+  if (needs.needsGuestPassphrase && !guestPassphrase) {
+    throw new EncryptedGuestAdoptionError(
+      "guest_decrypt_failed",
+      "guest_passphrase_required",
+    );
+  }
+  if (needs.needsDestinationPassphrase && !destinationPassphrase) {
+    throw new EncryptedGuestAdoptionError(
+      "destination_unlock_failed",
+      "destination_passphrase_required",
+    );
+  }
+
   const guestSession = new VaultKeySession(guestDriver);
-  try {
-    await guestSession.unlock(input.guestPassphrase);
-  } catch (error) {
-    throw new EncryptedGuestAdoptionError(
-      "guest_decrypt_failed",
-      error instanceof Error ? error.message : "guest_unlock_failed",
-    );
-  }
+  const clerkSession = new VaultKeySession(clerkDriver);
 
-  const guestWrap = readWrappedVaultKey(guestDriver);
-  if (!guestWrap) {
-    guestSession.lock();
-    throw new EncryptedGuestAdoptionError(
-      "guest_decrypt_failed",
-      "guest_wrap_missing",
-    );
-  }
-
-  // Snapshot destination encryption state so rollback can fully unpollute the
-  // Clerk account if reseal / verification fails mid-adoption.
+  // Snapshot destination encryption + any pre-existing plaintext we may seal.
   const priorDestinationWrap = readWrappedVaultKey(clerkDriver);
   const priorDestinationEncryptionEnabled = readVaultEncryptionEnabled(clerkDriver);
   let installedDestinationWrap = false;
   let enabledDestinationEncryption = false;
 
-  // Install destination wrap (same material) when the Clerk slot is empty so
-  // resealed envelopes can unlock under the destination identity.
-  if (priorDestinationWrap == null) {
-    writeWrappedVaultKey(clerkDriver, guestWrap);
-    writeVaultEncryptionEnabled(clerkDriver, true);
-    installedDestinationWrap = true;
-    enabledDestinationEncryption = true;
-  } else if (!priorDestinationEncryptionEnabled) {
-    writeVaultEncryptionEnabled(clerkDriver, true);
-    enabledDestinationEncryption = true;
-  }
-
-  const clerkSession = new VaultKeySession(clerkDriver);
   const writtenPaths: string[] = [];
+  /** Paths whose raw content we mutated in-place (case 3 seal-before-enable). */
+  const sealedExistingSnapshots = new Map<string, string>();
   let notesImported = 0;
   let notesSkipped = 0;
   let notesConflicted = 0;
@@ -219,6 +376,13 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
         // Best-effort note rollback.
       }
     }
+    for (const [path, priorRaw] of sealedExistingSnapshots) {
+      try {
+        await writeRawVaultBlob(underlying, input.clerkUserId, path, priorRaw);
+      } catch {
+        // Best-effort restore of previously-plaintext destination notes.
+      }
+    }
     restoreDestinationEncryptionBinding({
       driver: clerkDriver,
       priorWrap: priorDestinationWrap,
@@ -229,31 +393,131 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
   };
 
   try {
-    try {
-      await clerkSession.unlock(input.guestPassphrase);
-    } catch (error) {
-      throw new EncryptedGuestAdoptionError(
-        "reseal_failed",
-        error instanceof Error ? error.message : "destination_unlock_failed",
-      );
+    // --- Unlock / prepare guest side ---
+    if (needs.guestEncrypted) {
+      try {
+        await guestSession.unlock(guestPassphrase);
+      } catch (error) {
+        throw new EncryptedGuestAdoptionError(
+          "guest_decrypt_failed",
+          error instanceof Error ? error.message : "guest_unlock_failed",
+        );
+      }
+      if (!readWrappedVaultKey(guestDriver)) {
+        throw new EncryptedGuestAdoptionError(
+          "guest_decrypt_failed",
+          "guest_wrap_missing",
+        );
+      }
     }
 
-    const guestStorage = new EncryptedVaultStorage(
-      underlying,
-      buildVaultCryptoAccess(guestSession),
-    );
+    // --- Prepare destination encryption binding ---
+    if (needs.destinationEncrypted) {
+      // Case 2 / 4: destination already encrypted — unlock with dest passphrase.
+      try {
+        await clerkSession.unlock(destinationPassphrase);
+      } catch (error) {
+        throw new EncryptedGuestAdoptionError(
+          "destination_unlock_failed",
+          error instanceof Error ? error.message : "destination_unlock_failed",
+        );
+      }
+    } else if (needs.guestEncrypted) {
+      // Case 3: encrypted guest → plaintext destination.
+      // Install guest wrap material so we can seal under dest identity, but do
+      // NOT flip encryption-on until existing destination plaintext is sealed.
+      const guestWrap = readWrappedVaultKey(guestDriver);
+      if (!guestWrap) {
+        throw new EncryptedGuestAdoptionError(
+          "guest_decrypt_failed",
+          "guest_wrap_missing",
+        );
+      }
+      if (priorDestinationWrap == null) {
+        writeWrappedVaultKey(clerkDriver, guestWrap);
+        installedDestinationWrap = true;
+      }
+      try {
+        await clerkSession.unlock(destinationPassphrase || guestPassphrase);
+      } catch (error) {
+        throw new EncryptedGuestAdoptionError(
+          "destination_unlock_failed",
+          error instanceof Error ? error.message : "destination_unlock_failed",
+        );
+      }
+
+      // Snapshot + seal every existing destination plaintext note BEFORE enabling
+      // encryption-on on the destination account.
+      const destPaths = await underlying.list(input.clerkUserId, "", true);
+      for (const path of destPaths) {
+        const raw = await readRawVaultBlob(underlying, input.clerkUserId, path);
+        if (raw == null || isEncryptedNoteEnvelope(raw)) continue;
+        sealedExistingSnapshots.set(path, raw);
+      }
+      const unlocked = clerkSession.requireUnlocked();
+      const sealProgress = await encryptExistingPlaintextAtRest({
+        storage: underlying,
+        userId: input.clerkUserId,
+        session: unlocked,
+      });
+      if (sealProgress.errors > 0) {
+        throw new EncryptedGuestAdoptionError(
+          "reseal_failed",
+          "destination_existing_plaintext_seal_failed",
+        );
+      }
+      // Verify every previously-plaintext destination note is now sealed under dest AAD.
+      for (const [path, priorPlain] of sealedExistingSnapshots) {
+        await verifyAdoptedNoteRawSealedUnderDestination({
+          storage: underlying,
+          clerkUserId: input.clerkUserId,
+          guestUserId: input.guestUserId,
+          path,
+          plaintext: priorPlain,
+          destinationSession: clerkSession,
+        });
+      }
+
+      if (!priorDestinationEncryptionEnabled) {
+        writeVaultEncryptionEnabled(clerkDriver, true);
+        enabledDestinationEncryption = true;
+      }
+    }
+
+    const guestStorage = needs.guestEncrypted
+      ? new EncryptedVaultStorage(underlying, buildVaultCryptoAccess(guestSession))
+      : underlying;
     const clerkStorage = new EncryptedVaultStorage(
       underlying,
       buildVaultCryptoAccess(clerkSession),
     );
 
-    const paths = await underlying.list(input.guestUserId, "", true);
+    // Destination encryption must be on for EncryptedVaultStorage writes.
+    if (!clerkSession.isEncryptionEnabled()) {
+      writeVaultEncryptionEnabled(clerkDriver, true);
+      enabledDestinationEncryption = true;
+    }
+
     await clerkStorage.prepareEncryptionAtRest(input.clerkUserId);
+
+    const paths = await underlying.list(input.guestUserId, "", true);
     for (const path of paths) {
       let plaintext: string | null;
       try {
-        plaintext = await guestStorage.read(input.guestUserId, path);
+        if (needs.guestEncrypted) {
+          plaintext = await guestStorage.read(input.guestUserId, path);
+        } else {
+          const raw = await underlying.read(input.guestUserId, path);
+          if (raw != null && isEncryptedNoteEnvelope(raw)) {
+            throw new EncryptedGuestAdoptionError(
+              "guest_decrypt_failed",
+              "guest_ciphertext_without_binding",
+            );
+          }
+          plaintext = raw;
+        }
       } catch (error) {
+        if (error instanceof EncryptedGuestAdoptionError) throw error;
         throw new EncryptedGuestAdoptionError(
           "guest_decrypt_failed",
           error instanceof Error ? error.message : "guest_note_decrypt_failed",
@@ -290,6 +554,7 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
       }
       writtenPaths.push(path);
 
+      // Decrypted readability check.
       let verified: string | null;
       try {
         verified = await clerkStorage.read(input.clerkUserId, path);
@@ -305,6 +570,16 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
           "destination_plaintext_mismatch",
         );
       }
+
+      // Raw IDB / underlying storage verification before finalizing this note.
+      await verifyAdoptedNoteRawSealedUnderDestination({
+        storage: underlying,
+        clerkUserId: input.clerkUserId,
+        guestUserId: input.guestUserId,
+        path,
+        plaintext,
+        destinationSession: clerkSession,
+      });
       notesImported += 1;
     }
 
@@ -313,7 +588,6 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
       clerkUserId: input.clerkUserId,
       base,
     });
-    // Destination wrap was installed above when empty.
     if (
       readWrappedVaultKey(clerkDriver) != null &&
       !keysMigrated.includes("0xmem.vault.wrapped-key")
@@ -328,8 +602,6 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
       keysMigrated,
     };
   } catch (error) {
-    // Abort cleanly: remove partial destination writes and restore the
-    // destination account's prior encryption key / encryption-on flag.
     await rollbackDestination();
     throw error;
   } finally {
