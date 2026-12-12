@@ -23,7 +23,7 @@ async function main() {
     `Rolling back additive dev migrations (${DEV_ADDITIVE_MIGRATION_TAGS.length} tags)…`,
   );
   const { rolledBack, removedCounts } = await rollbackAdditiveDevMigrations(db, {
-    requireJournalRemoval: false,
+    requireJournalRemoval: true,
   });
   for (const tag of rolledBack) {
     console.log(`  - ${tag} (journal rows removed: ${removedCounts[tag] ?? 0})`);

@@ -21,6 +21,7 @@ Naive feature-hash (“hash-vector”) bag-of-words embeddings cannot retrieve c
   - `hash-vector` — legacy FNV feature-hash bag-of-words; **isSemantic: false** (never claimed as neural).
   - `remote-openai-compatible` — pluggable `/v1/embeddings` with **explicit consent** (fail closed); never silent.
 - **Query expansion** via offline synonym lexicon (feeds BM25 in hybrid).
+- **Remote embeddings (optional):** when `embeddingBackend=remote-openai-compatible` with explicit consent and a public https endpoint, query-time remote vectors are blended via RRF; offline / failure falls back to local BM25 + local-dense. In-browser neural/WebGPU/WASM weights remain deferred.
 - **Backfill**: `rebuildVaultSearchIndex` when index empty / version mismatch.
 - **Settings** (browser): `agentmem:vault-retrieval-settings` toggles embeddings (default-off), backend, remote consent.
 

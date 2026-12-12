@@ -2,6 +2,7 @@ import type {
   AgentFolderPermissionLevel,
   AgentFolderPermissionRule,
 } from "@/types/agent-permissions";
+import { canonicalizeVaultRelativePath } from "@/lib/vault/paths";
 import { canonicalFolderPrefix } from "./path-scope";
 
 const LEVEL_RANK: Record<AgentFolderPermissionLevel, number> = {
@@ -19,7 +20,7 @@ export function moreRestrictiveFolderPermissionLevel(
 }
 
 export function normalizeFolderPermissionPath(path: string): string {
-  return path.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  return canonicalizeVaultRelativePath(path).replace(/\/+$/, "");
 }
 
 /**
@@ -35,7 +36,7 @@ export function resolveFolderPermissionLevel(
     return null;
   }
 
-  const normalized = path.trim().replace(/^\/+/, "");
+  const normalized = canonicalizeVaultRelativePath(path);
   let best: { level: AgentFolderPermissionLevel; specificity: number } | null =
     null;
 

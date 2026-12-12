@@ -1,8 +1,12 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 3 verification cleanup (2026-12-12)
+
+- Branch `cursor/wave3-verification-cleanup-a3be` targeting `dev`: P1 hosted CAS through `EncryptionPolicyVaultStorage`, BYOK SSRF (`validatePublicHttpsUrl`), shared path canonicalizer (folder-deny backslash/`..` bypass), acceptance production guards + `acceptance:` ids, tightened 15-step E2E + process-group teardown, roadmap honesty (no `/opt/cursor/artifacts` claims; stubs documented), remote embeddings wired into hybrid search with local fallback, Keyless listener cleanup, BYOK wrap AAD bound to `userId`, `db:rollback:dev` `requireJournalRemoval: true`.
+
 ## Wave 3 Final Acceptance & Roadmap (2026-12-12)
 
-- Branch `cursor/wave3-acceptance-roadmap-096d` targeting `dev`: repeatable 15-step two-profile multi-relay Playwright E2E (`e2e/`, `bun run test:e2e:acceptance`), acceptance identity/inference stubs, keyless local-guest hardening, sync force-full + stale sync-status fixes, roadmap honesty docs (`docs/roadmap/17-wave3-acceptance-and-roadmap.md`, updated `09`/`10`). Full clean validation + **15/15** E2E pass logged under `/opt/cursor/artifacts/mvp-15-step-acceptance.log.md`. CI follow-up: `NostrIdentitySettings` remount test now waits for the async local-key connect instead of asserting after one flush. Outstanding: `main` cut, production deploy, live Clerk/Stripe/public-relay smoke.
+- Branch `cursor/wave3-acceptance-roadmap-096d` targeting `dev`: repeatable 15-step two-profile multi-relay Playwright E2E (`e2e/`, `bun run test:e2e:acceptance`), acceptance identity/inference stubs, keyless local-guest hardening, sync force-full + stale sync-status fixes, roadmap honesty docs (`docs/roadmap/17-wave3-acceptance-and-roadmap.md`, updated `09`/`10`). Outstanding: `main` cut, production deploy, live Clerk/Stripe/public-relay smoke.
 
 ## Wave 3 / P2-4 Folder-level agent permissions & note exclusions (2026-12-12)
 

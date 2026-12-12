@@ -27,6 +27,7 @@ import {
   parseInferenceModeHeader,
   redactByokSecretsFromValue,
 } from "@/lib/inference/credentials/headers";
+import { validatePublicHttpsUrl } from "@/lib/inference/credentials/validate-base-url";
 
 export async function POST(request: Request) {
   const {
@@ -68,6 +69,21 @@ export async function POST(request: Request) {
 
   const localVaultMode = routing.vaultMode === "local";
   const byokCredentials = parseByokPassThroughHeaders(request.headers);
+  if (byokCredentials?.baseUrl) {
+    const baseUrlCheck = validatePublicHttpsUrl(byokCredentials.baseUrl);
+    if (!baseUrlCheck.ok) {
+      return withAgentMaxStepsHeaders(
+        NextResponse.json(
+          {
+            error: "INVALID_BYOK_BASE_URL",
+            message: baseUrlCheck.error,
+            ...agentMaxStepsResponseFields(),
+          },
+          { status: 400 },
+        ),
+      );
+    }
+  }
   const headerMode = parseInferenceModeHeader(request.headers);
   const inferenceMode =
     headerMode === "byok" || byokCredentials != null ? "byok" : "hosted";

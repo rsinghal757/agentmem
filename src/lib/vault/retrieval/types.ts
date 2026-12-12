@@ -39,6 +39,12 @@ export interface VaultSearchOptions {
   embeddingsEnabled?: boolean;
   /** Epoch ms for recency scoring; defaults to Date.now(). */
   now?: number;
+  /**
+   * Optional remote embedding runtime (BYOK / OpenAI-compatible endpoint).
+   * When present and consented, query-time remote vectors are blended with local
+   * hybrid ranking; failures fall back to local-only.
+   */
+  remoteEmbeddingRuntime?: import("./remote-query-embeddings").RemoteEmbeddingRuntimeOptions | null;
 }
 
 export type VaultSearchIndexWriteOutcome = "written" | "skipped";

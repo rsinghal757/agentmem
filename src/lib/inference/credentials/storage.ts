@@ -8,6 +8,7 @@ import {
   unwrapByokApiKeyFromStorage,
   wrapByokApiKeyForStorage,
 } from "./crypto";
+import { validatePublicHttpsUrl } from "./validate-base-url";
 
 export const BYOK_CREDENTIALS_STORAGE_KEY = "0xmem.inference.byok.v1";
 
@@ -32,6 +33,8 @@ export type ByokCredentialRecordV1 = {
 
 export type ReadByokOptions = {
   vaultKey?: Uint8Array | null;
+  /** Account scope bound into AES-GCM AAD. Required for wrap/unwrap. */
+  userId?: string | null;
 };
 
 function driverTag(driver: ByokStorageDriver): object {
@@ -83,6 +86,12 @@ export function validateByokConfig(
   ) {
     return { ok: false, error: "base_url_required" };
   }
+  if (config.baseUrl?.trim()) {
+    const url = validatePublicHttpsUrl(config.baseUrl.trim());
+    if (!url.ok) {
+      return { ok: false, error: "base_url_invalid" };
+    }
+  }
   return { ok: true };
 }
 
@@ -121,10 +130,13 @@ export async function readByokApiKey(
 ): Promise<string | null> {
   const record = readByokCredentialRecord(driver);
   if (!record) return null;
+  const userId = options?.userId?.trim();
+  if (!userId) return null;
   try {
     return await unwrapByokApiKeyFromStorage({
       driverTag: driverTag(driver),
       providerId: record.providerId,
+      userId,
       ivB64: record.ivB64,
       ctB64: record.ctB64,
       mode: record.wrapMode,
@@ -166,10 +178,16 @@ export async function saveByokCredentials(
     throw new Error(`byok_config_${configCheck.error}`);
   }
 
+  const userId = options?.userId?.trim();
+  if (!userId) {
+    throw new Error("byok_wrap_requires_user_id");
+  }
+
   const wrapped = await wrapByokApiKeyForStorage({
     driverTag: driverTag(driver),
     apiKey: input.apiKey.trim(),
     providerId: input.providerId,
+    userId,
     vaultKey: options?.vaultKey,
   });
 

@@ -9,8 +9,12 @@ import {
 const DEVICE_KEY_IDB = "0xmem.inference.byok-device-aes";
 const deviceKeyByTestDriver = new WeakMap<object, CryptoKey>();
 
-function byokWrapAad(providerId: string): Uint8Array {
-  return new TextEncoder().encode(`byok-inference\0${providerId}`);
+function byokWrapAad(providerId: string, userId: string): Uint8Array {
+  // Bind ciphertext to both provider and account scope so a wrapped key
+  // cannot be replayed across users/accounts.
+  return new TextEncoder().encode(
+    `byok-inference\0${userId}\0${providerId}`,
+  );
 }
 
 async function openDeviceKeyIdb(): Promise<IDBDatabase | null> {
@@ -103,10 +107,14 @@ export async function wrapByokApiKeyForStorage(params: {
   driverTag: object;
   apiKey: string;
   providerId: string;
+  userId: string;
   vaultKey?: Uint8Array | null;
 }): Promise<{ ivB64: string; ctB64: string; mode: "vault" | "device" }> {
+  if (!params.userId?.trim()) {
+    throw new Error("byok_wrap_requires_user_id");
+  }
   const iv = newAesGcmIv();
-  const aad = byokWrapAad(params.providerId);
+  const aad = byokWrapAad(params.providerId, params.userId.trim());
   const plain = new TextEncoder().encode(params.apiKey);
   if (params.vaultKey && params.vaultKey.length === 32) {
     const key = await importRawAesGcmKey(params.vaultKey);
@@ -121,14 +129,18 @@ export async function wrapByokApiKeyForStorage(params: {
 export async function unwrapByokApiKeyFromStorage(params: {
   driverTag: object;
   providerId: string;
+  userId: string;
   ivB64: string;
   ctB64: string;
   mode: "vault" | "device";
   vaultKey?: Uint8Array | null;
 }): Promise<string> {
+  if (!params.userId?.trim()) {
+    throw new Error("byok_unwrap_requires_user_id");
+  }
   const iv = base64ToBytes(params.ivB64);
   const ct = base64ToBytes(params.ctB64);
-  const aad = byokWrapAad(params.providerId);
+  const aad = byokWrapAad(params.providerId, params.userId.trim());
   const key =
     params.mode === "vault"
       ? await importRawAesGcmKey(params.vaultKey!)

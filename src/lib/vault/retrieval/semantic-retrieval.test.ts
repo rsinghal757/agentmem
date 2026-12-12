@@ -238,4 +238,85 @@ describe("Wave 3 P2-5 meaningful semantic retrieval", () => {
       RemoteEmbeddingConsentError,
     );
   });
+
+  test("vaultSearch invokes remote embeddings when configured and falls back when unavailable", async () => {
+    const storage = new InMemoryVaultStorage();
+    const userId = "remote-embed-user";
+    await storage.write(
+      userId,
+      "related.md",
+      "---\ntitle: Related\ntags: []\ntype: fleeting\ncreated: 2026-01-01\nupdated: 2026-01-01\n---\n\nbuy a vehicle\n",
+    );
+    await storage.write(
+      userId,
+      "unrelated.md",
+      "---\ntitle: Unrelated\ntags: []\ntype: fleeting\ncreated: 2026-01-01\nupdated: 2026-01-01\n---\n\norange juice recipe\n",
+    );
+
+    let embedCalls = 0;
+    const fakeProvider = {
+      meta: {
+        backend: "remote-openai-compatible" as const,
+        model: "fake",
+        dimensions: 2,
+        isSemantic: true,
+        isNeuralEmbedding: true,
+        requiresNetwork: true,
+        privacy: "remote-with-consent" as const,
+      },
+      async embed(text: string) {
+        embedCalls += 1;
+        const lower = text.toLowerCase();
+        if (lower.includes("purchase") || lower.includes("vehicle") || lower.includes("buy")) {
+          return [1, 0];
+        }
+        if (lower.includes("orange") || lower.includes("juice")) {
+          return [0, 1];
+        }
+        return [0.9, 0.1];
+      },
+    };
+
+    const results = await vaultSearch(userId, "purchase vehicle", "hybrid", 5, storage, {
+      embeddingsEnabled: true,
+      remoteEmbeddingRuntime: {
+        settings: {
+          localEmbeddingsEnabled: true,
+          defaultMode: "hybrid",
+          embeddingBackend: "remote-openai-compatible",
+          remoteEmbeddings: {
+            endpoint: "https://api.openai.com/v1/embeddings",
+            consentGrantedAt: new Date().toISOString(),
+          },
+        },
+        provider: fakeProvider,
+      },
+    });
+
+    expect(embedCalls).toBeGreaterThan(0);
+    expect(results[0]?.path).toBe("related.md");
+
+    const fallback = await vaultSearch(userId, "purchase vehicle", "hybrid", 5, storage, {
+      embeddingsEnabled: true,
+      remoteEmbeddingRuntime: {
+        settings: {
+          localEmbeddingsEnabled: true,
+          defaultMode: "hybrid",
+          embeddingBackend: "remote-openai-compatible",
+          remoteEmbeddings: {
+            endpoint: "https://api.openai.com/v1/embeddings",
+            consentGrantedAt: new Date().toISOString(),
+          },
+        },
+        provider: {
+          ...fakeProvider,
+          async embed() {
+            throw new Error("offline");
+          },
+        },
+      },
+    });
+    // Graceful fallback — still returns local hybrid results without throwing.
+    expect(fallback.length).toBeGreaterThan(0);
+  });
 });

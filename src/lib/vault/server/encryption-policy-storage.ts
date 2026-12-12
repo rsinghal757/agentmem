@@ -81,12 +81,57 @@ export class EncryptionPolicyVaultStorage implements VaultStorage {
   async write(userId: string, filePath: string, content: string): Promise<void> {
     this.assertUser(userId);
     await this.assertWriteAllowed(filePath, content);
+    await this.assertEnvelopeKeyMatchesLiveNote(filePath, content);
     await this.inner.write(userId, filePath, content);
+  }
+
+  /**
+   * Atomic CAS write — delegates to the underlying storage after encryption
+   * policy checks so hosted PUT / agent paths do not fall back to non-atomic
+   * read-then-write.
+   */
+  async writeWithExpectedRevision(
+    userId: string,
+    filePath: string,
+    content: string,
+    expectedRevisionId: string | null,
+  ): Promise<"written" | "conflict"> {
+    this.assertUser(userId);
+    await this.assertWriteAllowed(filePath, content);
+    await this.assertEnvelopeKeyMatchesLiveNote(filePath, content);
+    const inner = this.revisionInner();
+    if (typeof inner.writeWithExpectedRevision !== "function") {
+      throw new Error("underlying_storage_no_expected_revision_write");
+    }
+    return inner.writeWithExpectedRevision(
+      userId,
+      filePath,
+      content,
+      expectedRevisionId,
+    );
   }
 
   async delete(userId: string, filePath: string): Promise<void> {
     this.assertUser(userId);
     await this.inner.delete(userId, filePath);
+  }
+
+  /** Atomic CAS delete — delegates to the underlying storage. */
+  async deleteWithExpectedRevision(
+    userId: string,
+    filePath: string,
+    expectedRevisionId: string | null,
+  ): Promise<"deleted" | "conflict"> {
+    this.assertUser(userId);
+    const inner = this.revisionInner();
+    if (typeof inner.deleteWithExpectedRevision !== "function") {
+      throw new Error("underlying_storage_no_expected_revision_delete");
+    }
+    return inner.deleteWithExpectedRevision(
+      userId,
+      filePath,
+      expectedRevisionId,
+    );
   }
 
   async list(userId: string, directory: string, recursive: boolean): Promise<string[]> {

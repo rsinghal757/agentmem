@@ -7,6 +7,16 @@ import type {
   ByokProviderKind,
 } from "@/types/inference-credentials";
 import { CHUTES_API_BASE } from "@/lib/inference/chutes-models";
+import { validatePublicHttpsUrl } from "./validate-base-url";
+
+export class InvalidByokBaseUrlError extends Error {
+  readonly code = "INVALID_BYOK_BASE_URL";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidByokBaseUrlError";
+  }
+}
 
 export function resolveByokProviderId(input: {
   providerKind: ByokProviderKind;
@@ -16,6 +26,25 @@ export function resolveByokProviderId(input: {
     return input.providerId;
   }
   return input.providerKind;
+}
+
+/** Resolve and SSRF-validate an optional BYOK base URL (defaults allowed as-is). */
+export function resolveValidatedByokBaseUrl(
+  raw: string | null | undefined,
+  fallback?: string,
+): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return fallback;
+  }
+  const validated = validatePublicHttpsUrl(trimmed);
+  if (!validated.ok) {
+    throw new InvalidByokBaseUrlError(validated.error);
+  }
+  // Prefer the caller’s trimmed form (path-preserving) once host/scheme pass.
+  return trimmed.replace(/\/$/, "") === validated.href.replace(/\/$/, "")
+    ? trimmed
+    : trimmed;
 }
 
 /** Build an AI SDK language model from user-supplied BYOK credentials. */
@@ -37,34 +66,36 @@ export function createLanguageModelFromByok(
       return client(modelId);
     }
     case "chutes": {
+      const baseURL = resolveValidatedByokBaseUrl(
+        credentials.baseUrl,
+        CHUTES_API_BASE,
+      );
       const client = createOpenAI({
-        baseURL: credentials.baseUrl?.trim() || CHUTES_API_BASE,
+        baseURL,
         apiKey,
         name: "chutes-byok",
       });
       return client.chat(modelId);
     }
     case "openai": {
+      const baseURL = resolveValidatedByokBaseUrl(credentials.baseUrl);
       const client = createOpenAI({
         apiKey,
-        ...(credentials.baseUrl?.trim()
-          ? { baseURL: credentials.baseUrl.trim() }
-          : {}),
+        ...(baseURL ? { baseURL } : {}),
         name: "openai-byok",
       });
       return client.chat(modelId);
     }
     case "anthropic": {
+      const baseURL = resolveValidatedByokBaseUrl(credentials.baseUrl);
       const client = createAnthropic({
         apiKey,
-        ...(credentials.baseUrl?.trim()
-          ? { baseURL: credentials.baseUrl.trim() }
-          : {}),
+        ...(baseURL ? { baseURL } : {}),
       });
       return client(modelId);
     }
     case "openai-compatible": {
-      const baseURL = credentials.baseUrl?.trim();
+      const baseURL = resolveValidatedByokBaseUrl(credentials.baseUrl);
       if (!baseURL) {
         throw new Error("openai-compatible BYOK requires a base URL");
       }
@@ -112,10 +143,21 @@ export async function probeByokCredentials(
         return { ok: true };
       }
       case "chutes": {
-        const base = (credentials.baseUrl?.trim() || CHUTES_API_BASE).replace(
-          /\/$/,
-          "",
-        );
+        let base: string;
+        try {
+          base = (
+            resolveValidatedByokBaseUrl(credentials.baseUrl, CHUTES_API_BASE) ??
+            CHUTES_API_BASE
+          ).replace(/\/$/, "");
+        } catch (error) {
+          return {
+            ok: false,
+            error:
+              error instanceof InvalidByokBaseUrlError
+                ? error.message
+                : "Invalid base URL.",
+          };
+        }
         const res = await fetchImpl(`${base}/models`, {
           headers: { Authorization: `Bearer ${credentials.apiKey.trim()}` },
         });
@@ -129,9 +171,23 @@ export async function probeByokCredentials(
         return { ok: true };
       }
       case "openai": {
-        const base =
-          credentials.baseUrl?.trim().replace(/\/$/, "") ||
-          "https://api.openai.com/v1";
+        let base: string;
+        try {
+          base = (
+            resolveValidatedByokBaseUrl(
+              credentials.baseUrl,
+              "https://api.openai.com/v1",
+            ) ?? "https://api.openai.com/v1"
+          ).replace(/\/$/, "");
+        } catch (error) {
+          return {
+            ok: false,
+            error:
+              error instanceof InvalidByokBaseUrlError
+                ? error.message
+                : "Invalid base URL.",
+          };
+        }
         const res = await fetchImpl(`${base}/models`, {
           headers: { Authorization: `Bearer ${credentials.apiKey.trim()}` },
         });
@@ -144,9 +200,23 @@ export async function probeByokCredentials(
         return { ok: true };
       }
       case "anthropic": {
-        const base =
-          credentials.baseUrl?.trim().replace(/\/$/, "") ||
-          "https://api.anthropic.com";
+        let base: string;
+        try {
+          base = (
+            resolveValidatedByokBaseUrl(
+              credentials.baseUrl,
+              "https://api.anthropic.com",
+            ) ?? "https://api.anthropic.com"
+          ).replace(/\/$/, "");
+        } catch (error) {
+          return {
+            ok: false,
+            error:
+              error instanceof InvalidByokBaseUrlError
+                ? error.message
+                : "Invalid base URL.",
+          };
+        }
         const res = await fetchImpl(`${base}/v1/models`, {
           headers: {
             "x-api-key": credentials.apiKey.trim(),
@@ -165,9 +235,21 @@ export async function probeByokCredentials(
         return { ok: true };
       }
       case "openai-compatible": {
-        const base = credentials.baseUrl?.trim().replace(/\/$/, "");
-        if (!base) {
-          return { ok: false, error: "Base URL is required." };
+        let base: string;
+        try {
+          const validated = resolveValidatedByokBaseUrl(credentials.baseUrl);
+          if (!validated) {
+            return { ok: false, error: "Base URL is required." };
+          }
+          base = validated.replace(/\/$/, "");
+        } catch (error) {
+          return {
+            ok: false,
+            error:
+              error instanceof InvalidByokBaseUrlError
+                ? error.message
+                : "Invalid base URL.",
+          };
         }
         const res = await fetchImpl(`${base}/models`, {
           headers: { Authorization: `Bearer ${credentials.apiKey.trim()}` },

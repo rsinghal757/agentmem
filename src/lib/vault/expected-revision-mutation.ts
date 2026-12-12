@@ -63,6 +63,18 @@ function hasAtomicDelete(
   return typeof storage.deleteWithExpectedRevision === "function";
 }
 
+/**
+ * True when storage exposes atomic expected-revision CAS helpers.
+ * Wrappers such as {@link EncryptionPolicyVaultStorage} must delegate these
+ * so hosted PUT / agent writes do not silently use the non-atomic fallback.
+ */
+export function hasAtomicExpectedRevisionMutation(
+  storage: VaultStorage,
+): boolean {
+  if (!isRevisionCapableStorage(storage)) return false;
+  return hasAtomicWrite(storage) && hasAtomicDelete(storage);
+}
+
 async function tryStoreOrphanBranch(
   storage: VaultStorage,
   userId: string,
