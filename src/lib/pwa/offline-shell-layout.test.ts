@@ -22,4 +22,9 @@ describe("offline shell mobile layout", () => {
     expect(layout).toBe("rail-drawer");
     expect(shouldShowOfflineMobileRail(layout)).toBe(true);
   });
+
+  test("graph view uses editor pane and optional rail drawer", () => {
+    expect(resolveOfflineMobileLayout(undefined, false, "graph")).toBe("editor");
+    expect(resolveOfflineMobileLayout(undefined, true, "graph")).toBe("rail-drawer");
+  });
 });

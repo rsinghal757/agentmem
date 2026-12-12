@@ -6,6 +6,7 @@ import { rememberVaultUserId } from "@/lib/vault/client/offline-vault-user";
 import { AgentDock } from "@/components/workspace/AgentDock";
 import { NoteRail } from "@/components/workspace/NoteRail";
 import { TopBar } from "@/components/workspace/TopBar";
+import { VaultCommandPalette } from "@/components/vault/VaultCommandPalette";
 import {
   ServiceWorkerCacheLifecycle,
   ServiceWorkerRegister,
@@ -49,6 +50,8 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         onToggleDockOverlay={() => setIsDockOverlayOpen((open) => !open)}
         onToggleDockDocked={() => setIsDockDocked((docked) => !docked)}
       />
+
+      <VaultCommandPalette />
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {hasOverlay ? (

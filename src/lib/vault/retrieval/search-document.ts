@@ -1,5 +1,10 @@
 import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
-import { extractBody, extractWikilinks, parseFrontmatter } from "@/lib/vault/markdown";
+import {
+  extractBody,
+  extractHeadings,
+  extractWikilinks,
+  parseFrontmatter,
+} from "@/lib/vault/markdown";
 import { countWords } from "@/lib/vault/markdown";
 import { localTextEmbedding } from "./embeddings";
 import { hashVaultNoteContent } from "./content-hash";
@@ -22,13 +27,22 @@ export function buildSearchDocument(
 
   const frontmatter = parseFrontmatter(content);
   const body = extractBody(content);
+  const headings = extractHeadings(content);
   const wikilinks = extractWikilinks(content);
   const title = frontmatter?.title?.trim() || null;
   const tags = frontmatter?.tags ?? [];
   const type = frontmatter?.type ?? null;
+  const pathTokens = path
+    .replace(/\.md$/i, "")
+    .split("/")
+    .filter(Boolean)
+    .join(" ");
   const corpusParts = [
+    path,
+    pathTokens,
     title ?? "",
     tags.join(" "),
+    headings.join(" "),
     body,
     wikilinks.join(" "),
   ];
@@ -42,6 +56,7 @@ export function buildSearchDocument(
     type,
     corpus,
     body,
+    headings,
     wikilinks,
     updatedAt: options.updatedAt ?? Date.now(),
     wordCount: countWords(content),

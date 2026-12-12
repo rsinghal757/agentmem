@@ -94,8 +94,12 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     return this.searchIndex;
   }
 
-  private searchDerivedColumns(content: string, embeddingsEnabled = false) {
-    return deriveStoredVaultNoteFields(content, { embeddingsEnabled });
+  private searchDerivedColumns(
+    content: string,
+    embeddingsEnabled = false,
+    path = "note.md",
+  ) {
+    return deriveStoredVaultNoteFields(content, { embeddingsEnabled, path });
   }
 
   private async requireDb() {
@@ -223,7 +227,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
             operation: "update",
             parentRevisionIds: revisionParentIds(head),
           });
-          const derived = this.searchDerivedColumns(content);
+          const derived = this.searchDerivedColumns(content, false, normalizedPath);
           const updated = await tx
             .update(vaultNotes)
             .set({
@@ -257,7 +261,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         noteIds: [proposedNoteId],
       });
 
-      const createDerived = this.searchDerivedColumns(content);
+      const createDerived = this.searchDerivedColumns(content, false, normalizedPath);
       const upserted = await tx
         .insert(vaultNotes)
         .values({
@@ -384,7 +388,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         parentRevisionIds: revisionParentIds(head),
         meta: { fromPath: from },
       });
-      const moveDerived = this.searchDerivedColumns(noteContent);
+      const moveDerived = this.searchDerivedColumns(noteContent, false, to);
       const updated = await tx
         .update(vaultNotes)
         .set({
@@ -522,7 +526,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
         meta: { restoredFromRevisionId: revisionId },
       });
 
-      const restoreDerived = this.searchDerivedColumns(content);
+      const restoreDerived = this.searchDerivedColumns(content, false, normalizedPath);
       const headWritten = await tx
         .insert(vaultNotes)
         .values({
@@ -646,7 +650,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     for (const path of paths) {
       const content = await this.read(userId, path);
       if (isVaultNoteContentMissing(content)) continue;
-      const derived = deriveStoredVaultNoteFields(content, options);
+      const derived = deriveStoredVaultNoteFields(content, { ...options, path });
       await db
         .update(vaultNotes)
         .set({
@@ -724,7 +728,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
   ): Promise<"written" | "conflict" | "deleted" | "missing"> {
     const db = await this.requireDb();
     const normalizedPath = normalizeVaultPath(path);
-    const derived = this.searchDerivedColumns(nextContent);
+    const derived = this.searchDerivedColumns(nextContent, false, normalizedPath);
 
     const updated = await db
       .update(vaultNotes)

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Clock, FileQuestion, Link2, Pencil, Tag } from "lucide-react";
 import { useVaultFile, useVaultFiles } from "@/hooks/useVaultFiles";
+import { useVaultBacklinks } from "@/hooks/useVaultBacklinks";
 import { useVaultClient } from "@/hooks/useVaultClient";
 import { setVaultEditGuard, type VaultEditGuard } from "@/lib/vault/client/vault-edit-guard";
 import type { VaultPersistenceMode } from "@/lib/vault/client/mode";
@@ -81,6 +82,7 @@ export function NoteDocument({
     refresh,
   } = useVaultFile(path);
   const { files, refresh: refreshFiles } = useVaultFiles("", true);
+  const { backlinks, isLoading: backlinksLoading } = useVaultBacklinks(path);
   const { mode, vaultCacheKey, writeFile } = useVaultClient();
   const { userId } = useVaultMode();
   const [stableNoteId, setStableNoteId] = useState<string | null>(null);
@@ -436,19 +438,46 @@ export function NoteDocument({
             <MarkdownContent content={wikiLinkedBody} variant="note" />
           )}
 
-          {!isEditing && wikilinks.length > 0 ? (
-            <footer className="mt-10 border-t border-border pt-4 sm:mt-12 sm:pt-5">
-              <p className="eyebrow">Links out</p>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {wikilinks.map((link: string) => (
-                  <Link
-                    key={link}
-                    href={hrefForNote(resolveVaultLinkTarget(link, files) || link)}
-                    className="sq-control border border-border px-2 py-1 text-[11.5px] text-[var(--text-muted)] outline-none hover:border-[color-mix(in_oklab,var(--brand),transparent_55%)] hover:text-[var(--brand-deep)] sm:text-[12px]"
-                  >
-                    {link}
-                  </Link>
-                ))}
+          {!isEditing && (wikilinks.length > 0 || backlinks.length > 0 || backlinksLoading) ? (
+            <footer className="mt-10 space-y-6 border-t border-border pt-4 sm:mt-12 sm:pt-5">
+              {wikilinks.length > 0 ? (
+                <div>
+                  <p className="eyebrow">Links out</p>
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {wikilinks.map((link: string) => (
+                      <Link
+                        key={link}
+                        href={hrefForNote(resolveVaultLinkTarget(link, files) || link)}
+                        className="sq-control border border-border px-2 py-1 text-[11.5px] text-[var(--text-muted)] outline-none hover:border-[color-mix(in_oklab,var(--brand),transparent_55%)] hover:text-[var(--brand-deep)] sm:text-[12px]"
+                      >
+                        {link}
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              <div>
+                <p className="eyebrow">Backlinks</p>
+                {backlinksLoading ? (
+                  <p className="mt-3 text-[12px] text-[var(--text-faint)]">Loading backlinks…</p>
+                ) : backlinks.length === 0 ? (
+                  <p className="mt-3 text-[12px] text-[var(--text-faint)]">
+                    No other notes link here yet.
+                  </p>
+                ) : (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {backlinks.map((link) => (
+                      <Link
+                        key={link.path}
+                        href={hrefForNote(link.path)}
+                        className="sq-control border border-border px-2 py-1 text-[11.5px] text-[var(--text-muted)] outline-none hover:border-[color-mix(in_oklab,var(--brand),transparent_55%)] hover:text-[var(--brand-deep)] sm:text-[12px]"
+                      >
+                        {link.title || link.path.split("/").pop()?.replace(/\.md$/, "") || link.path}
+                      </Link>
+                    ))}
+                  </div>
+                )}
               </div>
             </footer>
           ) : null}

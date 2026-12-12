@@ -81,13 +81,19 @@ export interface GraphNode {
   title: string | null;
   type: string | null;
   tags: string[];
+  /** Parent folder path (empty string for vault-root notes). */
+  folder: string;
   backlinks: number;
 }
+
+/** How a graph edge was derived from vault content. */
+export type GraphEdgeKind = "wikilink" | "markdown";
 
 /** Graph edge for D3 visualization */
 export interface GraphEdge {
   source: string;
   target: string;
+  kind?: GraphEdgeKind;
 }
 
 /** Full graph data for the vault */

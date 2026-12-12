@@ -1,11 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useMemo, useRef, useCallback, useState } from "react";
 import { useVaultGraph } from "@/hooks/useVaultGraph";
 import { useRouter } from "next/navigation";
 import * as d3 from "d3";
 import type { GraphNode, GraphEdge } from "@/types/vault";
-import { buildVaultHref } from "@/lib/vault/links";
+import {
+  buildOfflineVaultHref,
+  buildVaultHref,
+  type VaultNoteHrefBuilder,
+} from "@/lib/vault/links";
+import {
+  filterVaultGraph,
+  focusGraphNeighborhood,
+  listOrphanNotes,
+} from "@/lib/vault/graph";
 import { Share2 } from "lucide-react";
 
 const TYPE_COLORS: Record<string, string> = {
@@ -25,6 +34,7 @@ interface SimNode extends d3.SimulationNodeDatum {
   title: string | null;
   type: string | null;
   tags: string[];
+  folder: string;
   backlinks: number;
 }
 
@@ -35,7 +45,7 @@ interface SimLink extends d3.SimulationLinkDatum<SimNode> {
 
 const LABEL_SIZE = 10.5;
 /** Room the header, the legend and the counter chip need to stay clear of nodes. */
-const FIT_INSET = { top: 78, right: 28, bottom: 96, left: 28 };
+const FIT_INSET = { top: 118, right: 28, bottom: 96, left: 28 };
 
 function nodeRadius(d: SimNode) {
   return Math.log(d.backlinks + 1) * 8 + 4;
@@ -50,12 +60,69 @@ function labelHalfWidth(d: SimNode) {
   return (nodeLabel(d).length * LABEL_SIZE * 0.53) / 2;
 }
 
-export function GraphView() {
+export function GraphView({
+  hrefForNote,
+  initialFocusPath,
+}: {
+  hrefForNote?: VaultNoteHrefBuilder;
+  initialFocusPath?: string;
+} = {}) {
   const { nodes, edges, isLoading } = useVaultGraph();
   const svgRef = useRef<SVGSVGElement>(null);
   const simulationRef = useRef<d3.Simulation<SimNode, SimLink> | null>(null);
   const fitRef = useRef<(() => void) | null>(null);
   const router = useRouter();
+  const resolveHref = hrefForNote ?? buildVaultHref;
+
+  const [focusPathOverride, setFocusPathOverride] = useState<string | null>(null);
+  const [tagFilter, setTagFilter] = useState("");
+  const [folderFilter, setFolderFilter] = useState("");
+  const [orphansOnly, setOrphansOnly] = useState(false);
+  const focusPath = focusPathOverride ?? initialFocusPath ?? "";
+  const setFocusPath = (path: string) => setFocusPathOverride(path);
+
+  const tagOptions = useMemo(() => {
+    const tags = new Set<string>();
+    for (const node of nodes) {
+      for (const tag of node.tags) tags.add(tag);
+    }
+    return [...tags].sort((a, b) => a.localeCompare(b));
+  }, [nodes]);
+
+  const folderOptions = useMemo(() => {
+    const folders = new Set<string>();
+    for (const node of nodes) {
+      if (node.folder) folders.add(node.folder);
+    }
+    return [...folders].sort((a, b) => a.localeCompare(b));
+  }, [nodes]);
+
+  const visibleGraph = useMemo(() => {
+    let graph = { nodes, edges };
+    if (tagFilter || folderFilter) {
+      graph = filterVaultGraph(graph, {
+        tag: tagFilter || undefined,
+        folder: folderFilter || undefined,
+      });
+    }
+    if (orphansOnly) {
+      const orphans = listOrphanNotes(graph);
+      const keep = new Set(orphans.map((node) => node.id));
+      return {
+        nodes: orphans,
+        edges: graph.edges.filter(
+          (edge) => keep.has(edge.source) && keep.has(edge.target),
+        ),
+      };
+    }
+    if (focusPath) {
+      const focusNode = graph.nodes.find((node) => node.path === focusPath);
+      if (focusNode) {
+        graph = focusGraphNeighborhood(graph, focusNode.id, 1);
+      }
+    }
+    return graph;
+  }, [nodes, edges, tagFilter, folderFilter, orphansOnly, focusPath]);
 
   const renderGraph = useCallback(
     (graphNodes: GraphNode[], graphEdges: GraphEdge[]) => {
@@ -67,7 +134,10 @@ export function GraphView() {
       const width = svgRef.current.clientWidth;
       const height = svgRef.current.clientHeight;
 
-      const simNodes: SimNode[] = graphNodes.map((n) => ({ ...n }));
+      const simNodes: SimNode[] = graphNodes.map((n) => ({
+        ...n,
+        folder: n.folder ?? "",
+      }));
       const simLinks: SimLink[] = graphEdges
         .filter((e) => {
           const sourceExists = simNodes.some((n) => n.id === e.source);
@@ -184,7 +254,8 @@ export function GraphView() {
         .style("stroke-width", 2)
         .style("cursor", "pointer")
         .on("click", (_event, d) => {
-          router.push(buildVaultHref(d.path));
+          setFocusPath(d.path);
+          router.push(resolveHref(d.path));
         })
         .call(
           d3
@@ -222,7 +293,7 @@ export function GraphView() {
         .append("title")
         .text(
           (d) =>
-            `${d.title || d.path}\nType: ${d.type || "unknown"}\nTags: ${d.tags.join(", ") || "none"}\nBacklinks: ${d.backlinks}`,
+            `${d.title || d.path}\nType: ${d.type || "unknown"}\nFolder: ${d.folder || "(root)"}\nTags: ${d.tags.join(", ") || "none"}\nBacklinks: ${d.backlinks}`,
         );
 
       const draw = () => {
@@ -252,13 +323,13 @@ export function GraphView() {
         fitRef.current = null;
       };
     },
-    [router],
+    [router, resolveHref],
   );
 
   useEffect(() => {
-    if (nodes.length === 0) return;
-    return renderGraph(nodes, edges);
-  }, [nodes, edges, renderGraph]);
+    if (visibleGraph.nodes.length === 0) return;
+    return renderGraph(visibleGraph.nodes, visibleGraph.edges);
+  }, [visibleGraph, renderGraph]);
 
   // The centre pane resizes whenever a side pane is docked or hidden.
   useEffect(() => {
@@ -296,28 +367,97 @@ export function GraphView() {
         </p>
         <p className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-[var(--text-muted)]">
           Wrap a note name in double brackets — <span className="font-mono">[[like this]]</span>{" "}
-          — and it will show up here as an edge.
+          — or add a relative markdown link, and it will show up here as an edge.
         </p>
       </div>
     );
   }
 
+  const orphanCount = listOrphanNotes({ nodes, edges }).length;
+  const filtersActive = Boolean(focusPath || tagFilter || folderFilter || orphansOnly);
+
   return (
     <div className="relative h-full w-full overflow-hidden">
-      <svg ref={svgRef} className="h-full w-full" aria-label="Interactive knowledge graph" />
-
-      <div className="pointer-events-none absolute left-5 right-5 top-4 flex items-start justify-between gap-4">
-        <div>
-          <h1 className="font-serif text-[22px] leading-tight tracking-[-0.02em] text-[var(--text-strong)]">
-            Connections
-          </h1>
-          <p className="mt-1 text-[12px] text-[var(--text-faint)]">
-            Drag to rearrange · scroll to zoom · click a node to open it
+      {visibleGraph.nodes.length === 0 && filtersActive ? (
+        <div className="absolute inset-0 z-[1] flex items-center justify-center px-6 text-center">
+          <p className="max-w-sm text-[13px] leading-relaxed text-[var(--text-muted)]">
+            No notes match the current focus or filters.
           </p>
         </div>
-        <span className="sq-control shrink-0 border border-border bg-card/85 px-2 py-1 text-[11px] tabular-nums text-[var(--text-muted)] backdrop-blur">
-          {nodes.length} notes · {edges.length} links
-        </span>
+      ) : null}
+      <svg ref={svgRef} className="h-full w-full" aria-label="Interactive knowledge graph" />
+
+      <div className="pointer-events-none absolute left-5 right-5 top-4 flex flex-col gap-3">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="font-serif text-[22px] leading-tight tracking-[-0.02em] text-[var(--text-strong)]">
+              Connections
+            </h1>
+            <p className="mt-1 text-[12px] text-[var(--text-faint)]">
+              Drag to rearrange · scroll to zoom · click a node to open it
+            </p>
+          </div>
+          <span className="sq-control shrink-0 border border-border bg-card/85 px-2 py-1 text-[11px] tabular-nums text-[var(--text-muted)] backdrop-blur">
+            {visibleGraph.nodes.length}/{nodes.length} notes · {visibleGraph.edges.length} links
+            {orphanCount > 0 ? ` · ${orphanCount} orphans` : ""}
+          </span>
+        </div>
+
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+          <label className="sr-only" htmlFor="graph-focus">
+            Focus note neighborhood
+          </label>
+          <select
+            id="graph-focus"
+            value={focusPath}
+            onChange={(event) => setFocusPath(event.target.value)}
+            className="sq-control h-8 max-w-[220px] border border-border bg-card/90 px-2 text-[12px] text-[var(--text-strong)] outline-none backdrop-blur"
+          >
+            <option value="">All notes</option>
+            {nodes.map((node) => (
+              <option key={node.id} value={node.path}>
+                {node.title || node.path}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by tag"
+            value={tagFilter}
+            onChange={(event) => setTagFilter(event.target.value)}
+            className="sq-control h-8 max-w-[160px] border border-border bg-card/90 px-2 text-[12px] text-[var(--text-strong)] outline-none backdrop-blur"
+          >
+            <option value="">All tags</option>
+            {tagOptions.map((tag) => (
+              <option key={tag} value={tag}>
+                #{tag}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by folder"
+            value={folderFilter}
+            onChange={(event) => setFolderFilter(event.target.value)}
+            className="sq-control h-8 max-w-[160px] border border-border bg-card/90 px-2 text-[12px] text-[var(--text-strong)] outline-none backdrop-blur"
+          >
+            <option value="">All folders</option>
+            {folderOptions.map((folder) => (
+              <option key={folder} value={folder}>
+                {folder}/
+              </option>
+            ))}
+          </select>
+
+          <label className="sq-control inline-flex h-8 items-center gap-1.5 border border-border bg-card/90 px-2 text-[12px] text-[var(--text-muted)] backdrop-blur">
+            <input
+              type="checkbox"
+              checked={orphansOnly}
+              onChange={(event) => setOrphansOnly(event.target.checked)}
+            />
+            Orphans only
+          </label>
+        </div>
       </div>
 
       <div className="sq-card absolute bottom-5 left-5 border border-border bg-card/85 px-3 py-2.5 shadow-[var(--shadow-card)] backdrop-blur">
@@ -338,4 +478,9 @@ export function GraphView() {
       </div>
     </div>
   );
+}
+
+/** Offline-friendly graph entry that navigates with `?note=` hrefs. */
+export function OfflineGraphView({ focusPath }: { focusPath?: string }) {
+  return <GraphView hrefForNote={buildOfflineVaultHref} initialFocusPath={focusPath} />;
 }

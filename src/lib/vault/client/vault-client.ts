@@ -5,7 +5,11 @@ import {
   parseFrontmatter,
 } from "@/lib/vault/markdown";
 import { normalizeVaultPath } from "@/lib/vault/paths";
-import { buildVaultGraph } from "@/lib/vault/graph";
+import {
+  buildVaultGraph,
+  getBacklinks,
+  type VaultGraphLinkRef,
+} from "@/lib/vault/graph";
 import { vaultSearch } from "@/lib/vault/search";
 import {
   decryptHostedVaultBody,
@@ -335,6 +339,24 @@ export async function vaultClientGraph(
     return response.json();
   }
   return buildVaultGraph(userId, getClientVaultStorage());
+}
+
+export async function vaultClientBacklinks(
+  mode: VaultPersistenceMode,
+  userId: string,
+  path: string,
+): Promise<VaultGraphLinkRef[]> {
+  if (mode === "hosted") {
+    const params = new URLSearchParams({ path });
+    const response = await fetch(`/api/vault/backlinks?${params}`);
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error((data as { error?: string }).error || "Failed to load backlinks");
+    }
+    const payload = (await response.json()) as { backlinks?: VaultGraphLinkRef[] };
+    return payload.backlinks ?? [];
+  }
+  return getBacklinks(userId, path, getClientVaultStorage());
 }
 
 export async function vaultClientRecentNotes(

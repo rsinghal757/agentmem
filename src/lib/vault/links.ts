@@ -20,6 +20,14 @@ export function buildOfflineVaultHref(path: string): string {
   return `/offline?${params.toString()}`;
 }
 
+export function buildOfflineGraphHref(options?: { focus?: string }): string {
+  const params = new URLSearchParams({ view: "graph" });
+  if (options?.focus) {
+    params.set("focus", options.focus);
+  }
+  return `/offline?${params.toString()}`;
+}
+
 export function activeVaultPathFromPathname(pathname: string): string | undefined {
   if (pathname.startsWith("/vault/")) {
     return decodeURIComponent(pathname.slice("/vault/".length));

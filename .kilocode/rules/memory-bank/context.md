@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 3 / P2-2 Offline full-text search & graph navigation (2026-12-12)
+
+- Branch `cursor/offline-search-graph-0acd` targeting `dev`: local FTS indexes path + headings (search index v2), ranked snippets, sidebar + ⌘K/Ctrl+K command palette wired to `useVaultSearch`; graph extracts markdown links + folder metadata, neighborhood focus/tag/folder/orphan filters, backlinks UI + `/api/vault/backlinks`, offline Connections via `/offline?view=graph`. Permanent regressions in `src/lib/vault/offline-search-graph.test.ts`.
+
 ## Wave 2 / P1-2 Concurrent edits & expectedRevisionId (2026-12-12)
 
 - Branch `cursor/expected-revision-cas-7c9d` targeting `dev`: optimistic concurrency via `expectedRevisionId` on editor saves, agent write/link/delete, approval apply, and undo. Stale mutations throw `VaultRevisionConflictError` and preserve divergent content (orphan branch tip when supported, else conflict sibling path). `vault_read` / file read APIs expose `currentRevisionId`; PUT `/api/vault/files` returns 409 on conflict. Permanent regression suite `src/lib/vault/expected-revision-cas.test.ts`.

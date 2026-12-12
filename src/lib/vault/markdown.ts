@@ -56,6 +56,45 @@ export function extractWikilinks(content: string): string[] {
   return links;
 }
 
+/** Extract markdown ATX heading titles (`#` … `######`). */
+export function extractHeadings(content: string): string[] {
+  const body = extractBody(content);
+  const headings: string[] = [];
+  const regex = /^#{1,6}\s+(.+?)\s*$/gm;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(body)) !== null) {
+    const heading = match[1].replace(/#+\s*$/, "").trim();
+    if (heading && !headings.includes(heading)) {
+      headings.push(heading);
+    }
+  }
+
+  return headings;
+}
+
+/**
+ * Extract relative markdown link targets (`[label](path)`), excluding images
+ * and absolute/external URLs.
+ */
+export function extractMarkdownLinks(content: string): string[] {
+  const body = extractBody(content);
+  const links: string[] = [];
+  const regex = /(?<!!)\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(body)) !== null) {
+    const target = match[2].trim().replace(/^<|>$/g, "");
+    if (!target || target.startsWith("#")) continue;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
+    const pathOnly = target.split("#")[0]?.split("?")[0] ?? "";
+    if (!pathOnly || links.includes(pathOnly)) continue;
+    links.push(pathOnly);
+  }
+
+  return links;
+}
+
 /** Resolve a wikilink name to a file path */
 export function resolveWikilink(
   linkName: string,

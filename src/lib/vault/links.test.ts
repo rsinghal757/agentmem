@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   activeVaultPathFromOfflineSearch,
+  buildOfflineGraphHref,
   buildOfflineVaultHref,
   markdownWithWikiLinks,
 } from "./links";
@@ -9,6 +10,13 @@ describe("offline vault links", () => {
   test("buildOfflineVaultHref encodes note paths", () => {
     expect(buildOfflineVaultHref("notes/100%.md")).toBe(
       "/offline?note=notes%2F100%25.md",
+    );
+  });
+
+  test("buildOfflineGraphHref stays on the offline shell", () => {
+    expect(buildOfflineGraphHref()).toBe("/offline?view=graph");
+    expect(buildOfflineGraphHref({ focus: "concepts/alpha.md" })).toBe(
+      "/offline?view=graph&focus=concepts%2Falpha.md",
     );
   });
 

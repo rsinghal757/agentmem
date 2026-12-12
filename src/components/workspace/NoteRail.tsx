@@ -6,8 +6,10 @@ import { useState } from "react";
 import { Check, Loader2, Plus, Search, Share2, X } from "lucide-react";
 import { useVaultFiles } from "@/hooks/useVaultFiles";
 import { useCreateNote } from "@/hooks/useCreateNote";
+import { useVaultSearch } from "@/hooks/useVaultSearch";
 import { VaultTree } from "@/components/vault/VaultTree";
-import { activeVaultPathFromOfflineSearch } from "@/lib/vault/links";
+import { VaultSearchResults } from "@/components/vault/VaultSearchResults";
+import { activeVaultPathFromOfflineSearch, buildOfflineGraphHref } from "@/lib/vault/links";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -23,6 +25,7 @@ export function NoteRail({
   const offlineActivePath = offlineMode
     ? activeVaultPathFromOfflineSearch(searchParams)
     : undefined;
+  const offlineGraphActive = offlineMode && searchParams.get("view") === "graph";
   const { files, isLoading } = useVaultFiles("", true);
   const { create, isCreating, error: createError, clearError } = useCreateNote({ offlineMode });
 
@@ -30,7 +33,19 @@ export function NoteRail({
   const [isComposing, setIsComposing] = useState(false);
   const [newNotePath, setNewNotePath] = useState("");
 
+  const searchQuery = query.trim();
+  const useFullText = searchQuery.length >= 2;
+  const { results, isLoading: isSearchLoading } = useVaultSearch(
+    useFullText ? searchQuery : "",
+    "fulltext",
+    40,
+  );
+
   const noteCount = files.filter((file) => file.endsWith(".md")).length;
+  const connectionsHref = offlineMode ? buildOfflineGraphHref() : "/vault/graph";
+  const connectionsActive = offlineMode
+    ? offlineGraphActive
+    : pathname === "/vault/graph";
 
   async function createNote(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -55,8 +70,8 @@ export function NoteRail({
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Find a note"
-              aria-label="Find a note"
+              placeholder="Search notes"
+              aria-label="Search notes"
               className="sq-control h-8 w-full border border-transparent bg-card pl-8 pr-2 text-[13px] text-[var(--text-strong)] outline-none placeholder:text-[var(--text-faint)] focus:border-ring"
             />
           </div>
@@ -107,27 +122,41 @@ export function NoteRail({
               </p>
             )}
           </form>
-        ) : null}
+        ) : (
+          <p className="text-[11px] text-[var(--text-faint)]">
+            Full-text local search · press ⌘K / Ctrl+K
+          </p>
+        )}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-2" onClick={onNavigate}>
-        <VaultTree
-          files={files}
-          isLoading={isLoading}
-          query={query}
-          offlineQueryLinks={offlineMode}
-          activePath={offlineActivePath}
-        />
+        {useFullText ? (
+          <VaultSearchResults
+            results={results}
+            isLoading={isSearchLoading}
+            query={searchQuery}
+            offlineMode={offlineMode}
+            activePath={offlineActivePath}
+            onNavigate={onNavigate}
+          />
+        ) : (
+          <VaultTree
+            files={files}
+            isLoading={isLoading}
+            query={query}
+            offlineQueryLinks={offlineMode}
+            activePath={offlineActivePath}
+          />
+        )}
       </div>
 
-      {offlineMode ? null : (
       <div className="shrink-0 border-t border-border px-2.5 py-2">
         <Link
-          href="/vault/graph"
+          href={connectionsHref}
           onClick={onNavigate}
           className={cn(
             "sq-control focus-ring flex h-8 items-center gap-2 px-2 text-[13px] outline-none",
-            pathname === "/vault/graph"
+            connectionsActive
               ? "bg-[var(--brand-tint)] font-medium text-[var(--brand-deep)]"
               : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]",
           )}
@@ -139,7 +168,6 @@ export function NoteRail({
           </span>
         </Link>
       </div>
-      )}
     </div>
   );
 }
