@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Hardening follow-up Items 1 & 2 (2026-12-12)
+
+- Branch `cursor/hardening-guest-adoption-create-only-4ee6` targeting `dev` @ `55641fe`: (1) All 4 guest→destination encryption adoption combinations — plaintext/plaintext, plaintext/encrypted, encrypted/plaintext (seal existing dest notes before enabling encryption), encrypted/encrypted with distinct passphrases; raw IDB ciphertext/AAD verification before finalize; full rollback of notes/key/encryption-on. (2) Atomic create-only note creation across IndexedDB (single txn), Postgres (conditional insert), API `createOnly` → 409 `NOTE_ALREADY_EXISTS`, UI Open existing / Choose another name. Permanent regressions in `encrypted-guest-adoption-matrix.test.ts` + `create-only-atomicity.test.ts` + `route.put.test.ts`. Verified: typecheck/lint/drizzle/`CI=true bun test` (1114 pass)/build.
+
 ## PR #99 re-verification cleanup (2026-12-12)
 
 - Branch `cursor/relay-hardcap-scope-cleanup-0f2b` targeting `dev` @ `2cdcc3d`: surgical fixes from independent re-verification — (P1) stop false `pagination_relay_hard_cap` on uncapped same-second edits (require real truncation/NOTICE/consecutive silent-cap signal); (P2) `syncAccountScopeFromAuth` takes `isCancelled` and guards commits; (P3) restore `onnotice` after each page query; (P3) roadmap header `x-agentmem-local-user-id`. Regressions: uncapped 2-same-second initial+incremental complete + cursor advance; cancelled mid-flight sync does not overwrite account B.
