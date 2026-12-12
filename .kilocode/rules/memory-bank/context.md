@@ -2,7 +2,7 @@
 
 ## Hardening audit follow-up (2026-12-12)
 
-- Branch `cursor/hardening-audit-followup-f245` targeting `dev` @ `0c287b3`: fixes independent hardening verification P1/P2 findings with permanent regressions. (P1-6) Real `queryEventsPage` NOTICE/`truncated` + same-timestamp silent-cap drain (`relay-revision-query-hard-cap.e2e.test.ts` Scenarios A/B/C). (P1-5) BYOK consent: no pre-tick on settings failure, no swallow of `CONSENT_REQUIRED`, no server auto-mint; explicit client consent headers + `0xmem.inference.provider-consents.v1`. (P2) Adoption rollback restores destination wrap/encryption-on; consent-gate clear commits clerk id before clear; dual-CAS missing note aborts txn; hardening E2E steps 4/8 + roadmap `local-guest:` trust boundary.
+- Branch `cursor/hardening-audit-followup-f245` targeting `dev` @ `0c287b3`: fixes independent hardening verification P1/P2 findings with permanent regressions. (P1-6) Real `queryEventsPage` NOTICE/`truncated` + same-timestamp silent-cap drain (`relay-revision-query-hard-cap.e2e.test.ts` Scenarios A/B/C). (P1-5) BYOK consent: no pre-tick on settings failure, no swallow of `CONSENT_REQUIRED`, no server auto-mint; explicit client consent headers + `0xmem.inference.provider-consents.v1`. (P2) Adoption rollback restores destination wrap/encryption-on; consent-gate clear commits clerk id before clear; dual-CAS missing note aborts txn; hardening E2E steps 4/8 + roadmap `local-guest:` trust boundary. BYOK validate probe now aborts after 15s; step 4 asserts real outcome text (incl. Chutes rejected), never the idle Validate button. Verified: typecheck/lint/1115 tests/drizzle/build/acceptance 15/15/hardening 8/8.
 
 ## Hardening PR C / Item 8 (2026-12-12)
 
