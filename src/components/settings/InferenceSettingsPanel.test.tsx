@@ -3,6 +3,7 @@
  * failure, and CONSENT_REQUIRED must not be swallowed as a successful save.
  */
 import {
+  afterAll,
   afterEach,
   beforeAll,
   beforeEach,
@@ -13,6 +14,23 @@ import {
 } from "bun:test";
 import { Window } from "happy-dom";
 import { createElement } from "react";
+import {
+  bindAccountScope,
+  resetAccountScopeForTests,
+  setAccountScopeStorageForTests,
+} from "@/lib/account/account-scope";
+import { resetVaultKeySessionForTests } from "@/lib/crypto/vault-session";
+
+const TEST_USER_ID = "local-guest:inference-panel";
+
+const originalWindow = globalThis.window;
+const originalDocument = globalThis.document;
+const originalLocalStorage = globalThis.localStorage;
+const originalEvent = globalThis.Event;
+const originalCustomEvent = globalThis.CustomEvent;
+const originalDispatchEvent = globalThis.dispatchEvent;
+const originalAddEventListener = globalThis.addEventListener;
+const originalRemoveEventListener = globalThis.removeEventListener;
 
 const dom = new Window();
 Object.assign(globalThis as object, {
@@ -39,8 +57,8 @@ mock.module("@/components/workspace/VaultModeProvider", () => ({
   useVaultMode: () => ({
     mode: "local",
     setMode: async () => {},
-    userId: "local-guest:inference-panel",
-    vaultCacheKey: "local:local-guest:inference-panel:lk0",
+    userId: TEST_USER_ID,
+    vaultCacheKey: `local:${TEST_USER_ID}:lk0`,
     vaultLockEpoch: 0,
   }),
 }));
@@ -52,20 +70,6 @@ mock.module("@/lib/acceptance/acceptance-fetch", () => ({
     _userId?: string | null,
   ) => fetchMock(input, init),
 }));
-
-mock.module("@/lib/account/account-scope", () => {
-  const map = new Map<string, string>();
-  const driver = {
-    getItem: (k: string) => map.get(k) ?? null,
-    setItem: (k: string, v: string) => void map.set(k, v),
-    removeItem: (k: string) => void map.delete(k),
-  };
-  return {
-    getActiveAccountUserId: () => "local-guest:inference-panel",
-    getActiveAccountStorageDriver: () => driver,
-    getAccountScopedStorageDriver: () => driver,
-  };
-});
 
 type ReactDomClient = typeof import("react-dom/client");
 type ReactModule = typeof import("react");
@@ -85,14 +89,51 @@ beforeAll(async () => {
   InferenceSettingsPanel = panel.InferenceSettingsPanel;
 });
 
+afterAll(async () => {
+  Object.assign(globalThis as object, {
+    window: originalWindow,
+    document: originalDocument,
+    localStorage: originalLocalStorage,
+    Event: originalEvent,
+    CustomEvent: originalCustomEvent,
+    dispatchEvent: originalDispatchEvent,
+    addEventListener: originalAddEventListener,
+    removeEventListener: originalRemoveEventListener,
+  });
+  await resetAccountScopeForTests();
+  setAccountScopeStorageForTests(null);
+  resetVaultKeySessionForTests(null);
+});
+
+function memoryStorage() {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => void map.set(k, v),
+    removeItem: (k: string) => void map.delete(k),
+  };
+}
+
 function setNativeInputValue(input: HTMLInputElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(
     dom.window.HTMLInputElement.prototype,
     "value",
   )?.set;
   setter?.call(input, value);
-  input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-  input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  input.dispatchEvent(
+    new dom.window.Event("input", { bubbles: true }) as unknown as Event,
+  );
+  input.dispatchEvent(
+    new dom.window.Event("change", { bubbles: true }) as unknown as Event,
+  );
+}
+
+function asInput(el: unknown): HTMLInputElement {
+  return el as HTMLInputElement;
+}
+
+function asButton(el: unknown): HTMLButtonElement {
+  return el as HTMLButtonElement;
 }
 
 async function flushEffects() {
@@ -106,10 +147,23 @@ async function flushEffects() {
 describe("InferenceSettingsPanel consent hardening (Item 5)", () => {
   let mountTarget: ReturnType<typeof dom.document.createElement>;
   let root: ReturnType<ReactDomClient["createRoot"]>;
+  let ls: ReturnType<typeof memoryStorage>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     fetchMock.mockReset();
-    dom.window.localStorage.clear();
+    ls = memoryStorage();
+    setAccountScopeStorageForTests(ls);
+    Object.defineProperty(globalThis, "localStorage", {
+      value: ls,
+      configurable: true,
+      writable: true,
+    });
+    await resetAccountScopeForTests();
+    resetVaultKeySessionForTests(null);
+    await bindAccountScope({
+      userId: TEST_USER_ID,
+      rememberedUserId: TEST_USER_ID,
+    });
     mountTarget = dom.document.createElement("div");
     dom.document.body.appendChild(
       mountTarget as unknown as Parameters<typeof dom.document.body.appendChild>[0],
@@ -117,9 +171,12 @@ describe("InferenceSettingsPanel consent hardening (Item 5)", () => {
     root = createRoot(mountTarget as unknown as HTMLElement);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     act(() => root.unmount());
     mountTarget.remove();
+    resetVaultKeySessionForTests(null);
+    await resetAccountScopeForTests();
+    setAccountScopeStorageForTests(null);
   });
 
   test("settings API failure does not pre-tick consent checkbox", async () => {
@@ -132,22 +189,20 @@ describe("InferenceSettingsPanel consent hardening (Item 5)", () => {
     });
     await flushEffects();
 
-    const byokRadio = Array.from(
-      mountTarget.querySelectorAll('input[type="radio"]'),
-    ).find((el) =>
-      (el as HTMLInputElement).parentElement?.textContent?.includes("BYOK"),
-    ) as HTMLInputElement | undefined;
+    const byokRadio = asInput(
+      Array.from(mountTarget.querySelectorAll('input[type="radio"]')).find(
+        (el) => el.parentElement?.textContent?.includes("BYOK"),
+      ),
+    );
     expect(byokRadio).toBeTruthy();
     await act(async () => {
-      byokRadio!.click();
+      byokRadio.click();
     });
     await flushEffects();
 
-    const consent = mountTarget.querySelector(
-      'input[type="checkbox"]',
-    ) as HTMLInputElement | null;
+    const consent = asInput(mountTarget.querySelector('input[type="checkbox"]'));
     expect(consent).toBeTruthy();
-    expect(consent!.checked).toBe(false);
+    expect(consent.checked).toBe(false);
   });
 
   test("CONSENT_REQUIRED is not swallowed and does not save the key", async () => {
@@ -192,30 +247,30 @@ describe("InferenceSettingsPanel consent hardening (Item 5)", () => {
     });
     await flushEffects();
 
-    const byokRadio = Array.from(
-      mountTarget.querySelectorAll('input[type="radio"]'),
-    ).find((el) =>
-      (el as HTMLInputElement).parentElement?.textContent?.includes("BYOK"),
-    ) as HTMLInputElement | undefined;
+    const byokRadio = asInput(
+      Array.from(mountTarget.querySelectorAll('input[type="radio"]')).find(
+        (el) => el.parentElement?.textContent?.includes("BYOK"),
+      ),
+    );
     await act(async () => {
-      byokRadio!.click();
+      byokRadio.click();
     });
     await flushEffects();
 
-    const model = mountTarget.querySelector(
-      'input[placeholder="gpt-4o-mini"]',
-    ) as HTMLInputElement;
-    const apiKey = mountTarget.querySelector(
-      'input[type="password"]',
-    ) as HTMLInputElement;
+    const model = asInput(
+      mountTarget.querySelector('input[placeholder="gpt-4o-mini"]'),
+    );
+    const apiKey = asInput(mountTarget.querySelector('input[type="password"]'));
     await act(async () => {
       setNativeInputValue(model, "gpt-4o-mini");
       setNativeInputValue(apiKey, "sk-test-key-not-live");
     });
 
-    const saveBtn = Array.from(mountTarget.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.includes("Save BYOK"),
-    ) as HTMLButtonElement;
+    const saveBtn = asButton(
+      Array.from(mountTarget.querySelectorAll("button")).find((btn) =>
+        btn.textContent?.includes("Save BYOK"),
+      ),
+    );
 
     // Unchecked consent → client-side refusal; key must not be saved.
     await act(async () => {
@@ -226,9 +281,7 @@ describe("InferenceSettingsPanel consent hardening (Item 5)", () => {
     expect(mountTarget.textContent).not.toMatch(/BYOK credentials saved/i);
     expect(putCount).toBe(0);
 
-    const consent = mountTarget.querySelector(
-      'input[type="checkbox"]',
-    ) as HTMLInputElement;
+    const consent = asInput(mountTarget.querySelector('input[type="checkbox"]'));
     await act(async () => {
       consent.click();
     });

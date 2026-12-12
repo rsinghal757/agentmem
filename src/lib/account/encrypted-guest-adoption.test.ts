@@ -254,7 +254,7 @@ describe("consent-based encrypted guest adoption", () => {
       },
       delete: (userId: string, path: string) => inner.delete(userId, path),
       list: (userId: string, prefix?: string, recursive?: boolean) =>
-        inner.list(userId, prefix, recursive),
+        inner.list(userId, prefix ?? "", recursive ?? true),
       exists: (userId: string, path: string) => inner.exists(userId, path),
     };
 

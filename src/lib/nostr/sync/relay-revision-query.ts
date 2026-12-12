@@ -221,15 +221,21 @@ export async function pullRevisionEventsFromRelay(
       ) {
         seenTruncatedPage = true;
       }
+      // Fixed silent cap C: two consecutive pages that each advance the drain
+      // with the exact same short length. Do NOT treat an inclusive `until`
+      // re-fetch of already-seen events (newInPage === 0) as a cap signal.
       if (
         previousNonEmptyPageLength != null &&
+        newInPage > 0 &&
         sorted.length === previousNonEmptyPageLength &&
         sorted.length < limit &&
         sorted.length > 0
       ) {
         seenTruncatedPage = true;
       }
-      previousNonEmptyPageLength = sorted.length;
+      if (newInPage > 0) {
+        previousNonEmptyPageLength = sorted.length;
+      }
 
       if (pagesFetched > maxPages) {
         return {
