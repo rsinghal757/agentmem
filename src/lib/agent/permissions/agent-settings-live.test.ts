@@ -22,13 +22,26 @@ function memoryStorage() {
 }
 
 describe("resolveLiveAgentSettings", () => {
+  const previousLocalStorage = globalThis.localStorage;
+
   beforeEach(async () => {
     ensureAccountRuntimeTeardownRegistered();
     await resetAccountScopeForTests();
     setAccountScopeStorageForTests(memoryStorage());
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: () => null,
+        setItem: () => {},
+      },
+    });
   });
 
   afterEach(async () => {
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: previousLocalStorage,
+    });
     await resetAccountScopeForTests();
     setAccountScopeStorageForTests(null);
   });

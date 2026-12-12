@@ -107,6 +107,35 @@ describe("Wave 3 P2-4 folder-level agent permissions and note exclusions", () =>
       setAccountScopeStorageForTests(null);
     });
 
+    test("writeClientAgentSettings tolerates partial localStorage stubs", async () => {
+      await bindAccountScope({ userId: "user_A" });
+      const previous = globalThis.localStorage;
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: {
+          getItem: () => null,
+          setItem: () => {},
+        },
+      });
+      try {
+        writeClientAgentSettings("user_A", {
+          ...DEFAULT_AGENT_SETTINGS,
+          policy: {
+            ...DEFAULT_AGENT_PERMISSION_POLICY,
+            folderPermissions: [{ path: "private", level: "deny" }],
+          },
+        });
+        expect(readClientAgentSettings("user_A").policy.folderPermissions).toEqual([
+          { path: "private", level: "deny" },
+        ]);
+      } finally {
+        Object.defineProperty(globalThis, "localStorage", {
+          configurable: true,
+          value: previous,
+        });
+      }
+    });
+
     test("folder permissions and exclusions persist account-scoped", async () => {
       await bindAccountScope({ userId: "user_A" });
       const driver = getAccountScopedStorageDriver("user_A");

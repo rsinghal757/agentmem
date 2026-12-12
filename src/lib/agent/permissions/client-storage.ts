@@ -22,19 +22,34 @@ function resolveDriver(userId: string): StorageDriver | null {
   return getAccountScopedStorageDriver(userId);
 }
 
+/** Other test suites may stub a partial Storage; only use a complete driver. */
+function legacyBrowserStorage(): StorageDriver | null {
+  const storage = globalThis.localStorage as StorageDriver | undefined;
+  if (
+    !storage ||
+    typeof storage.getItem !== "function" ||
+    typeof storage.setItem !== "function" ||
+    typeof storage.removeItem !== "function"
+  ) {
+    return null;
+  }
+  return storage;
+}
+
 function migrateLegacyIfNeeded(userId: string, driver: StorageDriver): void {
   if (driver.getItem(AGENT_SETTINGS_STORAGE_KEY) != null) {
     return;
   }
-  if (typeof globalThis.localStorage === "undefined") {
+  const browser = legacyBrowserStorage();
+  if (!browser) {
     return;
   }
-  const legacy = globalThis.localStorage.getItem(legacyStorageKey(userId));
+  const legacy = browser.getItem(legacyStorageKey(userId));
   if (legacy == null) {
     return;
   }
   driver.setItem(AGENT_SETTINGS_STORAGE_KEY, legacy);
-  globalThis.localStorage.removeItem(legacyStorageKey(userId));
+  browser.removeItem(legacyStorageKey(userId));
 }
 
 export function readClientAgentSettings(userId: string): AgentSettings {
@@ -65,8 +80,6 @@ export function writeClientAgentSettings(
   }
   const validated = agentSettingsSchema.parse(settings);
   driver.setItem(AGENT_SETTINGS_STORAGE_KEY, JSON.stringify(validated));
-  if (typeof globalThis.localStorage !== "undefined") {
-    globalThis.localStorage.removeItem(legacyStorageKey(userId));
-  }
+  legacyBrowserStorage()?.removeItem(legacyStorageKey(userId));
   notifyAgentSettingsChanged(userId);
 }
