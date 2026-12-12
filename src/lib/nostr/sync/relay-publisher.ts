@@ -82,7 +82,15 @@ export function createSimplePoolPublisher(input: {
   };
 }
 
-/** Sign NIP-42 AUTH for a relay challenge (used by mock relay tests). */
+/**
+ * Single-relay REQ that distinguishes real EOSE from nostr-tools pool quirks:
+ * - CLOSED / socket drop is reported via `onclose`, but the pool also fires `oneose`
+ *   first (`handleClose` → `handleEose`). We defer completion one microtask so a
+ *   coupled close is never treated as a successful EOSE.
+ * - Subscriptions synthesize EOSE after `maxWait` / `baseEoseTimeout` (~4.4s) even
+ *   when the relay never sent EOSE. Keep synthetic EOSE far beyond our page timeout
+ *   and treat our timer as the authoritative missing-EOSE path.
+ */
 function querySingleRelayPage(
   pool: SimplePool,
   relayUrl: string,
@@ -93,9 +101,8 @@ function querySingleRelayPage(
   },
 ): Promise<RelayPageQueryOutcome> {
   const events: Event[] = [];
-  let eoseReceived = false;
-  let closeReason = "relay_closed_before_eose";
   let settled = false;
+  let sawClose = false;
 
   return new Promise<RelayPageQueryOutcome>((resolve) => {
     const finish = (outcome: RelayPageQueryOutcome) => {
@@ -103,7 +110,7 @@ function querySingleRelayPage(
       settled = true;
       clearTimeout(timer);
       try {
-        sub.close();
+        void sub.close();
       } catch {
         /* ignore */
       }
@@ -111,27 +118,43 @@ function querySingleRelayPage(
     };
 
     const sub = pool.subscribe([relayUrl], filter, {
+      // Keep pool-synthesized EOSE well after our authoritative page timeout.
+      maxWait: Math.max(params.pageTimeoutMs + 60_000, 120_000),
       onevent(event) {
         events.push(event);
       },
       oneose() {
-        eoseReceived = true;
-        finish({ status: "complete", events });
+        queueMicrotask(() => {
+          if (settled) return;
+          if (sawClose) {
+            finish({
+              status: "error",
+              events,
+              error: "relay_closed_before_eose",
+            });
+            return;
+          }
+          finish({ status: "complete", events });
+        });
       },
-      onclose(reasons) {
-        if (eoseReceived || settled) return;
-        closeReason = reasons[0]?.reason ?? closeReason;
-        finish({
-          status: "error",
-          events,
-          error: "relay_closed_before_eose",
+      onclose() {
+        sawClose = true;
+        queueMicrotask(() => {
+          if (settled) return;
+          // Real EOSE does not fire onclose until we close the sub in `finish`.
+          // CLOSED / socket drop reaches here (often after a pool-synthetic oneose).
+          finish({
+            status: "error",
+            events,
+            error: "relay_closed_before_eose",
+          });
         });
       },
       onauth: params.onauth,
     });
 
     const timer = setTimeout(() => {
-      if (eoseReceived || settled) return;
+      if (settled) return;
       finish({
         status: "timeout",
         events,

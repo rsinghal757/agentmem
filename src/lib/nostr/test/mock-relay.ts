@@ -61,6 +61,14 @@ export class MockNostrRelay {
   readonly reqEventCap: number;
   /** When set, REQ subscriptions fail with this message (no EOSE). */
   reqFailureMessage: string | null = null;
+  /**
+   * How REQ ends after matching EVENT frames:
+   * - `eose` (default): send EOSE
+   * - `close_without_eose`: CLOSED before EOSE (premature relay close)
+   * - `hang`: send events but never EOSE/CLOSED (missing EOSE / timeout path)
+   * - `drop_socket`: close the WebSocket mid-subscription
+   */
+  reqCloseMode: "eose" | "close_without_eose" | "hang" | "drop_socket" = "eose";
 
   constructor(options?: { requireAuth?: boolean; reqEventCap?: number }) {
     this.requireAuth = options?.requireAuth ?? false;
@@ -107,7 +115,7 @@ export class MockNostrRelay {
   }
 
   private handleMessage(
-    ws: { data: WsData; send(data: string): void },
+    ws: { data: WsData; send(data: string): void; close(): void },
     raw: string,
   ): void {
     let parsed: unknown;
@@ -180,7 +188,19 @@ export class MockNostrRelay {
       for (const event of limited) {
         ws.send(JSON.stringify(["EVENT", subId, event]));
       }
-      ws.send(JSON.stringify(["EOSE", subId]));
+      switch (this.reqCloseMode) {
+        case "close_without_eose":
+          ws.send(JSON.stringify(["CLOSED", subId, "error: premature close"]));
+          return;
+        case "hang":
+          return;
+        case "drop_socket":
+          ws.close();
+          return;
+        case "eose":
+        default:
+          ws.send(JSON.stringify(["EOSE", subId]));
+      }
     }
   }
 }

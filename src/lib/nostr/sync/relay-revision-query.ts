@@ -76,21 +76,24 @@ async function queryRelayPage(
   return { status: "complete", events };
 }
 
-/** Relay-visible count at an exact `created_at`, capped at `limit + 1` for tie detection. */
+/**
+ * Probe how many relay-visible events share `created_at` (request `limit + 1`).
+ * Incomplete probes must not be treated as an exhausted timestamp.
+ */
 async function probeTimestampCardinality(
   publisher: RelayPublisher,
   params: FilterParams,
   createdAt: number,
-): Promise<number> {
+): Promise<{ status: "ok"; count: number } | { status: "incomplete" }> {
   const page = await queryRelayPage(publisher, params, {
     since: createdAt,
     until: createdAt,
     limit: params.limit + 1,
   });
   if (page.status !== "complete") {
-    return params.limit + 1;
+    return { status: "incomplete" };
   }
-  return page.events.length;
+  return { status: "ok", count: page.events.length };
 }
 
 async function finishDrainOrOverflow(
@@ -100,8 +103,11 @@ async function finishDrainOrOverflow(
   collected: Event[],
 ): Promise<{ kind: "continue"; until: number } | { kind: "overflow" }> {
   const atTimestamp = countCollectedAtTimestamp(collected, createdAt);
-  const probeCount = await probeTimestampCardinality(publisher, params, createdAt);
-  if (probeCount <= params.limit || atTimestamp >= probeCount) {
+  const probe = await probeTimestampCardinality(publisher, params, createdAt);
+  if (probe.status === "incomplete") {
+    return { kind: "overflow" };
+  }
+  if (probe.count <= params.limit || atTimestamp >= probe.count) {
     return { kind: "continue", until: Math.max(0, createdAt - 1) };
   }
   return { kind: "overflow" };
