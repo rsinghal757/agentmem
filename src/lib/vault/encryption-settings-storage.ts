@@ -42,7 +42,7 @@ export class DatabaseVaultEncryptionSettingsStorage implements VaultEncryptionSe
     if (!db) {
       throw new Error("database_unavailable");
     }
-    await db
+    const rows = await db
       .insert(userVaultEncryptionSettings)
       .values({
         userId,
@@ -55,7 +55,11 @@ export class DatabaseVaultEncryptionSettingsStorage implements VaultEncryptionSe
           atRestEncryptionEnabled: enabled,
           updatedAt: new Date(),
         },
-      });
+      })
+      .returning({ userId: userVaultEncryptionSettings.userId });
+    if (rows.length === 0) {
+      throw new Error("encryption_settings_persist_failed");
+    }
   }
 
   async tryEnableAtRestEncryption(userId: string): Promise<TryEnableAtRestEncryptionResult> {
@@ -67,12 +71,16 @@ export class DatabaseVaultEncryptionSettingsStorage implements VaultEncryptionSe
     if (existing?.atRestEncryptionEnabled) {
       return { status: "enabled", changed: false };
     }
-    await this.setAtRestEncryptionEnabled(userId, true);
+    try {
+      await this.setAtRestEncryptionEnabled(userId, true);
+    } catch {
+      return { status: "persist_failed" };
+    }
     const after = await this.getSettings(userId);
     if (!after?.atRestEncryptionEnabled) {
       return { status: "persist_failed" };
     }
-    return { status: "enabled", changed: !existing?.atRestEncryptionEnabled };
+    return { status: "enabled", changed: true };
   }
 }
 

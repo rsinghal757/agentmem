@@ -2,6 +2,7 @@ import type {
   NoteHead,
   NoteRevision,
   RevisionCapableVaultStorage,
+  VaultNoteSnapshot,
   VaultStorage,
 } from "@/types/vault";
 import { isEncryptedNoteEnvelope, peekEnvelopeKeyId } from "@/lib/crypto/note-envelope";
@@ -76,6 +77,35 @@ export class EncryptionPolicyVaultStorage implements VaultStorage {
   async readCiphertext(userId: string, filePath: string): Promise<string | null> {
     this.assertUser(userId);
     return this.inner.read(userId, filePath);
+  }
+
+  async readNoteSnapshot(
+    userId: string,
+    path: string,
+  ): Promise<VaultNoteSnapshot | null> {
+    this.assertUser(userId);
+    const inner = this.revisionInner();
+    if (typeof inner.readNoteSnapshot !== "function") {
+      return null;
+    }
+    const snapshot = await inner.readNoteSnapshot(userId, path);
+    if (snapshot && isEncryptedNoteEnvelope(snapshot.content)) {
+      throw new VaultServerEncryptedNoteError();
+    }
+    return snapshot;
+  }
+
+  /** Ciphertext snapshot for hosted API responses (decrypt client-side). */
+  async readCiphertextSnapshot(
+    userId: string,
+    path: string,
+  ): Promise<VaultNoteSnapshot | null> {
+    this.assertUser(userId);
+    const inner = this.revisionInner();
+    if (typeof inner.readNoteSnapshot === "function") {
+      return inner.readNoteSnapshot(userId, path);
+    }
+    return null;
   }
 
   async write(userId: string, filePath: string, content: string): Promise<void> {
@@ -193,18 +223,23 @@ export class EncryptionPolicyVaultStorage implements VaultStorage {
     userId: string,
     revisionId: string,
     markdown: string,
-  ): Promise<void> {
+  ): Promise<"written" | "missing"> {
     this.assertUser(userId);
     if ((await this.ciphertextRequired()) && !isEncryptedNoteEnvelope(markdown)) {
       throw new HostedPlaintextVaultWriteError();
     }
     const inner = this.revisionInner() as {
-      patchRevisionMarkdown?: (uid: string, rid: string, md: string) => Promise<void>;
+      patchRevisionMarkdown?: (
+        uid: string,
+        rid: string,
+        md: string,
+      ) => Promise<void | "written" | "missing">;
     };
     if (typeof inner.patchRevisionMarkdown !== "function") {
       throw new Error("underlying_storage_no_revision_patch");
     }
-    await inner.patchRevisionMarkdown(userId, revisionId, markdown);
+    const result = await inner.patchRevisionMarkdown(userId, revisionId, markdown);
+    return result === "missing" ? "missing" : "written";
   }
 
   async restoreRevision(userId: string, revisionId: string): Promise<NoteHead> {

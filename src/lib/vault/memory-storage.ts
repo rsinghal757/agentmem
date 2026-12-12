@@ -2,6 +2,7 @@ import type {
   NoteHead,
   NoteRevision,
   RevisionCapableVaultStorage,
+  VaultNoteSnapshot,
 } from "@/types/vault";
 import { MemoryVaultSearchIndex } from "@/lib/vault/retrieval/memory-search-index";
 import { upsertSearchDocument } from "@/lib/vault/retrieval/index-sync";
@@ -324,6 +325,22 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     const note = this.getStoredAtPath(userId, filePath);
     if (!note || note.deleted) return null;
     return note.content;
+  }
+
+  async readNoteSnapshot(
+    userId: string,
+    path: string,
+  ): Promise<VaultNoteSnapshot | null> {
+    const note = this.getStoredAtPath(userId, path);
+    if (!note || note.deleted) return null;
+    return {
+      content: note.content,
+      noteId: note.noteId,
+      currentRevisionId: note.currentRevisionId,
+      createdAt: note.createdAt,
+      updatedAt: note.updatedAt,
+      path: note.path,
+    };
   }
 
   private async writeUnlocked(
@@ -831,14 +848,19 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     return (await this.getNoteHeadById(userId, commit.noteId))!;
   }
 
-  async patchNoteContentAtPath(userId: string, path: string, content: string): Promise<void> {
+  async patchNoteContentAtPath(
+    userId: string,
+    path: string,
+    content: string,
+  ): Promise<"written" | "missing"> {
     const note = this.getStoredAtPath(userId, path);
     if (!note || note.deleted) {
-      return;
+      return "missing";
     }
     note.content = content;
     note.updatedAt = Date.now();
     this.putStored(note);
+    return "written";
   }
 
   async listWithUpdatedAt(userId: string): Promise<{ path: string; updatedAt: number }[]> {
@@ -874,16 +896,18 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     userId: string,
     revisionId: string,
     markdown: string,
-  ): Promise<void> {
+  ): Promise<"written" | "missing"> {
     const revision = await this.getRevision(userId, revisionId);
-    if (!revision) return;
+    if (!revision) return "missing";
     revision.markdown = markdown;
     const list = this.revisionsByNote.get(noteIdentityKey(userId, revision.noteId));
-    if (!list) return;
+    if (!list) return "missing";
     const index = list.findIndex((entry) => entry.revisionId === revisionId);
     if (index >= 0) {
       list[index] = revision;
+      return "written";
     }
+    return "missing";
   }
 
   async compareAndSetNoteContent(
@@ -892,12 +916,14 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     expectedContent: string,
     nextContent: string,
   ): Promise<"written" | "conflict" | "deleted" | "missing"> {
-    const existing = await this.read(userId, path);
-    if (existing === null) return "missing";
-    if (!(await this.exists(userId, path))) return "deleted";
-    if (existing !== expectedContent) return "conflict";
-    await this.patchNoteContentAtPath(userId, path, nextContent);
-    return "written";
+    return this.withMutationLock(async () => {
+      const existing = await this.read(userId, path);
+      if (existing === null) return "missing";
+      if (!(await this.exists(userId, path))) return "deleted";
+      if (existing !== expectedContent) return "conflict";
+      await this.patchNoteContentAtPath(userId, path, nextContent);
+      return "written";
+    });
   }
 
   async compareAndSetRevisionMarkdown(
@@ -906,11 +932,49 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     expectedMarkdown: string,
     nextMarkdown: string,
   ): Promise<"written" | "conflict" | "deleted" | "missing"> {
-    const revision = await this.getRevision(userId, revisionId);
-    if (!revision) return "missing";
-    if (revision.markdown !== expectedMarkdown) return "conflict";
-    await this.patchRevisionMarkdown(userId, revisionId, nextMarkdown);
-    return "written";
+    return this.withMutationLock(async () => {
+      const revision = await this.getRevision(userId, revisionId);
+      if (!revision) return "missing";
+      if (revision.markdown !== expectedMarkdown) return "conflict";
+      await this.patchRevisionMarkdown(userId, revisionId, nextMarkdown);
+      return "written";
+    });
+  }
+
+  async compareAndSetNoteAndRevision(
+    userId: string,
+    path: string,
+    revisionId: string,
+    expectedContent: string,
+    nextContent: string,
+  ): Promise<
+    | { status: "written" }
+    | { status: "conflict"; note?: "conflict" | "missing" | "deleted"; revision?: "conflict" | "missing" }
+    | { status: "missing" }
+    | { status: "deleted" }
+  > {
+    return this.withMutationLock(async () => {
+      const revision = await this.getRevision(userId, revisionId);
+      if (!revision) return { status: "missing" as const };
+      if (revision.markdown !== expectedContent) {
+        return { status: "conflict" as const, revision: "conflict" as const };
+      }
+      const note = this.getStoredAtPath(userId, path);
+      if (!note) return { status: "missing" as const };
+      if (note.deleted) return { status: "deleted" as const };
+      if (note.content !== expectedContent) {
+        return { status: "conflict" as const, note: "conflict" as const };
+      }
+      revision.markdown = nextContent;
+      const list = this.revisionsByNote.get(noteIdentityKey(userId, revision.noteId));
+      if (list) {
+        const index = list.findIndex((entry) => entry.revisionId === revisionId);
+        if (index >= 0) list[index] = revision;
+      }
+      note.content = nextContent;
+      note.updatedAt = Date.now();
+      return { status: "written" as const };
+    });
   }
 
   async purgePlaintextRevisionsForUser(userId: string): Promise<number> {

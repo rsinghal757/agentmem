@@ -118,7 +118,34 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
         acceptanceFetch("/api/settings/inference", undefined, userId),
       ]);
 
+      const mode = getClientInferenceMode(userId);
+      const status = getClientByokStatus(userId);
+
       if (!catalogueRes.ok || !prefsRes.ok) {
+        // Accountless / guest local mode: still surface BYOK controls when
+        // hosted settings APIs are unavailable (401 without Clerk keys).
+        if (vaultMode === "local") {
+          setCatalogue({
+            defaultProviderId: "openrouter",
+            providers: [],
+          });
+          setSaved({
+            providerId: status?.providerId ?? "openrouter",
+            modelId: status?.modelId ?? "",
+            providerConsents: {},
+          });
+          setProviderId(status?.providerId ?? "openrouter");
+          setModelId(status?.modelId ?? "");
+          setConsentChecked(true);
+          setInferenceMode(mode);
+          setByokStatus(status);
+          if (status) {
+            setByokProviderKind(status.providerKind);
+            setByokBaseUrl(status.baseUrl ?? "");
+            setByokModelId(status.modelId);
+          }
+          return;
+        }
         throw new Error("Unable to load inference settings.");
       }
 
@@ -143,8 +170,6 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
       );
       setConsentChecked(Boolean(prefsJson.providerConsents[prefsJson.providerId]));
 
-      const mode = getClientInferenceMode(userId);
-      const status = getClientByokStatus(userId);
       setInferenceMode(mode);
       setByokStatus(status);
       if (status) {
@@ -157,7 +182,7 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
     } finally {
       setLoading(false);
     }
-  }, [userId]);
+  }, [userId, vaultMode]);
 
   useEffect(() => {
     void load();
@@ -290,14 +315,25 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
         },
         userId,
       );
-      const data = (await res.json()) as SavedPreferences & {
+      const data = (await res.json().catch(() => ({}))) as SavedPreferences & {
         message?: string;
         error?: string;
       };
-      if (!res.ok) {
+      if (res.ok) {
+        setSaved(data);
+      } else if (vaultMode !== "local") {
         throw new Error(data.message || data.error || "Save failed");
+      } else {
+        // Accountless local: client credentials remain the source of truth.
+        setSaved({
+          providerId: consentProviderId,
+          modelId: model,
+          providerConsents: {
+            ...(saved?.providerConsents ?? {}),
+            [consentProviderId]: new Date().toISOString(),
+          },
+        });
       }
-      setSaved(data);
 
       const status = await saveClientByokCredentials(
         {

@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Hardening: atomic reads, accountless prod, sync caps, V2 enc (2026-12-12)
+
+- Branch `cursor/hardening-atomic-reads-accountless-sync-enc-6fa9` targeting `dev` (from `cd71b5a`, rebased onto #96): (4) `readNoteSnapshot` / `readVaultNoteSnapshot` — IndexedDB single readonly txn + Postgres single SELECT; wired through files POST, vault client, agent `executeVaultRead`, decorators. (5) Accountless production without Clerk keys — `AccountlessIdentityProvider`, guarded Clerk `auth()`, guest header + BYOK local consent synthesis; regressions in `accountless-production.test.ts`. (6) Relay sync never reports complete under REQ hard-caps / same-ts / max-pages — explicit `truncated` on page outcomes + `seenTruncatedPage` drain; incompleteness surfaced. (7) Hosted V2 encryption dual CAS (`compareAndSetNoteAndRevision` + `/api/vault/encryption/cas/head`) with validated conditional updates / typed conflict; `hosted-v2-encryption-atomicity.test.ts`.
+
 ## Encrypted offline hardening (2026-12-12)
 
 - Branch `cursor/encrypted-offline-hardening-51b5` targeting `dev`: (1) offline cold-start fail-closed encryption binding (`offline-encryption-binding`, `EncryptedVaultStorage` refuses plaintext when wrap bound / unbound, `KeylessAccountScopeHost` on `/offline`). (2) Consent-based encrypted guest adoption (`encrypted-guest-adoption` + consent gate UI; decrypt → reseal → verify; abort without switch). (3) Durable local chats preserved across logout/account switch (teardown clears runtime secrets only). Permanent regressions in `offline-encryption-binding.test.ts`, `encrypted-guest-adoption.test.ts`, `durable-chat-account-lifecycle.test.ts`.

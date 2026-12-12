@@ -5,6 +5,7 @@ import type {
   InferenceCredentialMode,
 } from "@/types/inference-credentials";
 import type { InferenceProvider, InferenceProviderRegistry } from "@/types/inference";
+import { isClerkConfigured } from "@/lib/clerk/is-clerk-configured";
 import {
   assertInferenceConsent,
   InferenceConsentRequiredError,
@@ -171,9 +172,26 @@ export async function resolveInferenceForUser(
       ? registry.getProvider(providerId)
       : syntheticRemoteProvider(providerId, modelId);
 
+    // Accountless production (no Clerk): guest BYOK consent is collected in the
+    // client settings UI. When pass-through credentials are present for local
+    // vault mode, synthesize consent so chat does not 403/500 without a hosted
+    // preferences row.
+    let effectiveConsents = consents;
+    if (
+      !isClerkConfigured() &&
+      options?.localVaultMode === true &&
+      byok != null &&
+      !consents[provider.id]
+    ) {
+      effectiveConsents = {
+        ...consents,
+        [provider.id]: new Date().toISOString(),
+      };
+    }
+
     assertConsentOrThrow(
       provider,
-      consents,
+      effectiveConsents,
       {
         defaultProviderId: registry.getDefaultProviderId(),
         providerId: provider.id,

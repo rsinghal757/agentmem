@@ -20,6 +20,14 @@ class FailAtReadStorage extends InMemoryVaultStorage {
     }
     return super.read(userId, filePath);
   }
+
+  /** Item 4: vault_read uses atomic `readNoteSnapshot`, not sequential `read`. */
+  override async readNoteSnapshot(userId: string, path: string) {
+    if (this.shouldFail) {
+      throw new Error("Simulated IDB read rejection");
+    }
+    return super.readNoteSnapshot(userId, path);
+  }
 }
 
 class FailAtDeleteStorage extends InMemoryVaultStorage {

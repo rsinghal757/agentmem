@@ -7,6 +7,8 @@ import { createNoteRevision } from "@/lib/vault/note-revision-engine";
 import type { Event } from "nostr-tools";
 import type { RelayPublisher } from "./relay-publisher";
 import {
+  PAGINATION_MAX_PAGES,
+  PAGINATION_RELAY_HARD_CAP,
   PAGINATION_TIMESTAMP_TIE_OVERFLOW,
   pullRevisionEventsFromRelay,
 } from "./relay-revision-query";
@@ -20,6 +22,24 @@ function cappedPublisher(events: Event[], reqCap: number): RelayPublisher {
         reqCap,
       );
       return page.slice(0, cap);
+    },
+    async queryEventsPage(_relayUrl, filter) {
+      const page = queryMockRelayEvents(events, [
+        filter as Parameters<typeof queryMockRelayEvents>[1][0],
+      ]);
+      const requested =
+        typeof filter.limit === "number" ? filter.limit : page.length;
+      const cap = Math.min(requested, reqCap);
+      const sliced = page.slice(0, cap);
+      const truncated =
+        Number.isFinite(reqCap) &&
+        sliced.length === reqCap &&
+        page.length > reqCap;
+      return {
+        status: "complete" as const,
+        events: sliced,
+        ...(truncated ? { truncated: true } : {}),
+      };
     },
     async publish() {
       return [];
@@ -145,5 +165,47 @@ describe("pullRevisionEventsFromRelay pagination boundaries", () => {
     expect(pull.events).toHaveLength(12);
     const ids = new Set(pull.events.map((event) => event.id));
     expect(ids.size).toBe(12);
+  });
+
+  test("Item 6: same-timestamp boundary under hard-cap must not report complete", async () => {
+    // 8 events at one created_at; relay hard-caps at 5; client pageSize 10.
+    // A naive drain treats the capped probe as exhausted and falsely completes.
+    const rows = Array.from({ length: 8 }, (_, index) => ({
+      createdAt: 9_000,
+      path: `same-ts-${index}.md`,
+    }));
+    const events = await seedEvents({ signer, pubkey, vaultId, rows });
+    const publisher = cappedPublisher(events, 5);
+    const pull = await pullRevisionEventsFromRelay(
+      publisher,
+      relayUrl,
+      { authors: [pubkey], vaultId },
+      { pageSize: 10 },
+    );
+    expect(pull.status).toBe("error");
+    if (pull.status === "error") {
+      expect(pull.error).toBe(PAGINATION_RELAY_HARD_CAP);
+    }
+    expect(pull.events.length).toBeLessThan(8);
+  });
+
+  test("Item 6: max-page budget returns incomplete instead of false complete", async () => {
+    const rows = Array.from({ length: 20 }, (_, index) => ({
+      createdAt: 20_000 - index,
+      path: `maxpage-${index}.md`,
+    }));
+    const events = await seedEvents({ signer, pubkey, vaultId, rows });
+    const publisher = cappedPublisher(events, Number.POSITIVE_INFINITY);
+    const pull = await pullRevisionEventsFromRelay(
+      publisher,
+      relayUrl,
+      { authors: [pubkey], vaultId },
+      { pageSize: 3, maxPages: 2 },
+    );
+    expect(pull.status).toBe("error");
+    if (pull.status === "error") {
+      expect(pull.error).toBe(PAGINATION_MAX_PAGES);
+    }
+    expect(pull.events.length).toBeLessThan(20);
   });
 });

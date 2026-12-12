@@ -166,25 +166,23 @@ export async function executeVaultRead(
 ) {
   const normalizedPath = normalizeVaultPath(path);
   try {
-    const content = await storage.read(userId, normalizedPath);
-    if (isVaultNoteContentMissing(content)) {
+    const { readVaultNoteSnapshot } = await import("@/lib/vault/note-snapshot");
+    const snapshot = await readVaultNoteSnapshot(storage, userId, normalizedPath);
+    if (!snapshot || isVaultNoteContentMissing(snapshot.content)) {
       rememberRevision(context, normalizedPath, null);
       return { found: false as const, path: normalizedPath };
     }
-    const metadata = parseFrontmatter(content);
-    const wikilinks = extractWikilinks(content);
-    const head = isRevisionCapableStorage(storage)
-      ? await storage.getNoteHead(userId, normalizedPath)
-      : null;
-    const currentRevisionId = head?.currentRevisionId ?? null;
+    const metadata = parseFrontmatter(snapshot.content);
+    const wikilinks = extractWikilinks(snapshot.content);
+    const currentRevisionId = snapshot.currentRevisionId;
     rememberRevision(context, normalizedPath, currentRevisionId);
     return {
       found: true as const,
-      content,
+      content: snapshot.content,
       metadata,
       wikilinks,
       path: normalizedPath,
-      noteId: head?.noteId ?? null,
+      noteId: snapshot.noteId || null,
       currentRevisionId,
     };
   } catch (error) {

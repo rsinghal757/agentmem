@@ -18,7 +18,11 @@ type StorageBackend = {
   create: () => Promise<{
     inner: RevisionCapableVaultStorage & {
       read: (userId: string, path: string) => Promise<string | null>;
-      patchNoteContentAtPath?: (userId: string, path: string, content: string) => Promise<void>;
+      patchNoteContentAtPath?: (
+        userId: string,
+        path: string,
+        content: string,
+      ) => Promise<void | "written" | "missing">;
     };
     clear: () => Promise<void>;
   }>;

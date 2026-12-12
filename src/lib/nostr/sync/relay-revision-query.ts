@@ -5,7 +5,10 @@ import type { RelayPageQueryOutcome, RelayPublisher } from "./relay-publisher";
 import { DEFAULT_RELAY_PAGE_TIMEOUT_MS } from "./relay-publisher";
 
 export const DEFAULT_RELAY_QUERY_PAGE_SIZE = 200;
+export const DEFAULT_RELAY_QUERY_MAX_PAGES = 500;
 export const PAGINATION_TIMESTAMP_TIE_OVERFLOW = "pagination_timestamp_tie_overflow";
+export const PAGINATION_MAX_PAGES = "pagination_max_pages";
+export const PAGINATION_RELAY_HARD_CAP = "pagination_relay_hard_cap";
 
 export type RelayRevisionQueryFilter = {
   authors: string[];
@@ -21,6 +24,8 @@ export type RelayPullOutcome =
 export type RelayRevisionQueryOptions = {
   pageSize?: number;
   pageTimeoutMs?: number;
+  /** Safety budget: never mark complete after this many non-empty pages. */
+  maxPages?: number;
 };
 
 function sortNewestFirst(events: Event[]): Event[] {
@@ -101,16 +106,38 @@ async function finishDrainOrOverflow(
   params: FilterParams,
   createdAt: number,
   collected: Event[],
-): Promise<{ kind: "continue"; until: number } | { kind: "overflow" }> {
+  observedMaxPageSize: number,
+  seenTruncatedPage: boolean,
+): Promise<
+  | { kind: "continue"; until: number }
+  | { kind: "overflow"; error: string }
+> {
   const atTimestamp = countCollectedAtTimestamp(collected, createdAt);
+  const probeRequested = params.limit + 1;
   const probe = await probeTimestampCardinality(publisher, params, createdAt);
   if (probe.status === "incomplete") {
-    return { kind: "overflow" };
+    return { kind: "overflow", error: PAGINATION_TIMESTAMP_TIE_OVERFLOW };
   }
-  if (probe.count <= params.limit || atTimestamp >= probe.count) {
+
+  // Hard-cap ambiguity: a prior page was truncated by a relay REQ cap, and the
+  // cardinality probe returns exactly the observed capped page size while asking
+  // for more. More same-`created_at` events may exist — never treat as exhausted.
+  const probeHitHardCap =
+    seenTruncatedPage &&
+    observedMaxPageSize > 0 &&
+    probe.count === observedMaxPageSize &&
+    probe.count < probeRequested;
+  if (probeHitHardCap) {
+    return { kind: "overflow", error: PAGINATION_RELAY_HARD_CAP };
+  }
+
+  if (probe.count >= probeRequested && atTimestamp < probe.count) {
+    return { kind: "overflow", error: PAGINATION_TIMESTAMP_TIE_OVERFLOW };
+  }
+  if (atTimestamp >= probe.count || probe.count < probeRequested) {
     return { kind: "continue", until: Math.max(0, createdAt - 1) };
   }
-  return { kind: "overflow" };
+  return { kind: "overflow", error: PAGINATION_TIMESTAMP_TIE_OVERFLOW };
 }
 
 /** Backwards pagination (`until` + `limit`) for kind-78 revision pulls with vault tag filter. */
@@ -121,10 +148,14 @@ export async function pullRevisionEventsFromRelay(
   options?: RelayRevisionQueryOptions,
 ): Promise<RelayPullOutcome> {
   const limit = options?.pageSize ?? DEFAULT_RELAY_QUERY_PAGE_SIZE;
+  const maxPages = options?.maxPages ?? DEFAULT_RELAY_QUERY_MAX_PAGES;
   const seen = new Set<string>();
   const collected: Event[] = [];
   let until: number | undefined = undefined;
   let drainBoundaryAt: number | null = null;
+  let observedMaxPageSize = 0;
+  let seenTruncatedPage = false;
+  let pagesFetched = 0;
 
   const params: FilterParams = { ...filter, relayUrl, limit };
   const pageTimeoutMs = options?.pageTimeoutMs ?? DEFAULT_RELAY_PAGE_TIMEOUT_MS;
@@ -140,6 +171,9 @@ export async function pullRevisionEventsFromRelay(
         };
       }
       const page = pageOutcome.events;
+      if (pageOutcome.truncated === true) {
+        seenTruncatedPage = true;
+      }
       const sorted = sortNewestFirst(page);
       let newInPage = 0;
       for (const event of sorted) {
@@ -151,6 +185,29 @@ export async function pullRevisionEventsFromRelay(
 
       if (sorted.length === 0) {
         return { status: "complete", events: collected };
+      }
+
+      pagesFetched += 1;
+      observedMaxPageSize = Math.max(observedMaxPageSize, sorted.length);
+      // Infer truncation when a non-empty page is shorter than requested limit
+      // but we later discover more events (seenTruncatedPage set below on the
+      // subsequent page). Also treat an explicit truncated flag from the relay
+      // adapter. For same-timestamp drains, a short page under the client limit
+      // is only treated as a hard-cap when truncated was signaled.
+      const requestedLimit = limit;
+      if (
+        sorted.length < requestedLimit &&
+        sorted.length > 0 &&
+        pageOutcome.truncated === true
+      ) {
+        seenTruncatedPage = true;
+      }
+      if (pagesFetched > maxPages) {
+        return {
+          status: "error",
+          events: collected,
+          error: PAGINATION_MAX_PAGES,
+        };
       }
 
       const newestInPage = sorted[0];
@@ -170,12 +227,14 @@ export async function pullRevisionEventsFromRelay(
             params,
             drainBoundaryAt,
             collected,
+            observedMaxPageSize,
+            seenTruncatedPage,
           );
           if (finish.kind === "overflow") {
             return {
               status: "error",
               events: collected,
-              error: PAGINATION_TIMESTAMP_TIE_OVERFLOW,
+              error: finish.error,
             };
           }
           until = finish.until;

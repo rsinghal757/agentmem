@@ -2,6 +2,7 @@ import type {
   NoteHead,
   NoteRevision,
   RevisionCapableVaultStorage,
+  VaultNoteSnapshot,
 } from "@/types/vault";
 import { IndexedDbVaultSearchIndex } from "@/lib/vault/retrieval/indexeddb-search-index";
 import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
@@ -541,6 +542,26 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     const record = await this.getRecord(userId, filePath);
     if (!record || record.deleted) return null;
     return record.content;
+  }
+
+  /**
+   * Single IndexedDB readonly transaction: content + revision head metadata.
+   * Avoids torn reads when a concurrent write commits between `read` and `getNoteHead`.
+   */
+  async readNoteSnapshot(
+    userId: string,
+    path: string,
+  ): Promise<VaultNoteSnapshot | null> {
+    const record = await this.getRecord(userId, path);
+    if (!record || record.deleted) return null;
+    return {
+      content: record.content,
+      noteId: record.noteId,
+      currentRevisionId: record.currentRevisionId,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+      path: record.path,
+    };
   }
 
   async write(userId: string, filePath: string, content: string): Promise<void> {
@@ -1216,7 +1237,7 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     userId: string,
     revisionId: string,
     markdown: string,
-  ): Promise<void> {
+  ): Promise<"written" | "missing"> {
     const db = await this.openDatabase();
     const tx = db.transaction(VAULT_IDB_REVISIONS_STORE, "readwrite");
     const store = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
@@ -1225,10 +1246,11 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     );
     if (!record) {
       await idbTransactionDone(tx);
-      return;
+      return "missing";
     }
     store.put({ ...record, markdown });
     await idbTransactionDone(tx);
+    return "written";
   }
 
   async compareAndSetNoteContent(
@@ -1287,7 +1309,64 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     return "written";
   }
 
-  async patchNoteContentAtPath(userId: string, path: string, content: string): Promise<void> {
+  async compareAndSetNoteAndRevision(
+    userId: string,
+    path: string,
+    revisionId: string,
+    expectedContent: string,
+    nextContent: string,
+  ): Promise<
+    | { status: "written" }
+    | { status: "conflict"; note?: "conflict" | "missing" | "deleted"; revision?: "conflict" | "missing" }
+    | { status: "missing" }
+    | { status: "deleted" }
+  > {
+    const db = await this.openDatabase();
+    const normalizedPath = normalizeVaultPath(path);
+    const tx = db.transaction([...VAULT_CORE_MUTATION_STORES], "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const noteHeads = tx.objectStore(VAULT_IDB_NOTE_HEADS_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const revRecord = await idbRequest<VaultRevisionRecord | undefined>(
+      revisions.get(revisionRecordKey(userId, revisionId)),
+    );
+    if (!revRecord) {
+      await idbTransactionDone(tx);
+      return { status: "missing" };
+    }
+    if (revRecord.markdown !== expectedContent) {
+      await idbTransactionDone(tx);
+      return { status: "conflict", revision: "conflict" };
+    }
+
+    const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+    if (!existing) {
+      await idbTransactionDone(tx);
+      return { status: "missing" };
+    }
+    if (existing.deleted) {
+      await idbTransactionDone(tx);
+      return { status: "deleted" };
+    }
+    if (existing.content !== expectedContent) {
+      await idbTransactionDone(tx);
+      return { status: "conflict", note: "conflict" };
+    }
+
+    revisions.put({ ...revRecord, markdown: nextContent });
+    const updated = { ...existing, content: nextContent };
+    notes.put(updated);
+    syncNoteHeadRow(noteHeads, updated);
+    await idbTransactionDone(tx);
+    return { status: "written" };
+  }
+
+  async patchNoteContentAtPath(
+    userId: string,
+    path: string,
+    content: string,
+  ): Promise<"written" | "missing"> {
     const db = await this.openDatabase();
     const normalizedPath = normalizeVaultPath(path);
     const tx = db.transaction([VAULT_IDB_STORE, VAULT_IDB_NOTE_HEADS_STORE], "readwrite");
@@ -1296,12 +1375,13 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
     if (!existing || existing.deleted) {
       await idbTransactionDone(tx);
-      return;
+      return "missing";
     }
     const updated = { ...existing, content };
     notes.put(updated);
     syncNoteHeadRow(noteHeads, updated);
     await idbTransactionDone(tx);
+    return "written";
   }
 
   async list(

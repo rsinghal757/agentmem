@@ -150,6 +150,20 @@ export interface VaultStorage {
   exists(userId: string, path: string): Promise<boolean>;
 }
 
+/**
+ * Atomic content + revision-head snapshot for a live note.
+ * Backends must load these fields in one readonly transaction / one SQL statement
+ * so concurrent writers cannot tear content from rev N vs currentRevisionId from N+1.
+ */
+export type VaultNoteSnapshot = {
+  content: string;
+  noteId: string;
+  currentRevisionId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  path: string;
+};
+
 /** Outcome of an atomic expectedRevisionId compare-and-swap mutation. */
 export type ExpectedRevisionMutationOutcome = "written" | "deleted" | "conflict";
 
@@ -158,6 +172,15 @@ export interface RevisionCapableVaultStorage extends VaultStorage {
   getNoteHead(userId: string, path: string): Promise<NoteHead | null>;
   getNoteHeadById(userId: string, noteId: string): Promise<NoteHead | null>;
   listNoteHeads(userId: string): Promise<NoteHead[]>;
+  /**
+   * Read note content and revision head metadata atomically.
+   * Optional only for thin adapters that cannot implement it; callers should
+   * prefer this over composing `read` + `getNoteHead`.
+   */
+  readNoteSnapshot?(
+    userId: string,
+    path: string,
+  ): Promise<VaultNoteSnapshot | null>;
   moveNote(
     userId: string,
     fromPath: string,

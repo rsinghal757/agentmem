@@ -507,4 +507,119 @@ describe("relay sync completeness (P1-1)", () => {
       badRelay.stop();
     }
   }, 30_000);
+
+  test("5. multi-relay partial hard-cap never marks sync complete", async () => {
+    const secret = generateSecretKey();
+    const signer = new MemoryNostrSigner(secret);
+    const pubkey = getPublicKey(secret);
+    const userId = `partial-cap-${randomUUID()}`;
+    const cursors = createTestSyncCursorStorage(
+      indexedDB,
+      `partial-cap-cursor-${randomUUID()}`,
+    );
+    const outbox = createTestSyncOutboxStorage(
+      indexedDB,
+      `partial-cap-outbox-${randomUUID()}`,
+    );
+    const storage = new IndexedDbVaultStorage(
+      indexedDB,
+      `partial-cap-vault-${randomUUID()}`,
+    );
+    const vaultId = (await reconcileSyncVaultIdentity({ userId, outbox, signer }))!;
+
+    const tieTs = 1_700_000_100;
+    const cappedEvents: Event[] = [];
+    for (let index = 0; index < 6; index += 1) {
+      const revision = createNoteRevision({
+        noteId: randomUUID(),
+        revisionId: randomUUID(),
+        path: `cap-${index}.md`,
+        markdown: `body-${index}`,
+        operation: "create",
+        parentRevisionIds: [],
+        timestamp: tieTs * 1000,
+      });
+      const { event } = await buildSignedRevisionEvent({
+        signer,
+        authorPubkeyHex: pubkey,
+        vaultId,
+        revision,
+        created_at: tieTs,
+      });
+      cappedEvents.push(event);
+    }
+    const openRevision = createNoteRevision({
+      noteId: randomUUID(),
+      revisionId: randomUUID(),
+      path: "open.md",
+      markdown: "open",
+      operation: "create",
+      parentRevisionIds: [],
+      timestamp: (tieTs - 10) * 1000,
+    });
+    const { event: openEvent } = await buildSignedRevisionEvent({
+      signer,
+      authorPubkeyHex: pubkey,
+      vaultId,
+      revision: openRevision,
+      created_at: tieTs - 10,
+    });
+
+    const cappedUrl = "ws://mock-capped";
+    const openUrl = "ws://mock-open";
+    const publisher: RelayPublisher = {
+      async queryEvents() {
+        return [];
+      },
+      async queryEventsPage(relayUrl, filter) {
+        const source = relayUrl === cappedUrl ? cappedEvents : [openEvent];
+        const page = queryMockRelayEvents(source, [
+          filter as Parameters<typeof queryMockRelayEvents>[1][0],
+        ]);
+        const requested =
+          typeof filter.limit === "number" ? filter.limit : page.length;
+        if (relayUrl === cappedUrl) {
+          const cap = 3;
+          const sliced = page.slice(0, Math.min(requested, cap));
+          const truncated = sliced.length === cap && page.length > cap;
+          return {
+            status: "complete" as const,
+            events: sliced,
+            ...(truncated ? { truncated: true } : {}),
+          };
+        }
+        return { status: "complete" as const, events: page };
+      },
+      async publish() {
+        return [];
+      },
+      destroy() {},
+    };
+
+    const pull = await pullRevisionsFromRelaysWithCursors({
+      userId,
+      signer,
+      settings: {
+        version: 1,
+        syncEnabled: true,
+        relayUrls: [cappedUrl, openUrl],
+      },
+      storage,
+      vaultId,
+      publisher,
+      cursors,
+      forceFullHistory: true,
+      relayQueryPageSize: 10,
+    });
+
+    expect(pull.complete).toBe(false);
+    expect(pull.incompleteRelays.some((row) => row.relayUrl === cappedUrl)).toBe(
+      true,
+    );
+    expect((await cursors.getCursor(userId, vaultId, cappedUrl))?.hydrated).not.toBe(
+      true,
+    );
+    const meta = await cursors.getReconcileMeta(userId, vaultId);
+    expect(meta?.lastFullReconciliationAt ?? 0).toBe(0);
+  });
 });

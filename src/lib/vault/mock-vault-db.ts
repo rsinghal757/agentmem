@@ -287,14 +287,26 @@ export function createMockVaultDb(options?: {
           },
         };
       },
-      update() {
+      update(table?: typeof vaultNotes | typeof vaultNoteRevisions) {
         return {
           set(values: Record<string, unknown>) {
             return {
               where(clause: unknown) {
-                if (vanishHeadUpdatesRemaining > 0) {
+                if (vanishHeadUpdatesRemaining > 0 && table !== vaultNoteRevisions) {
                   vanishHeadUpdatesRemaining -= 1;
                   return { returning: async () => [] as NoteRow[] };
+                }
+                if (table === vaultNoteRevisions) {
+                  const updated: RevRow[] = [];
+                  for (const row of txnRevisions!) {
+                    if (matchRevisionWhere(row, clause)) {
+                      if (values.content !== undefined) {
+                        row.content = values.content as string;
+                      }
+                      updated.push(row);
+                    }
+                  }
+                  return { returning: async () => updated };
                 }
                 const updated: NoteRow[] = [];
                 for (const row of txnNotes!) {
@@ -434,22 +446,31 @@ export function createMockVaultDb(options?: {
                     : revisions.filter((r) => matchRevisionWhere(r, clause));
                 const projected = rows.map((row) => {
                   const out: Record<string, unknown> = {};
-                  for (const value of Object.values(projection)) {
-                    if (value === vaultNotes.content) out.content = (row as NoteRow).content;
-                    if (value === vaultNotes.path) out.path = (row as NoteRow).path;
-                    if (value === vaultNotes.title) out.title = (row as NoteRow).title ?? null;
-                    if (value === vaultNotes.tags) out.tags = (row as NoteRow).tags ?? null;
+                  for (const [alias, value] of Object.entries(projection)) {
+                    if (value === vaultNotes.content) out[alias] = (row as NoteRow).content;
+                    if (value === vaultNotes.path) out[alias] = (row as NoteRow).path;
+                    if (value === vaultNotes.noteId) out[alias] = (row as NoteRow).noteId;
+                    if (value === vaultNotes.title) out[alias] = (row as NoteRow).title ?? null;
+                    if (value === vaultNotes.tags) out[alias] = (row as NoteRow).tags ?? null;
                     if (value === vaultNotes.searchBody) {
-                      out.searchBody = (row as NoteRow).searchBody ?? null;
+                      out[alias] = (row as NoteRow).searchBody ?? null;
                     }
                     if (value === vaultNotes.embeddingJson) {
-                      out.embeddingJson = (row as NoteRow).embeddingJson ?? null;
+                      out[alias] = (row as NoteRow).embeddingJson ?? null;
                     }
                     if (value === vaultNotes.currentRevisionId) {
-                      out.revisionId = (row as NoteRow).currentRevisionId ?? null;
+                      // Preserve alias so callers projecting `currentRevisionId`
+                      // and legacy `revisionId` both work.
+                      out[alias] = (row as NoteRow).currentRevisionId ?? null;
+                    }
+                    if (value === vaultNotes.createdAt) {
+                      out[alias] = (row as NoteRow).createdAt;
+                    }
+                    if (value === vaultNotes.updatedAt) {
+                      out[alias] = (row as NoteRow).updatedAt;
                     }
                     if (value === vaultNoteRevisions.content) {
-                      out.content = (row as RevRow).content;
+                      out[alias] = (row as RevRow).content;
                     }
                   }
                   return out;

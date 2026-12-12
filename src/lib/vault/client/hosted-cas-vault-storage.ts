@@ -1,7 +1,15 @@
-import type { NoteHead, NoteRevision, RevisionCapableVaultStorage } from "@/types/vault";
+import type {
+  NoteHead,
+  NoteRevision,
+  RevisionCapableVaultStorage,
+  VaultNoteSnapshot,
+} from "@/types/vault";
 import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import { normalizeVaultPath } from "@/lib/vault/paths";
-import type { VaultRawBlobCasOutcome } from "@/lib/crypto/vault-raw-blob-cas";
+import type {
+  VaultDualBlobCasOutcome,
+  VaultRawBlobCasOutcome,
+} from "@/lib/crypto/vault-raw-blob-cas";
 
 /**
  * Browser-only hosted Postgres adapter for zero-knowledge CAS sealing.
@@ -10,7 +18,14 @@ import type { VaultRawBlobCasOutcome } from "@/lib/crypto/vault-raw-blob-cas";
 export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
   constructor(private readonly userId: string) {}
 
-  async readCiphertext(_userId: string, path: string): Promise<string | null> {
+  private async fetchFileSnapshot(path: string): Promise<{
+    content: string;
+    noteId: string | null;
+    currentRevisionId: string | null;
+    path: string;
+    updatedAt?: number;
+    createdAt?: number;
+  } | null> {
     const response = await fetch("/api/vault/files", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -20,12 +35,39 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
     if (!response.ok) {
       throw new Error("hosted_read_failed");
     }
-    const payload = (await response.json()) as { content: string };
-    return payload.content;
+    return (await response.json()) as {
+      content: string;
+      noteId: string | null;
+      currentRevisionId: string | null;
+      path: string;
+      updatedAt?: number;
+      createdAt?: number;
+    };
+  }
+
+  async readCiphertext(_userId: string, path: string): Promise<string | null> {
+    const payload = await this.fetchFileSnapshot(path);
+    return payload?.content ?? null;
   }
 
   async read(userId: string, path: string): Promise<string | null> {
     return this.readCiphertext(userId, path);
+  }
+
+  async readNoteSnapshot(
+    userId: string,
+    path: string,
+  ): Promise<VaultNoteSnapshot | null> {
+    const payload = await this.fetchFileSnapshot(path);
+    if (!payload?.noteId) return null;
+    return {
+      content: payload.content,
+      noteId: payload.noteId,
+      currentRevisionId: payload.currentRevisionId,
+      createdAt: payload.createdAt ?? Date.now(),
+      updatedAt: payload.updatedAt ?? Date.now(),
+      path: payload.path,
+    };
   }
 
   async write(): Promise<void> {
@@ -54,26 +96,15 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
   }
 
   async getNoteHead(userId: string, path: string): Promise<NoteHead | null> {
-    const response = await fetch("/api/vault/files", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: normalizeVaultPath(path) }),
-    });
-    if (response.status === 404) return null;
-    if (!response.ok) return null;
-    const payload = (await response.json()) as {
-      path: string;
-      noteId: string | null;
-      currentRevisionId: string | null;
-    };
-    if (!payload.noteId) return null;
+    const snapshot = await this.readNoteSnapshot(userId, path);
+    if (!snapshot) return null;
     return {
       userId,
-      noteId: payload.noteId,
-      path: payload.path,
-      currentRevisionId: payload.currentRevisionId,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      noteId: snapshot.noteId,
+      path: snapshot.path,
+      currentRevisionId: snapshot.currentRevisionId,
+      createdAt: snapshot.createdAt,
+      updatedAt: snapshot.updatedAt,
     };
   }
 
@@ -163,6 +194,33 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
     }
     const payload = (await response.json()) as { outcome?: VaultRawBlobCasOutcome };
     return payload.outcome ?? "conflict";
+  }
+
+  async compareAndSetNoteAndRevision(
+    userId: string,
+    path: string,
+    revisionId: string,
+    expectedContent: string,
+    nextContent: string,
+  ): Promise<VaultDualBlobCasOutcome> {
+    if (!isEncryptedNoteEnvelope(nextContent)) {
+      throw new Error("hosted_cas_requires_ciphertext");
+    }
+    const response = await fetch("/api/vault/encryption/cas/head", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        path: normalizeVaultPath(path),
+        revisionId,
+        expectedContent,
+        nextContent,
+      }),
+    });
+    if (!response.ok) {
+      throw new Error("hosted_dual_cas_failed");
+    }
+    const payload = (await response.json()) as { outcome?: VaultDualBlobCasOutcome };
+    return payload.outcome ?? { status: "conflict" };
   }
 
   async restoreRevision(): Promise<NoteHead> {

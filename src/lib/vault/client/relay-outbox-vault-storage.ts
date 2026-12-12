@@ -2,6 +2,7 @@ import type {
   NoteHead,
   NoteRevision,
   RevisionCapableVaultStorage,
+  VaultNoteSnapshot,
   VaultStorage,
 } from "@/types/vault";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
@@ -65,6 +66,16 @@ export class RelayOutboxVaultStorage implements RevisionCapableVaultStorage {
 
   read(userId: string, path: string) {
     return this.inner.read(userId, path);
+  }
+
+  readNoteSnapshot(
+    userId: string,
+    path: string,
+  ): Promise<VaultNoteSnapshot | null> {
+    if (typeof this.revisionInner.readNoteSnapshot === "function") {
+      return this.revisionInner.readNoteSnapshot(userId, path);
+    }
+    return Promise.resolve(null);
   }
 
   async write(userId: string, path: string, content: string): Promise<void> {
