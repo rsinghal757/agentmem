@@ -23,12 +23,10 @@ describe("LocalKeyNostrSigner", () => {
   test("disconnect clears memory but keeps persisted key", async () => {
     const driver = createMemoryDriver();
     const secret = generateSecretKey();
-    const signer = LocalKeyNostrSigner.fromSecretKey(secret, {
-      persist: true,
+    const signer = await LocalKeyNostrSigner.createPersisted(secret, {
       acknowledgedRisk: true,
       driver,
     });
-    await signer.awaitPersistence();
     const pubkey = await signer.getPublicKey();
     await signer.disconnect();
     expect(LocalKeyNostrSigner.hasPersistedKey(driver)).toBe(true);
@@ -39,12 +37,10 @@ describe("LocalKeyNostrSigner", () => {
 
   test("forgetStoredKey removes persisted material", async () => {
     const driver = createMemoryDriver();
-    const signer = LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
-      persist: true,
+    const signer = await LocalKeyNostrSigner.createPersisted(generateSecretKey(), {
       acknowledgedRisk: true,
       driver,
     });
-    await signer.awaitPersistence();
     const pubkey = await signer.getPublicKey();
     await signer.forgetStoredKey({ expectedExistingPubkey: pubkey });
     expect(driver.raw.get(LOCAL_NOSTR_KEY_STORAGE_KEY)).toBeUndefined();
@@ -65,6 +61,18 @@ describe("LocalKeyNostrSigner", () => {
     ).toThrow(/Invalid secp256k1/);
 
     expect(bytesToHex((await readLocalNostrKeySecret(driver))!)).toBe(bytesToHex(before!));
+  });
+
+  test("fromSecretKey does not bind to storage until persistence completes", async () => {
+    const driver = createMemoryDriver();
+    const signer = LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
+      persist: true,
+      acknowledgedRisk: true,
+      driver,
+    });
+    expect(driver.raw.get(LOCAL_NOSTR_KEY_STORAGE_KEY)).toBeUndefined();
+    await signer.awaitPersistence();
+    expect(driver.raw.get(LOCAL_NOSTR_KEY_STORAGE_KEY)).toBeTruthy();
   });
 
   test("persist refuses overwrite without replaceExisting", async () => {
@@ -123,12 +131,10 @@ describe("LocalKeyNostrSigner", () => {
 
   test("forgetStoredKey rejects if key changed between opening and confirming forget", async () => {
     const driver = createMemoryDriver();
-    const signer = LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
-      persist: true,
+    const signer = await LocalKeyNostrSigner.createPersisted(generateSecretKey(), {
       acknowledgedRisk: true,
       driver,
     });
-    await signer.awaitPersistence();
     await expect(
       signer.forgetStoredKey({ expectedExistingPubkey: getPublicKey(generateSecretKey()) }),
     ).rejects.toThrow(/local_key_storage_changed/);
@@ -139,13 +145,10 @@ describe("LocalKeyNostrSigner", () => {
     const peer = () => getPublicKey(generateSecretKey());
 
     async function persistedSigner(driver: ReturnType<typeof createMemoryDriver>) {
-      const signer = LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
-        persist: true,
+      return LocalKeyNostrSigner.createPersisted(generateSecretKey(), {
         acknowledgedRisk: true,
         driver,
       });
-      await signer.awaitPersistence();
-      return signer;
     }
 
     const template = () => ({

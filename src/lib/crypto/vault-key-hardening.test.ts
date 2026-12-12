@@ -19,8 +19,16 @@ import {
   newPbkdf2Salt,
 } from "./web-crypto";
 import { bytesToBase64 } from "./base64";
-import { WRAPPED_VAULT_KEY_STORAGE_KEY, VAULT_ENCRYPTION_ENABLED_KEY } from "./constants";
+import {
+  WRAPPED_VAULT_KEY_STORAGE_KEY,
+  VAULT_ENCRYPTION_ENABLED_KEY,
+} from "./constants";
 import { VaultKeySession, resetVaultKeySessionForTests } from "./vault-session";
+import {
+  readPendingWrappedVaultKey,
+  VAULT_KEY_ROTATION_STATE_KEY,
+  WRAPPED_VAULT_KEY_PENDING_STORAGE_KEY,
+} from "./vault-rotation-storage";
 
 async function wrapVaultKeyLegacyV1ForTests(
   vaultKey: Uint8Array,
@@ -115,5 +123,51 @@ describe("vault key hardening", () => {
     const upgraded = session.getWrappedRecord();
     expect(upgraded?.version).toBe(2);
     expect(wrappedVaultKeyNeedsUpgrade(upgraded!)).toBe(false);
+  });
+
+  test("unlock during pending rotation upgrades active wrap using active key-ring entry", async () => {
+    const driver = new Map<string, string>();
+    const ls = {
+      getItem: (k: string) => driver.get(k) ?? null,
+      setItem: (k: string, v: string) => void driver.set(k, v),
+      removeItem: (k: string) => void driver.delete(k),
+    };
+    const activeMaterial = generateVaultKeyMaterial();
+    const activeKeyId = "kid-active";
+    const legacyActive = await wrapVaultKeyLegacyV1ForTests(activeMaterial.vaultKey, "pw", {
+      vaultId: "vault-shared",
+      keyId: activeKeyId,
+      acknowledgedLockout: true,
+    });
+    const pendingMaterial = generateVaultKeyMaterial();
+    pendingMaterial.vaultId = "vault-shared";
+    const pendingWrap = await wrapVaultKey(pendingMaterial.vaultKey, "pw", {
+      vaultId: "vault-shared",
+      keyId: pendingMaterial.keyId,
+      acknowledgedLockout: true,
+    });
+    ls.setItem(WRAPPED_VAULT_KEY_STORAGE_KEY, JSON.stringify(legacyActive));
+    ls.setItem(WRAPPED_VAULT_KEY_PENDING_STORAGE_KEY, JSON.stringify(pendingWrap));
+    ls.setItem(
+      VAULT_KEY_ROTATION_STATE_KEY,
+      JSON.stringify({
+        version: 1,
+        previousKeyId: activeKeyId,
+        newKeyId: pendingMaterial.keyId,
+        startedAt: new Date().toISOString(),
+      }),
+    );
+    ls.setItem(VAULT_ENCRYPTION_ENABLED_KEY, "1");
+    const session = new VaultKeySession(ls);
+    resetVaultKeySessionForTests(session);
+    await session.unlock("pw");
+    const activeWrap = session.getWrappedRecord();
+    expect(activeWrap?.keyId).toBe(activeKeyId);
+    expect(activeWrap?.version).toBe(2);
+    const unwrappedActive = await unwrapVaultKey(activeWrap!, "pw");
+    expect(Array.from(unwrappedActive)).toEqual(Array.from(activeMaterial.vaultKey));
+    const pendingRecord = readPendingWrappedVaultKey(ls);
+    const unwrappedPending = await unwrapVaultKey(pendingRecord!, "pw");
+    expect(Array.from(unwrappedPending)).toEqual(Array.from(pendingMaterial.vaultKey));
   });
 });

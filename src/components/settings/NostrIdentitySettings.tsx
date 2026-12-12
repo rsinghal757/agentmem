@@ -282,8 +282,7 @@ export function NostrIdentitySettings() {
     setError(null);
     setBusy("local-generate");
     try {
-      const signer = LocalKeyNostrSigner.fromSecretKey(generateSecretKey(), {
-        persist: true,
+      const signer = await LocalKeyNostrSigner.createPersisted(generateSecretKey(), {
         acknowledgedRisk: true,
         replaceExisting: replacingStoredKey,
         expectedExistingPubkey: replaceTargetPubkeyHex ?? undefined,
@@ -330,8 +329,7 @@ export function NostrIdentitySettings() {
     setBusy("local-import");
     try {
       const secret = parseImportedNsec(importNsec);
-      const signer = LocalKeyNostrSigner.fromSecretKey(secret, {
-        persist: true,
+      const signer = await LocalKeyNostrSigner.createPersisted(secret, {
         acknowledgedRisk: true,
         replaceExisting: replacingStoredKey,
         expectedExistingPubkey: replaceTargetPubkeyHex ?? undefined,

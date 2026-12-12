@@ -4,6 +4,18 @@ import { aesGcmDecrypt, aesGcmEncrypt, importRawAesGcmKey, newAesGcmIv } from "@
 const DEVICE_KEY_IDB = "0xmem.nostr.local-device-aes";
 const deviceKeyByTestDriver = new WeakMap<object, CryptoKey>();
 
+let idbWriteTransactionActiveForTests = false;
+let throwIfAsyncWorkDuringIdbWriteForTests = false;
+
+/** Regression guard: Web Crypto must not run inside an IDB readwrite transaction. */
+export function setThrowIfAsyncWorkDuringIdbWriteForTests(enabled: boolean): void {
+  throwIfAsyncWorkDuringIdbWriteForTests = enabled;
+}
+
+export function isIdbWriteTransactionActiveForTests(): boolean {
+  return idbWriteTransactionActiveForTests;
+}
+
 function nostrWrapAad(pubkeyHex: string): Uint8Array {
   return new TextEncoder().encode(`nostr-local\0${pubkeyHex}`);
 }
@@ -22,6 +34,52 @@ async function openDeviceKeyIdb(): Promise<IDBDatabase | null> {
   });
 }
 
+async function generateDeviceAesKey(): Promise<CryptoKey> {
+  if (throwIfAsyncWorkDuringIdbWriteForTests && idbWriteTransactionActiveForTests) {
+    throw new Error("async_work_inside_idb_write_transaction");
+  }
+  return crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    "encrypt",
+    "decrypt",
+  ]);
+}
+
+function idbGetDeviceKey(db: IDBDatabase): Promise<CryptoKey | undefined> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("keys", "readonly");
+    const req = tx.objectStore("keys").get(DEVICE_KEY_IDB);
+    req.onsuccess = () => resolve(req.result as CryptoKey | undefined);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/** Read-or-insert without awaiting non-IDB work inside the write transaction. */
+function idbInsertDeviceKeyIfAbsent(db: IDBDatabase, candidate: CryptoKey): Promise<CryptoKey> {
+  return new Promise((resolve, reject) => {
+    idbWriteTransactionActiveForTests = true;
+    const tx = db.transaction("keys", "readwrite");
+    const store = tx.objectStore("keys");
+    const req = store.get(DEVICE_KEY_IDB);
+    req.onsuccess = () => {
+      const existing = req.result as CryptoKey | undefined;
+      if (existing) {
+        resolve(existing);
+        return;
+      }
+      store.put(candidate, DEVICE_KEY_IDB);
+      resolve(candidate);
+    };
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => {
+      idbWriteTransactionActiveForTests = false;
+    };
+    tx.onerror = () => {
+      idbWriteTransactionActiveForTests = false;
+      reject(tx.error);
+    };
+  });
+}
+
 async function loadOrCreateDeviceAesKey(driverTag: object): Promise<CryptoKey> {
   const cached = deviceKeyByTestDriver.get(driverTag);
   if (cached) {
@@ -29,35 +87,19 @@ async function loadOrCreateDeviceAesKey(driverTag: object): Promise<CryptoKey> {
   }
   const db = await openDeviceKeyIdb();
   if (!db) {
-    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
-      "encrypt",
-      "decrypt",
-    ]);
+    const key = await generateDeviceAesKey();
     deviceKeyByTestDriver.set(driverTag, key);
     return key;
   }
-  const tx = db.transaction("keys", "readwrite");
-  const store = tx.objectStore("keys");
-  const existing = await new Promise<CryptoKey | undefined>((resolve, reject) => {
-    const req = store.get(DEVICE_KEY_IDB);
-    req.onsuccess = () => resolve(req.result as CryptoKey | undefined);
-    req.onerror = () => reject(req.error);
-  });
+  const existing = await idbGetDeviceKey(db);
   if (existing) {
     deviceKeyByTestDriver.set(driverTag, existing);
     return existing;
   }
-  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
-    "encrypt",
-    "decrypt",
-  ]);
-  store.put(key, DEVICE_KEY_IDB);
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-  deviceKeyByTestDriver.set(driverTag, key);
-  return key;
+  const candidate = await generateDeviceAesKey();
+  const inserted = await idbInsertDeviceKeyIfAbsent(db, candidate);
+  deviceKeyByTestDriver.set(driverTag, inserted);
+  return inserted;
 }
 
 export function setDeviceAesKeyForTests(driverTag: object, key: CryptoKey | null): void {

@@ -102,6 +102,54 @@ describe("note envelope v2 AEAD binding", () => {
     ).rejects.toThrow(/note_decrypt_failed/);
   });
 
+  test("rejects v2 envelope when caller expects a different revision at same path", async () => {
+    const material = generateVaultKeyMaterial();
+    const oldRevision = "rev-old";
+    const newRevision = "rev-new";
+    const envelope = await encryptNoteContent({
+      vaultKey: material.vaultKey,
+      keyId: material.keyId,
+      userId,
+      path,
+      plaintext: "older-revision-body",
+      noteId,
+      revisionId: oldRevision,
+    });
+    await expect(
+      decryptNoteContent({
+        vaultKey: material.vaultKey,
+        userId,
+        path,
+        envelope,
+        noteId,
+        revisionId: newRevision,
+      }),
+    ).rejects.toThrow(/note_decrypt_failed/);
+  });
+
+  test("rejects v2 envelope substituted from another note at the same path", async () => {
+    const material = generateVaultKeyMaterial();
+    const envelope = await encryptNoteContent({
+      vaultKey: material.vaultKey,
+      keyId: material.keyId,
+      userId,
+      path,
+      plaintext: "other-note",
+      noteId: "note-other",
+      revisionId: "rev-1",
+    });
+    await expect(
+      decryptNoteContent({
+        vaultKey: material.vaultKey,
+        userId,
+        path,
+        envelope,
+        noteId,
+        revisionId,
+      }),
+    ).rejects.toThrow(/note_decrypt_failed/);
+  });
+
   test("legacy v1 envelope still decrypts", async () => {
     const material = generateVaultKeyMaterial();
     const envelope = await encryptNoteContent({

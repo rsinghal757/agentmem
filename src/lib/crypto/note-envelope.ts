@@ -101,7 +101,7 @@ export async function encryptNoteContent(params: {
   const aesKey = await importRawAesGcmKey(params.vaultKey);
   const iv = newAesGcmIv();
 
-  const useV2 = params.noteId !== undefined && params.revisionId !== undefined;
+  const useV2 = Boolean(params.noteId) && Boolean(params.revisionId);
   if (useV2) {
     const aad = noteAadV2({
       userId: params.userId,
@@ -197,16 +197,38 @@ export async function decryptNoteContent(params: {
   }
   assertVaultKeyMaterialUsable(params.vaultKey);
   const aesKey = await importRawAesGcmKey(params.vaultKey);
-  const aad =
-    inner.v === VAULT_NOTE_CIPHER_VERSION_V2
-      ? noteAadV2({
-          userId: params.userId,
-          path: params.path,
-          noteId: (inner as NoteEnvelopeJsonV2).noteId,
-          revisionId: (inner as NoteEnvelopeJsonV2).revisionId,
-          keyId: inner.keyId,
-        })
-      : noteAadV1(params.userId, params.path);
+  let aad: Uint8Array;
+  if (inner.v === VAULT_NOTE_CIPHER_VERSION_V2) {
+    const innerV2 = inner as NoteEnvelopeJsonV2;
+    const expectedNoteId =
+      params.noteId !== undefined && params.noteId !== ""
+        ? params.noteId
+        : undefined;
+    const expectedRevisionId =
+      params.revisionId !== undefined && params.revisionId !== ""
+        ? params.revisionId
+        : undefined;
+    if (expectedNoteId !== undefined && expectedNoteId !== innerV2.noteId) {
+      throw new Error("note_decrypt_failed");
+    }
+    if (
+      expectedRevisionId !== undefined &&
+      expectedRevisionId !== innerV2.revisionId
+    ) {
+      throw new Error("note_decrypt_failed");
+    }
+    const noteIdForAad = expectedNoteId ?? innerV2.noteId;
+    const revisionIdForAad = expectedRevisionId ?? innerV2.revisionId;
+    aad = noteAadV2({
+      userId: params.userId,
+      path: params.path,
+      noteId: noteIdForAad,
+      revisionId: revisionIdForAad,
+      keyId: inner.keyId,
+    });
+  } else {
+    aad = noteAadV1(params.userId, params.path);
+  }
   try {
     const plaintext = await aesGcmDecrypt(
       aesKey,

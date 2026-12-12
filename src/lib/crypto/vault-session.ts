@@ -328,7 +328,16 @@ export class VaultKeySession {
       if (this.driver) {
         const activeRecord = readWrappedVaultKey(this.driver);
         if (activeRecord && built) {
-          await this.maybeUpgradeStoredWrap(passphrase, built.vaultKey, activeRecord);
+          const activeKeyEntry = built.decryptKeyRing.find(
+            (entry) => entry.keyId === activeRecord.keyId,
+          );
+          if (activeKeyEntry) {
+            await this.maybeUpgradeStoredWrap(
+              passphrase,
+              activeKeyEntry.vaultKey,
+              activeRecord,
+            );
+          }
         }
       }
       if (afterUnwrapBeforeUnlockInstallHookForTests) {

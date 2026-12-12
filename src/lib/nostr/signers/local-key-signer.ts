@@ -63,8 +63,27 @@ export class LocalKeyNostrSigner implements NostrSigner {
       ).then(() => {
         signer.boundToStorage = true;
       });
-      signer.boundToStorage = true;
     }
+    return signer;
+  }
+
+  /** Persist and return a signer ready for storage-bound use (production import/generate). */
+  static async createPersisted(
+    secretKey: Uint8Array,
+    options?: {
+      acknowledgedRisk?: boolean;
+      driver?: LocalKeyStorageDriver;
+      replaceExisting?: boolean;
+      expectedExistingPubkey?: string;
+      vaultKey?: Uint8Array | null;
+    },
+  ): Promise<LocalKeyNostrSigner> {
+    const signer = LocalKeyNostrSigner.fromSecretKey(secretKey, {
+      ...options,
+      persist: true,
+      acknowledgedRisk: options?.acknowledgedRisk ?? true,
+    });
+    await signer.awaitPersistence();
     return signer;
   }
 
