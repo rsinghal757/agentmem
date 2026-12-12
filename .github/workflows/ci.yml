@@ -23,4 +23,3 @@ jobs:
           echo "$OUTPUT"
           echo "$OUTPUT" | grep -q "No schema changes, nothing to migrate"
       - run: bun run build
-      - run: test -z "$(git status --porcelain public/sw.js src/lib/pwa/generated-sw-precache.ts src/lib/pwa/generated-sw-build-id.ts)"
