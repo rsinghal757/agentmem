@@ -394,6 +394,7 @@ export function createClientVaultToolOnToolCall({
         policy: permissionPolicy,
         userId,
         storage,
+        disclosure: contextDisclosure,
       });
 
       if (deferral.reason && !deferral.defer) {

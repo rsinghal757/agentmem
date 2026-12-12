@@ -24,6 +24,7 @@ describe("buildVaultSystemPrompt context gating", () => {
         requireApprovalForWriteOnExisting: true,
         substantialNoteWordThreshold: 80,
         requireApprovalForLink: false,
+        folderPermissions: [],
       },
     });
 

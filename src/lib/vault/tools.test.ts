@@ -33,6 +33,7 @@ describe("createVaultTools", () => {
         requireApprovalForWriteOnExisting: false,
         substantialNoteWordThreshold: 80,
         requireApprovalForLink: true,
+        folderPermissions: [],
       },
     });
     expect(tools.vault_delete.needsApproval).toBe(true);

@@ -1,5 +1,8 @@
 import { isToolUIPart, type UIMessage } from "ai";
-import type { AgentPermissionPolicy } from "@/types/agent-permissions";
+import type {
+  AgentContextDisclosure,
+  AgentPermissionPolicy,
+} from "@/types/agent-permissions";
 import type { VaultStorage } from "@/types/vault";
 import { evaluateVaultToolPermission } from "./permissions/check";
 import { isVaultToolName, type VaultToolName } from "@/lib/vault/vault-tool-names";
@@ -56,6 +59,7 @@ export async function shouldDeferLocalVaultToolExecution(options: {
   policy: AgentPermissionPolicy;
   userId: string;
   storage: VaultStorage;
+  disclosure?: AgentContextDisclosure;
 }): Promise<{ defer: boolean; reason?: string }> {
   let existingContent: string | null = null;
   if (options.toolName === "vault_write") {
@@ -72,6 +76,7 @@ export async function shouldDeferLocalVaultToolExecution(options: {
     {
       existingContent,
       approved: toolCallHasApprovedApproval(options.messages, options.toolCallId),
+      disclosure: options.disclosure,
     },
   );
 

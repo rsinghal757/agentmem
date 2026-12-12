@@ -47,6 +47,7 @@ describe("resolveCoreContextForAgent", () => {
           requireApprovalForWriteOnExisting: true,
           substantialNoteWordThreshold: 80,
           requireApprovalForLink: false,
+          folderPermissions: [],
         },
       ).text,
     ).toBe("");
@@ -71,6 +72,7 @@ describe("resolveCoreContextForAgent", () => {
           requireApprovalForWriteOnExisting: true,
           substantialNoteWordThreshold: 80,
           requireApprovalForLink: false,
+          folderPermissions: [],
         },
       ).text,
     ).toBe("");

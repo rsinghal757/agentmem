@@ -1,25 +1,83 @@
 import { normalizeVaultPath } from "@/lib/vault/paths";
 import type { AgentReadScope } from "@/types/agent-permissions";
 
+/**
+ * True when `path` matches an exclusion entry. Supports:
+ * - exact note paths (`secrets/keys.md`)
+ * - folder prefixes (`hr/` or `hr`)
+ * - simple globs with `*` / `**` (for example `**` `/private/` `**`, `*.private.md`)
+ */
+export function isPathExcluded(
+  path: string,
+  exclusions: readonly string[],
+): boolean {
+  return isPathExcludedByPrefixes(path, [...exclusions]);
+}
+
 export function isPathExcludedByPrefixes(
   path: string,
   excludedPrefixes: string[],
 ): boolean {
   const normalized = normalizeVaultPath(path);
+  const normalizedDir = path.trim().replace(/^\/+/, "").replace(/\/+$/, "");
   for (const rawPrefix of excludedPrefixes) {
     const prefix = rawPrefix.trim().replace(/^\/+/, "");
     if (prefix.length === 0) {
       continue;
     }
+    if (prefix.includes("*")) {
+      if (
+        matchSimpleGlob(normalized, prefix) ||
+        matchSimpleGlob(normalizedDir, prefix)
+      ) {
+        return true;
+      }
+      continue;
+    }
     const withSlash = prefix.endsWith("/") ? prefix : `${prefix}/`;
-    if (normalized === prefix || normalized === `${prefix}.md`) {
+    if (
+      normalized === prefix ||
+      normalized === `${prefix}.md` ||
+      normalizedDir === prefix.replace(/\/+$/, "")
+    ) {
       return true;
     }
-    if (normalized.startsWith(withSlash)) {
+    if (normalized.startsWith(withSlash) || normalizedDir.startsWith(withSlash)) {
       return true;
     }
   }
   return false;
+}
+
+function matchSimpleGlob(value: string, pattern: string): boolean {
+  let index = 0;
+  let regex = "^";
+  while (index < pattern.length) {
+    if (pattern.startsWith("**/", index)) {
+      regex += "(?:.*/)?";
+      index += 3;
+      continue;
+    }
+    if (pattern.startsWith("**", index)) {
+      regex += ".*";
+      index += 2;
+      continue;
+    }
+    if (pattern[index] === "*") {
+      regex += "[^/]*";
+      index += 1;
+      continue;
+    }
+    const ch = pattern[index]!;
+    regex += /[.+^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
+    index += 1;
+  }
+  regex += "$";
+  try {
+    return new RegExp(regex).test(value);
+  } catch {
+    return false;
+  }
 }
 
 export function isPathWithinReadScope(

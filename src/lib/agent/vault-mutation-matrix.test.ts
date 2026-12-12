@@ -28,6 +28,7 @@ const openPolicy: AgentPermissionPolicy = {
   requireApprovalForWriteOnExisting: true,
   substantialNoteWordThreshold: 5,
   requireApprovalForLink: true,
+  folderPermissions: [],
 };
 
 const scopedPolicy: AgentPermissionPolicy = {

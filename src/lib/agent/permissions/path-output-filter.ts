@@ -4,6 +4,10 @@ import type {
 } from "@/types/agent-permissions";
 import { normalizeVaultPath } from "@/lib/vault/paths";
 import type { AgentReadScope } from "@/types/agent-permissions";
+import {
+  isFolderLevelReadable,
+  resolveFolderPermissionLevel,
+} from "./folder-permissions";
 import { isPathExcludedByPrefixes, isPathWithinReadScope } from "./path-scope";
 
 /** Directory paths in list output are not markdown file paths (no `.md` suffix). */
@@ -57,6 +61,13 @@ export function isPathAllowedInAgentOutputs(
   if (isPathExcludedByPrefixes(path, disclosure.excludedPathPrefixes)) {
     return false;
   }
+  const folderLevel = resolveFolderPermissionLevel(
+    path,
+    policy.folderPermissions ?? [],
+  );
+  if (!isFolderLevelReadable(folderLevel)) {
+    return false;
+  }
   return isPathWithinReadScope(path, policy.readScope);
 }
 
@@ -102,6 +113,13 @@ export function isListPathAllowedInAgentOutputs(
   disclosure: AgentContextDisclosure,
 ): boolean {
   if (isPathExcludedByPrefixes(path, disclosure.excludedPathPrefixes)) {
+    return false;
+  }
+  const folderLevel = resolveFolderPermissionLevel(
+    path,
+    policy.folderPermissions ?? [],
+  );
+  if (!isFolderLevelReadable(folderLevel)) {
     return false;
   }
   if (isDirectoryListEntry(path)) {

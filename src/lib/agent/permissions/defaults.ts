@@ -14,6 +14,7 @@ export const DEFAULT_AGENT_PERMISSION_POLICY: AgentPermissionPolicy = {
   requireApprovalForWriteOnExisting: true,
   substantialNoteWordThreshold: 80,
   requireApprovalForLink: false,
+  folderPermissions: [],
 };
 
 export const DEFAULT_AGENT_CONTEXT_DISCLOSURE: AgentContextDisclosure = {

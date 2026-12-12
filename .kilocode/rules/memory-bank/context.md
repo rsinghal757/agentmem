@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Wave 3 / P2-4 Folder-level agent permissions & note exclusions (2026-12-12)
+
+- Branch `cursor/folder-agent-permissions-6366` targeting `dev`: per-folder agent levels (`read-write` / `read-only` / `ask` / `deny`) with most-specific-prefix precedence; hard note/path exclusions (prefixes + simple globs) enforced on read/write/search/list/context; account-scoped settings via `0xmem.agent.settings.v1` + `getAccountScopedStorageDriver`; Settings UI to add/edit/remove folder rules and exclusions; typed `denialCode` on `AgentPermissionDeniedError`. Permanent regressions in `src/lib/agent/permissions/folder-permissions.test.ts`.
+
 ## Wave 3 / P2-1 Accountless local-first onboarding (2026-12-12)
 
 - Branch `cursor/accountless-local-first-1402` targeting `dev`: brand-new users can enter a local guest vault (`local-guest:<uuid>`) from Landing / `/offline` without Clerk. Guest scope uses Wave 1 `::user:<id>` isolation; local mode blocks hosted vault switching until sign-in; signing in adopts guest notes + scoped keys into the Clerk user without leaking to Account B. Permanent regressions in `src/lib/account/local-guest-onboarding.test.ts`.

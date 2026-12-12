@@ -1,45 +1,55 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
+  bindAccountScope,
+  resetAccountScopeForTests,
+  setAccountScopeStorageForTests,
+} from "@/lib/account/account-scope";
+import { ensureAccountRuntimeTeardownRegistered } from "@/lib/account/account-runtime-teardown";
+import {
   readClientAgentSettings,
   writeClientAgentSettings,
 } from "./client-storage";
 import { resolveLiveAgentSettings } from "./agent-settings-live";
 import { DEFAULT_AGENT_SETTINGS } from "./defaults";
 
-describe("resolveLiveAgentSettings", () => {
-  const originalWindow = globalThis.window;
+function memoryStorage() {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => void map.set(k, v),
+    removeItem: (k: string) => void map.delete(k),
+  };
+}
 
-  beforeEach(() => {
-    const store = new Map<string, string>();
-    const mockStorage = {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        store.set(key, value);
-      },
-      removeItem: (key: string) => {
-        store.delete(key);
-      },
-      clear: () => store.clear(),
-    };
-    Object.defineProperty(globalThis, "window", {
+describe("resolveLiveAgentSettings", () => {
+  const previousLocalStorage = globalThis.localStorage;
+
+  beforeEach(async () => {
+    ensureAccountRuntimeTeardownRegistered();
+    await resetAccountScopeForTests();
+    setAccountScopeStorageForTests(memoryStorage());
+    Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
       value: {
-        localStorage: mockStorage,
-        dispatchEvent: () => true,
+        getItem: () => null,
+        setItem: () => {},
       },
     });
-    mockStorage.clear();
   });
 
-  afterEach(() => {
-    Object.defineProperty(globalThis, "window", {
+  afterEach(async () => {
+    Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
-      value: originalWindow,
+      value: previousLocalStorage,
     });
+    await resetAccountScopeForTests();
+    setAccountScopeStorageForTests(null);
   });
 
-  it("reads local storage on each call in local mode", () => {
+  it("reads local storage on each call in local mode", async () => {
     const userId = "live-settings-user";
+    await bindAccountScope({ userId });
+
     writeClientAgentSettings(userId, {
       ...DEFAULT_AGENT_SETTINGS,
       policy: {

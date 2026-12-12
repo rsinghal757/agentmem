@@ -2,6 +2,10 @@ import type {
   AgentContextDisclosure,
   AgentPermissionPolicy,
 } from "@/types/agent-permissions";
+import {
+  isFolderLevelReadable,
+  resolveFolderPermissionLevel,
+} from "./permissions/folder-permissions";
 import { isPathExcludedByPrefixes, isPathWithinReadScope } from "./permissions/path-scope";
 
 const CORE_VAULT_PATH = "_core.md";
@@ -27,6 +31,13 @@ export function resolveCoreContextForAgent(
       return { text: "", suppressedByPolicy: true };
     }
     if (!isPathWithinReadScope(CORE_VAULT_PATH, policy.readScope)) {
+      return { text: "", suppressedByPolicy: true };
+    }
+    const folderLevel = resolveFolderPermissionLevel(
+      CORE_VAULT_PATH,
+      policy.folderPermissions ?? [],
+    );
+    if (!isFolderLevelReadable(folderLevel)) {
       return { text: "", suppressedByPolicy: true };
     }
   }
