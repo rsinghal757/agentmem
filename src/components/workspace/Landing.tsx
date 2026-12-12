@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { SignInButton, SignUpButton } from "@clerk/nextjs";
 import {
   ArrowUp,
@@ -21,6 +22,8 @@ import {
 import { BrandMark } from "@/components/workspace/BrandMark";
 import { ThemeToggle } from "@/components/workspace/ThemeToggle";
 import { Button } from "@/components/ui/button";
+import { startAccountlessLocalWorkspace } from "@/lib/account/local-guest-identity";
+import { isLocalVaultFeatureEnabled } from "@/lib/vault/client/mode";
 
 const FEATURES = [
   {
@@ -167,7 +170,27 @@ function MockChrome() {
   );
 }
 
-export function Landing() {
+export function Landing({
+  onLocalWorkspaceStarted,
+}: {
+  onLocalWorkspaceStarted?: () => void;
+} = {}) {
+  const localVaultEnabled = isLocalVaultFeatureEnabled();
+  const [startingLocal, setStartingLocal] = useState(false);
+
+  const startLocally = async () => {
+    if (startingLocal) return;
+    setStartingLocal(true);
+    try {
+      const result = await startAccountlessLocalWorkspace();
+      if (result.ok) {
+        onLocalWorkspaceStarted?.();
+      }
+    } finally {
+      setStartingLocal(false);
+    }
+  };
+
   return (
     <div className="h-full overflow-y-auto bg-[var(--paper)]">
       <header className="sticky top-0 z-20 flex h-[var(--topbar-height)] items-center gap-3 border-b border-border bg-[var(--card)]/90 px-4 backdrop-blur-md sm:px-8">
@@ -185,9 +208,15 @@ export function Landing() {
               Sign in
             </Button>
           </SignInButton>
-          <SignUpButton>
-            <Button size="sm">Start writing</Button>
-          </SignUpButton>
+          {localVaultEnabled ? (
+            <Button size="sm" variant="outline" disabled={startingLocal} onClick={() => void startLocally()}>
+              {startingLocal ? "Opening…" : "Start locally"}
+            </Button>
+          ) : (
+            <SignUpButton>
+              <Button size="sm">Start writing</Button>
+            </SignUpButton>
+          )}
         </div>
       </header>
 
@@ -208,18 +237,26 @@ export function Landing() {
           </p>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-2.5">
-            <SignUpButton>
-              <Button size="lg">Start writing free</Button>
-            </SignUpButton>
+            {localVaultEnabled ? (
+              <Button size="lg" disabled={startingLocal} onClick={() => void startLocally()}>
+                {startingLocal ? "Opening local vault…" : "Start locally without an account"}
+              </Button>
+            ) : (
+              <SignUpButton>
+                <Button size="lg">Start writing free</Button>
+              </SignUpButton>
+            )}
             <SignInButton>
               <Button variant="outline" size="lg">
-                Open your vault
+                {localVaultEnabled ? "Sign in for hosted features" : "Open your vault"}
               </Button>
             </SignInButton>
           </div>
 
           <p className="mt-4 text-[12.5px] text-[var(--text-faint)]">
-            Plain markdown · wikilinks · your files, exportable at any time
+            {localVaultEnabled
+              ? "Local-first · notes stay in this browser · sign in later anytime"
+              : "Plain markdown · wikilinks · your files, exportable at any time"}
           </p>
         </div>
 
@@ -259,9 +296,15 @@ export function Landing() {
             plain text with you.
           </p>
           <div className="mt-7 flex justify-center">
-            <SignUpButton>
-              <Button size="lg">Start writing free</Button>
-            </SignUpButton>
+            {localVaultEnabled ? (
+              <Button size="lg" disabled={startingLocal} onClick={() => void startLocally()}>
+                {startingLocal ? "Opening local vault…" : "Start locally without an account"}
+              </Button>
+            ) : (
+              <SignUpButton>
+                <Button size="lg">Start writing free</Button>
+              </SignUpButton>
+            )}
           </div>
         </div>
       </section>

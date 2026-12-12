@@ -145,21 +145,17 @@ export function TopBar({
       <div className="flex shrink-0 items-center gap-1">
         <WorkspaceStatusChips />
         <OfflineIndicator />
-        <SignedIn>
-          {isLocalVaultFeatureEnabled() ? <VaultModeIndicator /> : null}
-        </SignedIn>
+        {isLocalVaultFeatureEnabled() ? <VaultModeIndicator /> : null}
         <ThemeToggle />
 
-        <SignedIn>
-          <Link
-            href="/settings"
-            aria-label="Settings"
-            title="Settings"
-            className="sq-control focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-transparent text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
-          >
-            <Settings className="h-4 w-4" strokeWidth={1.5} />
-          </Link>
-        </SignedIn>
+        <Link
+          href="/settings"
+          aria-label="Settings"
+          title="Settings"
+          className="sq-control focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-transparent text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
+        >
+          <Settings className="h-4 w-4" strokeWidth={1.5} />
+        </Link>
 
         <Button
           type="button"
