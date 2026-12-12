@@ -11,13 +11,14 @@ import {
 } from "@/lib/account/account-scope";
 import {
   adoptEncryptedLocalGuestVaultOnSignIn,
-  localGuestVaultRequiresEncryptedAdoptionConsent,
+  inspectGuestAdoptionEncryptionNeeds,
 } from "@/lib/account/encrypted-guest-adoption";
 import {
   beginEncryptedGuestAdoptionPrompt,
   clearEncryptedGuestAdoptionGate,
   getEncryptedGuestAdoptionDecision,
   getPendingEncryptedGuestAdoption,
+  peekEncryptedGuestAdoptionDestinationPassphrase,
   peekEncryptedGuestAdoptionPassphrase,
 } from "@/lib/account/guest-adoption-consent";
 import {
@@ -92,24 +93,29 @@ export async function syncAccountScopeFromAuth(
     isLocalGuestUserId(remembered) &&
     remembered !== userId
   ) {
-    const needsEncryptedConsent =
-      await localGuestVaultRequiresEncryptedAdoptionConsent({
-        guestUserId: remembered,
-        storage: deps.getInnerStorage(),
-      });
+    const adoptionNeeds = await inspectGuestAdoptionEncryptionNeeds({
+      guestUserId: remembered,
+      clerkUserId: userId,
+      storage: deps.getInnerStorage(),
+    });
     if (cancelled()) return null;
 
-    if (needsEncryptedConsent) {
+    if (adoptionNeeds.requiresConsent) {
       const pending = getPendingEncryptedGuestAdoption();
       if (
         !pending ||
         pending.guestUserId !== remembered ||
-        pending.clerkUserId !== userId
+        pending.clerkUserId !== userId ||
+        pending.needsGuestPassphrase !== adoptionNeeds.needsGuestPassphrase ||
+        pending.needsDestinationPassphrase !==
+          adoptionNeeds.needsDestinationPassphrase
       ) {
         if (cancelled()) return null;
         beginEncryptedGuestAdoptionPrompt({
           guestUserId: remembered,
           clerkUserId: userId,
+          needsGuestPassphrase: adoptionNeeds.needsGuestPassphrase,
+          needsDestinationPassphrase: adoptionNeeds.needsDestinationPassphrase,
         });
       }
 
@@ -133,11 +139,19 @@ export async function syncAccountScopeFromAuth(
 
       if (decision === "adopt_encrypted") {
         const passphrase = peekEncryptedGuestAdoptionPassphrase();
-        if (!passphrase) {
+        const destinationPassphrase =
+          peekEncryptedGuestAdoptionDestinationPassphrase();
+        if (
+          (adoptionNeeds.needsGuestPassphrase && !passphrase) ||
+          (adoptionNeeds.needsDestinationPassphrase && !destinationPassphrase)
+        ) {
           if (cancelled()) return null;
           beginEncryptedGuestAdoptionPrompt({
             guestUserId: remembered,
             clerkUserId: userId,
+            needsGuestPassphrase: adoptionNeeds.needsGuestPassphrase,
+            needsDestinationPassphrase:
+              adoptionNeeds.needsDestinationPassphrase,
           });
           return remembered;
         }
@@ -146,7 +160,10 @@ export async function syncAccountScopeFromAuth(
             guestUserId: remembered,
             clerkUserId: userId,
             consent: "adopt_encrypted",
-            guestPassphrase: passphrase,
+            ...(passphrase ? { guestPassphrase: passphrase } : {}),
+            ...(destinationPassphrase
+              ? { destinationPassphrase }
+              : {}),
             storage: deps.getClientStorage(),
           });
           if (cancelled()) return null;
@@ -157,6 +174,9 @@ export async function syncAccountScopeFromAuth(
           beginEncryptedGuestAdoptionPrompt({
             guestUserId: remembered,
             clerkUserId: userId,
+            needsGuestPassphrase: adoptionNeeds.needsGuestPassphrase,
+            needsDestinationPassphrase:
+              adoptionNeeds.needsDestinationPassphrase,
           });
           if (getActiveAccountUserId() !== remembered) {
             await bindAccountScope({

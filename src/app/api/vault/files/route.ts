@@ -5,8 +5,14 @@ import { hostedVaultReadMetadata } from "@/lib/vault/server/encryption-policy";
 import { requireUserId } from "@/lib/auth";
 import { normalizeVaultPath } from "@/lib/vault/paths";
 import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
-import { VaultRevisionConflictError } from "@/lib/vault/errors";
-import { writeNoteWithExpectedRevision } from "@/lib/vault/expected-revision-mutation";
+import {
+  VaultNoteAlreadyExistsError,
+  VaultRevisionConflictError,
+} from "@/lib/vault/errors";
+import {
+  writeNoteCreateOnly,
+  writeNoteWithExpectedRevision,
+} from "@/lib/vault/expected-revision-mutation";
 import { readVaultNoteSnapshot } from "@/lib/vault/note-snapshot";
 
 /** GET /api/vault/files?path=&recursive=false — List vault files */
@@ -85,10 +91,11 @@ export async function PUT(request: Request) {
   }
 
   const body = await request.json();
-  const { path, content, expectedRevisionId } = body as {
+  const { path, content, expectedRevisionId, createOnly } = body as {
     path?: string;
     content?: string;
     expectedRevisionId?: string | null;
+    createOnly?: boolean;
   };
 
   if (!path || typeof content !== "string") {
@@ -102,7 +109,9 @@ export async function PUT(request: Request) {
 
   try {
     const storage = getPolicyVaultStorage(userId);
-    if (expectedRevisionId !== undefined) {
+    if (createOnly === true) {
+      await writeNoteCreateOnly(storage, userId, normalizedPath, content);
+    } else if (expectedRevisionId !== undefined) {
       await writeNoteWithExpectedRevision(
         storage,
         userId,
@@ -124,6 +133,18 @@ export async function PUT(request: Request) {
       currentRevisionId: noteHead?.currentRevisionId ?? null,
     });
   } catch (error) {
+    if (error instanceof VaultNoteAlreadyExistsError) {
+      return NextResponse.json(
+        {
+          error: error.message,
+          code: error.errorCode,
+          conflict: true,
+          already_exists: true,
+          path: error.path,
+        },
+        { status: 409 },
+      );
+    }
     if (error instanceof VaultRevisionConflictError) {
       return NextResponse.json(
         {

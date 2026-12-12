@@ -110,6 +110,8 @@ describe("AccountScopeHost consent gate transitions", () => {
     expect(getPendingEncryptedGuestAdoption()).toEqual({
       guestUserId: guestId,
       clerkUserId: clerkId,
+      needsGuestPassphrase: true,
+      needsDestinationPassphrase: false,
     });
     expect(getEncryptedGuestAdoptionDecision()).toBeNull();
   });
