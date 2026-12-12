@@ -585,13 +585,15 @@ test("Wave 3 MVP 15-step two-profile multi-relay acceptance", async ({
           }
         }
 
-        await contextA!.setOffline(true);
+        // Load the note while online, then drop the browser network so reads/edits
+        // exercise the local vault path (Playwright setOffline blocks navigations).
         await pageA.goto("/vault/ideas/smoke.md");
         await expect(pageA.getByText(/Smoke|quantum/i).first()).toBeVisible({
           timeout: 15_000,
         });
+        await contextA!.setOffline(true);
 
-        // Offline edit still works.
+        // Offline edit still works against IndexedDB without further navigations.
         await pageA.getByRole("button", { name: /^Edit$/ }).click();
         const editor = pageA.locator(
           '[contenteditable="true"][data-placeholder="Start writing…"]',
