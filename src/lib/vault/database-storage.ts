@@ -6,11 +6,20 @@ import type {
 } from "@/types/vault";
 import { PostgresVaultSearchIndex } from "@/lib/vault/retrieval/postgres-search-index";
 import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
-import { deriveVaultNoteFields } from "@/lib/vault/retrieval/vault-derived-fields";
+import {
+  deriveStoredVaultNoteFields,
+  deriveVaultNoteFields,
+} from "@/lib/vault/retrieval/vault-derived-fields";
 import type { VaultSearchIndex } from "@/lib/vault/retrieval/types";
 import { getDb } from "@/db";
 import { vaultNoteRevisions, vaultNotes } from "@/db/schema";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNotNull, not, notInArray, sql } from "drizzle-orm";
+import { VAULT_NOTE_ENVELOPE_PREFIX } from "@/lib/crypto/constants";
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
+import {
+  HostedPlaintextPurgeBlockedError,
+  isHostedNoteRowSealed,
+} from "./hosted-seal-state";
 import { normalizeVaultPath } from "./paths";
 import { VaultPersistenceUnavailableError } from "./errors";
 import {
@@ -86,7 +95,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
   }
 
   private searchDerivedColumns(content: string, embeddingsEnabled = false) {
-    return deriveVaultNoteFields(content, { embeddingsEnabled });
+    return deriveStoredVaultNoteFields(content, { embeddingsEnabled });
   }
 
   private async requireDb() {
@@ -637,7 +646,7 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     for (const path of paths) {
       const content = await this.read(userId, path);
       if (isVaultNoteContentMissing(content)) continue;
-      const derived = deriveVaultNoteFields(content, options);
+      const derived = deriveStoredVaultNoteFields(content, options);
       await db
         .update(vaultNotes)
         .set({
@@ -713,18 +722,48 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     expectedContent: string,
     nextContent: string,
   ): Promise<"written" | "conflict" | "deleted" | "missing"> {
-    const existing = await this.read(userId, path);
-    if (existing === null) {
+    const db = await this.requireDb();
+    const normalizedPath = normalizeVaultPath(path);
+    const derived = this.searchDerivedColumns(nextContent);
+
+    const updated = await db
+      .update(vaultNotes)
+      .set({
+        content: nextContent,
+        title: derived.title,
+        tags: derived.tags,
+        noteType: derived.noteType,
+        wikilinks: derived.wikilinks,
+        wordCount: derived.wordCount,
+        searchBody: derived.searchBody,
+        embeddingJson: derived.embeddingJson,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(vaultNotes.userId, userId),
+          eq(vaultNotes.path, normalizedPath),
+          eq(vaultNotes.content, expectedContent),
+        ),
+      )
+      .returning({ id: vaultNotes.id });
+
+    if (updated.length > 0) {
+      return "written";
+    }
+
+    const row = await db
+      .select({
+        content: vaultNotes.content,
+        path: vaultNotes.path,
+      })
+      .from(vaultNotes)
+      .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.path, normalizedPath)))
+      .limit(1);
+    if (row.length === 0) {
       return "missing";
     }
-    if (!(await this.exists(userId, path))) {
-      return "deleted";
-    }
-    if (existing !== expectedContent) {
-      return "conflict";
-    }
-    await this.patchNoteContentAtPath(userId, path, nextContent);
-    return "written";
+    return "conflict";
   }
 
   async compareAndSetRevisionMarkdown(
@@ -733,36 +772,107 @@ export class DatabaseVaultStorage implements RevisionCapableVaultStorage {
     expectedMarkdown: string,
     nextMarkdown: string,
   ): Promise<"written" | "conflict" | "deleted" | "missing"> {
-    const revision = await this.getRevision(userId, revisionId);
-    if (!revision) {
+    const db = await this.requireDb();
+    const updated = await db
+      .update(vaultNoteRevisions)
+      .set({ content: nextMarkdown })
+      .where(
+        and(
+          eq(vaultNoteRevisions.userId, userId),
+          eq(vaultNoteRevisions.revisionId, revisionId),
+          eq(vaultNoteRevisions.content, expectedMarkdown),
+        ),
+      )
+      .returning({ revisionId: vaultNoteRevisions.revisionId });
+
+    if (updated.length > 0) {
+      return "written";
+    }
+    const row = await db
+      .select({ content: vaultNoteRevisions.content })
+      .from(vaultNoteRevisions)
+      .where(
+        and(
+          eq(vaultNoteRevisions.userId, userId),
+          eq(vaultNoteRevisions.revisionId, revisionId),
+        ),
+      )
+      .limit(1);
+    if (row.length === 0) {
       return "missing";
     }
-    if (revision.markdown !== expectedMarkdown) {
-      return "conflict";
+    return "conflict";
+  }
+
+  async countUnsealedHostedNotesForUser(userId: string): Promise<{
+    unsealedNotes: number;
+    plaintextRevisions: number;
+  }> {
+    const db = await this.requireDb();
+    const noteRows = await db
+      .select({
+        content: vaultNotes.content,
+        title: vaultNotes.title,
+        tags: vaultNotes.tags,
+        searchBody: vaultNotes.searchBody,
+        embeddingJson: vaultNotes.embeddingJson,
+      })
+      .from(vaultNotes)
+      .where(eq(vaultNotes.userId, userId));
+
+    let unsealedNotes = 0;
+    for (const row of noteRows) {
+      if (!isHostedNoteRowSealed(row)) {
+        unsealedNotes += 1;
+      }
     }
-    await this.patchRevisionMarkdown(userId, revisionId, nextMarkdown);
-    return "written";
+
+    const revisionRows = await db
+      .select({ content: vaultNoteRevisions.content })
+      .from(vaultNoteRevisions)
+      .where(eq(vaultNoteRevisions.userId, userId));
+
+    let plaintextRevisions = 0;
+    for (const row of revisionRows) {
+      if (row.content && !isEncryptedNoteEnvelope(row.content)) {
+        plaintextRevisions += 1;
+      }
+    }
+
+    return { unsealedNotes, plaintextRevisions };
   }
 
   async purgePlaintextRevisionsForUser(userId: string): Promise<number> {
-    const { isEncryptedNoteEnvelope } = await import("@/lib/crypto/note-envelope");
     const db = await this.requireDb();
-    const revisions = await this.listAllRevisionsForUser(userId);
-    let purged = 0;
-    for (const revision of revisions) {
-      if (!revision.markdown || isEncryptedNoteEnvelope(revision.markdown)) {
-        continue;
-      }
-      await db
-        .delete(vaultNoteRevisions)
-        .where(
-          and(
-            eq(vaultNoteRevisions.userId, userId),
-            eq(vaultNoteRevisions.revisionId, revision.revisionId),
-          ),
-        );
-      purged += 1;
+    const unsealed = await this.countUnsealedHostedNotesForUser(userId);
+    if (unsealed.unsealedNotes > 0) {
+      throw new HostedPlaintextPurgeBlockedError({
+        unsealedNoteCount: unsealed.unsealedNotes,
+        unsealedRevisionCount: unsealed.plaintextRevisions,
+      });
     }
-    return purged;
+
+    const headRows = await db
+      .select({ revisionId: vaultNotes.currentRevisionId })
+      .from(vaultNotes)
+      .where(and(eq(vaultNotes.userId, userId), isNotNull(vaultNotes.currentRevisionId)));
+    const protectedHeadRevisionIds = headRows
+      .map((row) => row.revisionId)
+      .filter((id): id is string => typeof id === "string" && id.length > 0);
+
+    const deleteConditions = [
+      eq(vaultNoteRevisions.userId, userId),
+      not(sql`${vaultNoteRevisions.content} like ${`${VAULT_NOTE_ENVELOPE_PREFIX}%`}`),
+    ];
+    if (protectedHeadRevisionIds.length > 0) {
+      deleteConditions.push(notInArray(vaultNoteRevisions.revisionId, protectedHeadRevisionIds));
+    }
+
+    const deleted = await db
+      .delete(vaultNoteRevisions)
+      .where(and(...deleteConditions))
+      .returning({ revisionId: vaultNoteRevisions.revisionId });
+
+    return deleted.length;
   }
 }

@@ -86,12 +86,14 @@ const NOTE_COLUMNS: Record<string, string> = {
   path: "path",
   note_id: "noteId",
   id: "id",
+  content: "content",
 };
 
 const REVISION_COLUMNS: Record<string, string> = {
   user_id: "userId",
   note_id: "noteId",
   revision_id: "revisionId",
+  content: "content",
 };
 
 export function createMockVaultDb(options?: {
@@ -124,12 +126,14 @@ export function createMockVaultDb(options?: {
       from(table: typeof vaultNotes | typeof vaultNoteRevisions) {
         return {
           where(clause: unknown) {
-            return {
+            const rowsForClause = () =>
+              table === vaultNotes
+                ? sourceNotes().filter((r) => matchNoteWhere(r, clause))
+                : sourceRevisions().filter((r) => matchRevisionWhere(r, clause));
+            const basePromise = Promise.resolve(rowsForClause());
+            return Object.assign(basePromise, {
               limit() {
-                const rows =
-                  table === vaultNotes
-                    ? sourceNotes().filter((r) => matchNoteWhere(r, clause))
-                    : sourceRevisions().filter((r) => matchRevisionWhere(r, clause));
+                const rows = rowsForClause();
                 return Object.assign(Promise.resolve(rows), {
                   for: async () => {
                     if (table === vaultNotes) options?.onLockEvent?.("for_update");
@@ -138,14 +142,12 @@ export function createMockVaultDb(options?: {
                 });
               },
               orderBy() {
-                const rows = sourceRevisions().filter((r) =>
-                  matchRevisionWhere(r, clause),
-                );
+                const rows = rowsForClause();
                 return Promise.resolve(
                   [...rows].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()),
                 );
               },
-            };
+            });
           },
         };
       },
@@ -347,22 +349,117 @@ export function createMockVaultDb(options?: {
     return tx;
   }
 
+  function applyNoteUpdate(clause: unknown, values: Record<string, unknown>): NoteRow[] {
+    const updated: NoteRow[] = [];
+    for (const row of notes) {
+      if (!matchNoteWhere(row, clause)) continue;
+      if (values.content !== undefined) row.content = values.content as string;
+      if (values.title !== undefined) row.title = values.title as string | null;
+      if (values.tags !== undefined) row.tags = values.tags as string | null;
+      if (values.noteType !== undefined) row.noteType = values.noteType as string | null;
+      if (values.wikilinks !== undefined) row.wikilinks = values.wikilinks as string | null;
+      if (values.wordCount !== undefined) row.wordCount = values.wordCount as number | null;
+      if (values.searchBody !== undefined) row.searchBody = values.searchBody as string | null;
+      if (values.embeddingJson !== undefined) {
+        row.embeddingJson = values.embeddingJson as string | null;
+      }
+      if (values.updatedAt !== undefined) row.updatedAt = values.updatedAt as Date;
+      updated.push(row);
+    }
+    return updated;
+  }
+
+  function applyRevisionUpdate(clause: unknown, values: Record<string, unknown>): RevRow[] {
+    const updated: RevRow[] = [];
+    for (const row of revisions) {
+      if (!matchRevisionWhere(row, clause)) continue;
+      if (values.content !== undefined) row.content = values.content as string;
+      updated.push(row);
+    }
+    return updated;
+  }
+
   const db = {
+    update(table: typeof vaultNotes | typeof vaultNoteRevisions) {
+      return {
+        set(values: Record<string, unknown>) {
+          return {
+            where(clause: unknown) {
+              return {
+                returning: async () => {
+                  if (table === vaultNotes) {
+                    return applyNoteUpdate(clause, values).map((row) => ({ id: row.id }));
+                  }
+                  return applyRevisionUpdate(clause, values).map((row) => ({
+                    revisionId: row.revisionId,
+                  }));
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+    delete(table: typeof vaultNotes | typeof vaultNoteRevisions) {
+      return {
+        where(clause: unknown) {
+          const removed =
+            table === vaultNotes
+              ? notes.filter((row) => matchNoteWhere(row, clause))
+              : revisions.filter((row) => matchRevisionWhere(row, clause));
+          if (table === vaultNotes) {
+            notes = notes.filter((row) => !matchNoteWhere(row, clause));
+          } else {
+            revisions = revisions.filter((row) => !matchRevisionWhere(row, clause));
+          }
+          return {
+            returning: async () =>
+              table === vaultNotes
+                ? removed.map((row) => ({ revisionId: (row as RevRow).revisionId }))
+                : removed.map((row) => ({ revisionId: (row as RevRow).revisionId })),
+          };
+        },
+      };
+    },
     select(fields?: unknown) {
-      if (fields && typeof fields === "object" && "content" in (fields as object)) {
+      if (fields && typeof fields === "object") {
+        const projection = fields as Record<string, unknown>;
         return {
-          from() {
+          from(table: typeof vaultNotes | typeof vaultNoteRevisions) {
             return {
               where(clause: unknown) {
-                return {
+                const rows =
+                  table === vaultNotes
+                    ? notes.filter((r) => matchNoteWhere(r, clause))
+                    : revisions.filter((r) => matchRevisionWhere(r, clause));
+                const projected = rows.map((row) => {
+                  const out: Record<string, unknown> = {};
+                  for (const value of Object.values(projection)) {
+                    if (value === vaultNotes.content) out.content = (row as NoteRow).content;
+                    if (value === vaultNotes.path) out.path = (row as NoteRow).path;
+                    if (value === vaultNotes.title) out.title = (row as NoteRow).title ?? null;
+                    if (value === vaultNotes.tags) out.tags = (row as NoteRow).tags ?? null;
+                    if (value === vaultNotes.searchBody) {
+                      out.searchBody = (row as NoteRow).searchBody ?? null;
+                    }
+                    if (value === vaultNotes.embeddingJson) {
+                      out.embeddingJson = (row as NoteRow).embeddingJson ?? null;
+                    }
+                    if (value === vaultNotes.currentRevisionId) {
+                      out.revisionId = (row as NoteRow).currentRevisionId ?? null;
+                    }
+                    if (value === vaultNoteRevisions.content) {
+                      out.content = (row as RevRow).content;
+                    }
+                  }
+                  return out;
+                });
+                const basePromise = Promise.resolve(projected);
+                return Object.assign(basePromise, {
                   limit() {
-                    return Promise.resolve(
-                      notes
-                        .filter((r) => matchNoteWhere(r, clause))
-                        .map((r) => ({ content: r.content })),
-                    );
+                    return Promise.resolve(projected);
                   },
-                };
+                });
               },
             };
           },

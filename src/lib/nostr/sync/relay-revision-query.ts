@@ -1,7 +1,8 @@
 import type { Event } from "nostr-tools";
 import { OXMEM_KIND_REVISION } from "@/lib/nostr/relay/constants";
 import { OXMEM_TAG_VAULT } from "@/lib/nostr/relay/constants";
-import type { RelayPublisher } from "./relay-publisher";
+import type { RelayPageQueryOutcome, RelayPublisher } from "./relay-publisher";
+import { DEFAULT_RELAY_PAGE_TIMEOUT_MS } from "./relay-publisher";
 
 export const DEFAULT_RELAY_QUERY_PAGE_SIZE = 200;
 export const PAGINATION_TIMESTAMP_TIE_OVERFLOW = "pagination_timestamp_tie_overflow";
@@ -19,6 +20,7 @@ export type RelayPullOutcome =
 
 export type RelayRevisionQueryOptions = {
   pageSize?: number;
+  pageTimeoutMs?: number;
 };
 
 function sortNewestFirst(events: Event[]): Event[] {
@@ -52,19 +54,26 @@ type FilterParams = RelayRevisionQueryFilter & {
 async function queryRelayPage(
   publisher: RelayPublisher,
   params: FilterParams,
-  extra?: { since?: number; until?: number; limit?: number },
-): Promise<Event[]> {
+  extra?: { since?: number; until?: number; limit?: number; pageTimeoutMs?: number },
+): Promise<RelayPageQueryOutcome> {
   const tagFilter: Record<string, string[]> = {
     [`#${OXMEM_TAG_VAULT}`]: [params.vaultId],
   };
-  return publisher.queryEvents([params.relayUrl], {
+  const filter = {
     kinds: [OXMEM_KIND_REVISION],
     authors: params.authors,
     since: extra?.since ?? params.since,
     until: extra?.until,
     limit: extra?.limit ?? params.limit,
     ...tagFilter,
-  });
+  };
+  if (typeof publisher.queryEventsPage === "function") {
+    return publisher.queryEventsPage(params.relayUrl, filter, {
+      pageTimeoutMs: extra?.pageTimeoutMs,
+    });
+  }
+  const events = await publisher.queryEvents([params.relayUrl], filter);
+  return { status: "complete", events };
 }
 
 /** Relay-visible count at an exact `created_at`, capped at `limit + 1` for tie detection. */
@@ -78,7 +87,10 @@ async function probeTimestampCardinality(
     until: createdAt,
     limit: params.limit + 1,
   });
-  return page.length;
+  if (page.status !== "complete") {
+    return params.limit + 1;
+  }
+  return page.events.length;
 }
 
 async function finishDrainOrOverflow(
@@ -109,10 +121,19 @@ export async function pullRevisionEventsFromRelay(
   let drainBoundaryAt: number | null = null;
 
   const params: FilterParams = { ...filter, relayUrl, limit };
+  const pageTimeoutMs = options?.pageTimeoutMs ?? DEFAULT_RELAY_PAGE_TIMEOUT_MS;
 
   try {
     for (;;) {
-      const page = await queryRelayPage(publisher, params, { until });
+      const pageOutcome = await queryRelayPage(publisher, params, { until, pageTimeoutMs });
+      if (pageOutcome.status !== "complete") {
+        return {
+          status: pageOutcome.status,
+          events: collected,
+          error: pageOutcome.error,
+        };
+      }
+      const page = pageOutcome.events;
       const sorted = sortNewestFirst(page);
       let newInPage = 0;
       for (const event of sorted) {

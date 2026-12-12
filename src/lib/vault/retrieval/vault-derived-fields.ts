@@ -1,3 +1,4 @@
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import { countWords, extractWikilinks, parseFrontmatter } from "@/lib/vault/markdown";
 import { serializeEmbedding } from "./embeddings";
 import { buildSearchDocument } from "./search-document";
@@ -10,6 +11,30 @@ export interface VaultNoteDerivedFields {
   wordCount: number;
   searchBody: string | null;
   embeddingJson: string | null;
+}
+
+/** Scrubbed metadata for ciphertext heads — no plaintext in hosted index columns. */
+export function deriveEncryptedVaultNoteFields(): VaultNoteDerivedFields {
+  return {
+    title: null,
+    tags: null,
+    noteType: null,
+    wikilinks: null,
+    wordCount: 0,
+    searchBody: null,
+    embeddingJson: null,
+  };
+}
+
+/** Metadata columns for a stored vault body (plaintext derivation or ciphertext scrub). */
+export function deriveStoredVaultNoteFields(
+  content: string,
+  options: { embeddingsEnabled?: boolean } = {},
+): VaultNoteDerivedFields {
+  if (isEncryptedNoteEnvelope(content)) {
+    return deriveEncryptedVaultNoteFields();
+  }
+  return deriveVaultNoteFields(content, options);
 }
 
 /** Metadata columns derived from canonical markdown (hosted index). */

@@ -17,13 +17,6 @@ function readGitHeadShort(): string | null {
   }
 }
 
-function readCommittedBuildId(): string | null {
-  const generatedPath = resolve(root, "src/lib/pwa/generated-sw-build-id.ts");
-  if (!existsSync(generatedPath)) return null;
-  const match = readFileSync(generatedPath, "utf8").match(/SW_BUILD_ID = "([^"]+)"/);
-  return match?.[1] ?? null;
-}
-
 function normalizeSwBuildId(raw: string): string {
   const trimmed = raw.trim();
   return trimmed.length > 12 ? trimmed.slice(0, 12) : trimmed;
@@ -31,7 +24,9 @@ function normalizeSwBuildId(raw: string): string {
 
 const buildId = normalizeSwBuildId(
   process.env.SW_BUILD_ID ??
-    readCommittedBuildId() ??
+    process.env.RAILWAY_GIT_COMMIT_SHA?.slice(0, 12) ??
+    process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 12) ??
+    process.env.GITHUB_SHA?.slice(0, 12) ??
     readGitHeadShort() ??
     resolveSwBuildId(),
 );

@@ -11,13 +11,12 @@ import { useUser } from "@clerk/nextjs";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { prepareLocalVaultEncryptionAtRest } from "@/lib/vault/client/encrypted-vault-at-rest";
 import {
-  countUnencryptedAtRest,
+  countUnencryptedAtRestForMigration,
   purgeHostedPlaintextRevisions,
   runEncryptExistingVaultAtRest,
   type EncryptExistingVaultProgress,
 } from "@/lib/vault/client/encrypt-existing-vault-at-rest";
 import { useVaultSessionUnlocked } from "@/lib/vault/client/use-vault-session-unlocked";
-import { getClientVaultStorage } from "@/lib/vault/client/local-storage";
 import {
   fetchHostedEncryptionPolicy,
   hostedPolicyOutOfSync,
@@ -54,12 +53,15 @@ export function VaultEncryptionSettings() {
       return;
     }
     try {
-      const counts = await countUnencryptedAtRest(getClientVaultStorage(), user.id);
+      const counts = await countUnencryptedAtRestForMigration(
+        user.id,
+        serverFlag?.atRestEncryptionEnabled === true,
+      );
       setUnencryptedCount(counts.total);
     } catch {
       setUnencryptedCount(null);
     }
-  }, [session, user?.id]);
+  }, [session, user?.id, serverFlag?.atRestEncryptionEnabled]);
 
   const loadServerPolicy = useCallback(async () => {
     const result = await fetchHostedEncryptionPolicy();
@@ -255,12 +257,20 @@ export function VaultEncryptionSettings() {
                   <p className="text-sm font-medium">Encrypt existing notes &amp; history</p>
                   <p className="text-[13px] text-[var(--text-muted)]">
                     Seals plaintext note bodies and revision markdown into vault envelopes with
-                    compare-and-swap guards. Safe to retry if interrupted.
+                    compare-and-swap guards (local IndexedDB and hosted Postgres when enabled).
+                    Safe to retry if interrupted.
                   </p>
                   {migrateProgress ? (
                     <p className="text-xs font-mono">
                       {migrateProgress.encrypted}/{migrateProgress.total} encrypted ·{" "}
                       {migrateProgress.skipped} skipped · {migrateProgress.errors} errors
+                      {migrateProgress.local && migrateProgress.hosted ? (
+                        <>
+                          {" "}
+                          · local {migrateProgress.local.encrypted}/{migrateProgress.local.total} ·
+                          hosted {migrateProgress.hosted.encrypted}/{migrateProgress.hosted.total}
+                        </>
+                      ) : null}
                     </p>
                   ) : null}
                   <Button
@@ -270,7 +280,9 @@ export function VaultEncryptionSettings() {
                       if (!user?.id) return;
                       setBusy(true);
                       setError(null);
-                      void runEncryptExistingVaultAtRest(user.id, setMigrateProgress)
+                      void runEncryptExistingVaultAtRest(user.id, setMigrateProgress, {
+                        hostedEncryptionEnabled: serverFlag?.atRestEncryptionEnabled === true,
+                      })
                         .then(async () => {
                           await refreshUnencryptedCount();
                         })
@@ -287,25 +299,41 @@ export function VaultEncryptionSettings() {
                   <div className="rounded-md border border-amber-500/30 p-3 space-y-2">
                     <p className="text-sm font-medium">Hosted plaintext revision purge</p>
                     <p className="text-[13px] text-[var(--text-muted)]">
-                      After sealing, remove server-side revision rows that still contain plaintext
-                      markdown. Zero-knowledge: the server never receives your vault key.
+                      After local and hosted sealing completes, remove server-side revision rows that
+                      still contain plaintext markdown (active head revisions are never deleted).
+                      Zero-knowledge: the server never receives your vault key.
                     </p>
+                    {unencryptedCount != null && unencryptedCount > 0 ? (
+                      <p className="text-xs text-amber-600">
+                        {unencryptedCount} plaintext blob(s) remain — finish sealing before purging.
+                      </p>
+                    ) : (
+                      <p className="text-xs text-emerald-600">
+                        No plaintext blobs detected locally or on hosted storage.
+                      </p>
+                    )}
                     <label className="flex items-start gap-2 text-sm">
                       <input
                         type="checkbox"
                         checked={purgeConfirm}
                         onChange={(e) => setPurgeConfirm(e.target.checked)}
+                        disabled={unencryptedCount != null && unencryptedCount > 0}
                       />
                       <span>
-                        I sealed existing notes and understand this permanently deletes plaintext
-                        revision snapshots on the server.
+                        All hosted note heads are sealed and I understand this permanently deletes
+                        non-head plaintext revision snapshots on the server.
                       </span>
                     </label>
                     <Button
                       type="button"
                       variant="destructive"
                       size="sm"
-                      disabled={busy || !purgeConfirm || !user?.id}
+                      disabled={
+                        busy ||
+                        !purgeConfirm ||
+                        !user?.id ||
+                        (unencryptedCount != null && unencryptedCount > 0)
+                      }
                       onClick={() => {
                         if (!user?.id) return;
                         setBusy(true);

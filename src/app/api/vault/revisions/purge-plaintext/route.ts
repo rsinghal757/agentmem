@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireUserId } from "@/lib/auth";
 import { getVaultStorage } from "@/lib/vault/storage";
 import { getVaultEncryptionSettingsStorage } from "@/lib/vault/encryption-settings-storage";
+import { HostedPlaintextPurgeBlockedError } from "@/lib/vault/hosted-seal-state";
 
 /** POST — remove revision rows that still hold plaintext markdown (client-sealed first). */
 export async function POST(request: Request) {
@@ -27,6 +28,20 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "purge_not_supported" }, { status: 501 });
   }
 
-  const purged = await storage.purgePlaintextRevisionsForUser(userId);
-  return NextResponse.json({ success: true, purged });
+  try {
+    const purged = await storage.purgePlaintextRevisionsForUser(userId);
+    return NextResponse.json({ success: true, purged });
+  } catch (error) {
+    if (error instanceof HostedPlaintextPurgeBlockedError) {
+      return NextResponse.json(
+        {
+          error: error.code,
+          unsealedNoteCount: error.unsealedNoteCount,
+          unsealedRevisionCount: error.unsealedRevisionCount,
+        },
+        { status: 409 },
+      );
+    }
+    throw error;
+  }
 }

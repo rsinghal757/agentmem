@@ -225,6 +225,38 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     });
   }
 
+  private async resealCommittedHeadEnvelopeV2(params: {
+    userId: string;
+    path: string;
+    plaintext: string;
+    noteId: string;
+    revisionId: string | null;
+    epoch: number;
+  }): Promise<void> {
+    if (!params.revisionId) return;
+    const session = this.cryptoGuard.assertEpochUnchanged(params.epoch);
+    const envelopeV2 = await encryptNoteContent({
+      vaultKey: session.vaultKey,
+      keyId: session.keyId,
+      userId: params.userId,
+      path: normalizeVaultPath(params.path),
+      plaintext: params.plaintext,
+      noteId: params.noteId,
+      revisionId: params.revisionId,
+    });
+    this.cryptoGuard.assertEpochUnchanged(params.epoch);
+    const patchable = this.revisionInner() as {
+      patchNoteContentAtPath?: (uid: string, p: string, blob: string) => Promise<void>;
+      patchRevisionMarkdown?: (uid: string, rid: string, md: string) => Promise<void>;
+    };
+    if (typeof patchable.patchNoteContentAtPath === "function") {
+      await patchable.patchNoteContentAtPath(params.userId, params.path, envelopeV2);
+    }
+    if (typeof patchable.patchRevisionMarkdown === "function") {
+      await patchable.patchRevisionMarkdown(params.userId, params.revisionId, envelopeV2);
+    }
+  }
+
   private async sealPlaintextBlob(params: {
     userId: string;
     path: string;
@@ -275,25 +307,38 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
     }
     await withEncryptWriteLifecycle(async () => {
       const { epoch, session } = this.cryptoGuard.begin();
-      // Head writes do not know the post-commit revision id yet; stay on v1 path AAD here.
-      const envelope = await encryptNoteContent({
+      const path = normalizeVaultPath(filePath);
+      const placeholder = await encryptNoteContent({
         vaultKey: session.vaultKey,
         keyId: session.keyId,
         userId,
-        path: filePath,
+        path,
         plaintext: content,
       });
       this.cryptoGuard.assertEpochUnchanged(epoch);
-      await this.inner.write(userId, filePath, envelope);
+      await this.inner.write(userId, path, placeholder);
       this.cryptoGuard.assertEpochUnchanged(epoch);
+
+      const head = await this.revisionInner().getNoteHead(userId, path);
+      if (head) {
+        await this.resealCommittedHeadEnvelopeV2({
+          userId,
+          path,
+          plaintext: content,
+          noteId: head.noteId,
+          revisionId: head.currentRevisionId,
+          epoch,
+        });
+      }
+
       await syncVolatileEncryptedSearchDocument(
         this.volatileSearchIndex,
         this.inner,
         userId,
-        filePath,
+        path,
         content,
       );
-      this.announceMutation(userId, [filePath]);
+      this.announceMutation(userId, [path]);
     });
   }
 
@@ -621,7 +666,6 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
       const plaintext = resolveRestoreContent(decrypted);
       const targetPath = await inner.previewRestoreTargetPath(userId, decrypted);
       this.cryptoGuard.assertEpochUnchanged(epoch);
-      // Restore commits a new revision row id; seal with path-only v1 until that id exists.
       const sealed = await this.sealPlaintextBlob({
         userId,
         path: targetPath,
@@ -656,6 +700,14 @@ export class EncryptedVaultStorage implements VaultStorage, RevisionCapableVault
         });
       }
       this.cryptoGuard.assertEpochUnchanged(epoch);
+      await this.resealCommittedHeadEnvelopeV2({
+        userId,
+        path: head.path,
+        plaintext,
+        noteId: head.noteId,
+        revisionId: head.currentRevisionId,
+        epoch,
+      });
 
       const readBack = await this.read(userId, head.path);
       if (readBack !== plaintext) {

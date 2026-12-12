@@ -11,6 +11,7 @@ import { createSimplePoolPublisher } from "./relay-publisher";
 import { buildSignedRevisionEvent } from "@/lib/nostr/relay/event-builder";
 import { createNoteRevision } from "@/lib/vault/note-revision-engine";
 import { reconcileSyncVaultIdentity, resetSyncCoordinatorForTests } from "./sync-coordinator";
+import { resetRelayDecryptQuarantineForTests } from "./relay-decrypt-quarantine";
 import { resetVaultKeySessionForTests } from "@/lib/crypto/vault-session";
 import {
   pullRevisionsFromRelaysWithCursors,
@@ -60,6 +61,7 @@ describe("relay sync hardening", () => {
   afterEach(() => {
     resetSyncCoordinatorForTests();
     resetMultiDeviceSyncForTests();
+    resetRelayDecryptQuarantineForTests();
     if (previousLocalStorage) {
       globalThis.localStorage = previousLocalStorage;
     }
@@ -301,7 +303,8 @@ describe("relay sync hardening", () => {
           forceFullHistory: true,
         });
         const cursor = await cursors.getCursor(userId, vaultId, relay.url);
-        expect(cursor?.hydrated).not.toBe(true);
+        expect(cursor?.hydrated).toBe(true);
+        expect(cursor?.lastSeenCreatedAt).toBe(1_700_000_049);
         expect(readRelaySyncRuntimeSnapshot().decryptFailureCount).toBe(1);
       } finally {
         publisher.destroy();

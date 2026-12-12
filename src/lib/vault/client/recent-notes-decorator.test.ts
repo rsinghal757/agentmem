@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { indexedDB } from "fake-indexeddb";
 import { EncryptedVaultStorage, buildVaultCryptoAccess } from "@/lib/crypto/encrypted-vault-storage";
 import { VaultKeySession, resetVaultKeySessionForTests } from "@/lib/crypto/vault-session";
@@ -27,6 +27,10 @@ describe("listRecentVaultNotes with EncryptedVaultStorage", () => {
     inner = createTestIndexedDbVaultStorage(indexedDB);
     await inner.clear();
     storage = new EncryptedVaultStorage(inner, buildVaultCryptoAccess(session));
+  });
+
+  afterEach(() => {
+    resetVaultKeySessionForTests();
   });
 
   test("edited older note sorts first using IndexedDB updatedAt through decorator", async () => {

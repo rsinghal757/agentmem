@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { base64ToBytes } from "./base64";
 import {
   PBKDF2_ITERATIONS,
@@ -68,6 +68,10 @@ describe("vault key hardening", () => {
 
   beforeEach(() => {
     setPbkdf2IterationsOverrideForTests(2_000);
+  });
+
+  afterEach(() => {
+    setPbkdf2IterationsOverrideForTests(null);
   });
 
   test("default wrap iteration target is >= 600_000 when override cleared", async () => {

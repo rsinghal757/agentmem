@@ -11,6 +11,12 @@ import {
 } from "./sync-coordinator";
 import type { SyncOutboxStorage } from "./outbox-storage";
 import { decryptRevisionEvent } from "./inbox-ingest";
+import {
+  clearRelayDecryptFailure,
+  isRelayDecryptQuarantined,
+  recordRelayDecryptFailure,
+  relayDecryptFingerprint,
+} from "./relay-decrypt-quarantine";
 import { ingestRevisionBatch } from "./inbox-batch";
 import { readRevisionVaultTag } from "@/lib/nostr/relay/event-validator";
 import { createSimplePoolPublisher, type RelayPublisher } from "./relay-publisher";
@@ -88,36 +94,53 @@ async function pullAndIngestRelayEvents(input: {
 }): Promise<{
   revisions: Awaited<ReturnType<typeof decryptRevisionEvent>>[];
   decryptFailures: number;
+  quarantinedDecryptFailures: number;
   oldestDecryptFailureCreatedAt: number | null;
 }> {
   const revisions = [];
   let decryptFailures = 0;
+  let quarantinedDecryptFailures = 0;
   let oldestDecryptFailureCreatedAt: number | null = null;
+  const fingerprint = relayDecryptFingerprint(input.pubkey, input.vaultId);
 
   for (const event of sortEventsForIngest(input.events)) {
     const taggedVaultId = readRevisionVaultTag(event);
     if (!taggedVaultId || taggedVaultId !== input.vaultId) continue;
+    if (isRelayDecryptQuarantined(event.id, fingerprint)) {
+      quarantinedDecryptFailures += 1;
+      continue;
+    }
     try {
-      revisions.push(
-        await decryptRevisionEvent({
-          signer: input.signer,
-          authorPubkeyHex: input.pubkey,
-          event,
-          expectedVaultId: input.vaultId,
-        }),
-      );
+      const revision = await decryptRevisionEvent({
+        signer: input.signer,
+        authorPubkeyHex: input.pubkey,
+        event,
+        expectedVaultId: input.vaultId,
+      });
+      clearRelayDecryptFailure(event.id);
+      revisions.push(revision);
     } catch {
       if (input.pullComplete) {
         decryptFailures += 1;
-        oldestDecryptFailureCreatedAt =
-          oldestDecryptFailureCreatedAt == null
-            ? event.created_at
-            : Math.min(oldestDecryptFailureCreatedAt, event.created_at);
+        const quarantined = recordRelayDecryptFailure(event.id, fingerprint);
+        if (quarantined) {
+          quarantinedDecryptFailures += 1;
+        } else {
+          oldestDecryptFailureCreatedAt =
+            oldestDecryptFailureCreatedAt == null
+              ? event.created_at
+              : Math.min(oldestDecryptFailureCreatedAt, event.created_at);
+        }
       }
     }
   }
 
-  return { revisions, decryptFailures, oldestDecryptFailureCreatedAt };
+  return {
+    revisions,
+    decryptFailures,
+    quarantinedDecryptFailures,
+    oldestDecryptFailureCreatedAt,
+  };
 }
 
 export async function pullRevisionsFromRelaysWithCursors(input: {
@@ -180,9 +203,9 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
       pubkey,
       vaultId: input.vaultId,
     });
-    diag.decryptFailures = ingested.decryptFailures;
+    diag.decryptFailures = ingested.decryptFailures + ingested.quarantinedDecryptFailures;
     diag.oldestDecryptFailureCreatedAt = ingested.oldestDecryptFailureCreatedAt;
-    totalDecryptFailures += ingested.decryptFailures;
+    totalDecryptFailures += ingested.decryptFailures + ingested.quarantinedDecryptFailures;
     allRevisions.push(...ingested.revisions);
   }
 
@@ -198,10 +221,7 @@ export async function pullRevisionsFromRelaysWithCursors(input: {
 
   for (const diag of diagnostics) {
     const prior = await input.cursors.getCursor(input.userId, input.vaultId, diag.relayUrl);
-    const canAdvanceCursor =
-      diag.pullComplete && diag.pullError == null && diag.decryptFailures === 0;
-
-    if (!canAdvanceCursor) {
+    if (!diag.pullComplete || diag.pullError != null) {
       continue;
     }
 

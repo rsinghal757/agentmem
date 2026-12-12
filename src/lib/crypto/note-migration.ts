@@ -623,6 +623,9 @@ export type EncryptExistingVaultProgress = {
   errors: number;
   conflicts: number;
   total: number;
+  /** Present when local + hosted sealing runs in one pass. */
+  local?: EncryptExistingVaultProgress;
+  hosted?: EncryptExistingVaultProgress;
 };
 
 export type EncryptExistingVaultAtRestParams = {
