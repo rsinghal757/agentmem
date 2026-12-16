@@ -4,10 +4,13 @@
  * twice directly.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "fs";
+import path from "path";
 import { randomUUID } from "crypto";
 import {
   bindAccountScope,
   getAccountScopedStorageDriver,
+  getActiveAccountUserId,
   resetAccountScopeForTests,
   setAccountScopeStorageForTests,
 } from "@/lib/account/account-scope";
@@ -26,6 +29,7 @@ import {
   type UnlockedVaultSession,
 } from "@/lib/crypto/vault-session";
 import { InMemoryVaultStorage } from "@/lib/vault/memory-storage";
+import type { VaultStorage } from "@/types/vault";
 import { readNoteCipherSchemaVersionForUser } from "./upgrade-v1-envelopes-at-rest";
 import {
   ensureV1V2MigrationLifecycle,
@@ -80,6 +84,34 @@ async function waitForPhase(
   throw new Error(`timeout waiting for migration phase (last=${snap.phase} err=${snap.error})`);
 }
 
+/**
+ * Same gates + entry as {@link V1V2MigrationLifecycleHost}:
+ * active account + encryption enabled + unlocked → ensureV1V2MigrationLifecycle(userId).
+ */
+function kickLifecycleLikeMountedHost(userId: string): () => void {
+  const session = getVaultKeySession();
+  expect(getActiveAccountUserId()).toBe(userId);
+  expect(session.isEncryptionEnabled()).toBe(true);
+  expect(session.isUnlocked()).toBe(true);
+  return ensureV1V2MigrationLifecycle(userId);
+}
+
+/** Hosted storage whose list throws after policy succeeds (scan-time failure). */
+function failingHostedListStorage(): VaultStorage {
+  const inner = new InMemoryVaultStorage();
+  return new Proxy(inner, {
+    get(target, prop, receiver) {
+      if (prop === "list") {
+        return async () => {
+          throw new Error("hosted_list_failed");
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as VaultStorage;
+}
+
 describe("hosted V1→V2 production lifecycle resume", () => {
   const passphrase = "lifecycle-v1v2-passphrase";
   let userId: string;
@@ -124,6 +156,52 @@ describe("hosted V1→V2 production lifecycle resume", () => {
     setPbkdf2IterationsOverrideForTests(null);
   });
 
+  test("production host mounts ensureV1V2MigrationLifecycle behind unlock gates", () => {
+    const hostSrc = readFileSync(
+      path.join(import.meta.dir, "../../../components/workspace/V1V2MigrationLifecycleHost.tsx"),
+      "utf8",
+    );
+    expect(hostSrc).toContain("ensureV1V2MigrationLifecycle(accountUserId)");
+    expect(hostSrc).toContain("isEncryptionEnabled()");
+    expect(hostSrc).toContain("useVaultSessionUnlocked");
+    expect(hostSrc).toContain("getActiveAccountUserId");
+
+    const workspaceSrc = readFileSync(
+      path.join(import.meta.dir, "../../../components/workspace/WorkspaceShell.tsx"),
+      "utf8",
+    );
+    const offlineSrc = readFileSync(
+      path.join(import.meta.dir, "../../../components/workspace/OfflineWorkspaceShell.tsx"),
+      "utf8",
+    );
+    expect(workspaceSrc).toContain("<V1V2MigrationLifecycleHost />");
+    expect(offlineSrc).toContain("<V1V2MigrationLifecycleHost />");
+  });
+
+  test("hosted scan failure publishes recoverable error instead of stuck checking", async () => {
+    setV1V2MigrationStorageForTests({
+      localStorage,
+      hostedStorage: failingHostedListStorage(),
+      hostedEncryptionEnabled: true,
+    });
+
+    // Must resolve (not reject) so Settings can leave checking/running and enable Resume.
+    const snap = await resumeV1V2MigrationIfNeeded(userId);
+    expect(snap.phase).toBe("error");
+    expect(snap.phase).not.toBe("checking");
+    expect(snap.error).toContain("hosted_list_failed");
+    expect(snap.progress?.complete).not.toBe(true);
+
+    const live = readV1V2MigrationRuntimeSnapshot();
+    expect(live.phase).toBe("error");
+    // Same gates Settings uses to enable the Resume button.
+    expect(live.phase === "checking" || live.phase === "running").toBe(false);
+
+    const retried = await resumeV1V2MigrationIfNeeded(userId);
+    expect(retried.phase).toBe("error");
+    expect(retried.error).toContain("hosted_list_failed");
+  });
+
   test("interrupt → destroy session → unlock lifecycle resumes to complete V2", async () => {
     const session = getVaultKeySession();
     const unlocked = session.requireUnlocked();
@@ -150,7 +228,7 @@ describe("hosted V1→V2 production lifecycle resume", () => {
 
     // Interrupt after first successful upgrade — simulates mid-flight crash.
     setV1V2MigrationInterruptAfterForTests(1);
-    const cleanupInterrupted = ensureV1V2MigrationLifecycle(userId);
+    const cleanupInterrupted = kickLifecycleLikeMountedHost(userId);
     await waitForPhase((phase) => phase === "partial" || phase === "error");
     cleanupInterrupted();
 
@@ -159,7 +237,8 @@ describe("hosted V1→V2 production lifecycle resume", () => {
     expect(interrupted.progress?.remainingV1 ?? 1).toBeGreaterThan(0);
     expect((await countV1EnvelopesAtRest(hostedStorage, userId)).total).toBeGreaterThan(0);
 
-    // Destroy the application session (lock + tear down singleton).
+    // Destroy the application vault session (lock + tear down singleton).
+    // Not a browser page reload — recreates the in-memory session the host watches.
     setV1V2MigrationInterruptAfterForTests(null);
     session.lock();
     resetVaultKeySessionForTests(null);
@@ -177,7 +256,8 @@ describe("hosted V1→V2 production lifecycle resume", () => {
     await fresh.unlock(passphrase);
     expect(fresh.isUnlocked()).toBe(true);
 
-    const cleanupResume = ensureV1V2MigrationLifecycle(userId);
+    // Drive resume exactly as V1V2MigrationLifecycleHost does after unlock.
+    const cleanupResume = kickLifecycleLikeMountedHost(userId);
     await waitForPhase((phase) => phase === "complete");
     cleanupResume();
 

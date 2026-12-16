@@ -205,51 +205,54 @@ export async function resumeV1V2MigrationIfNeeded(
     skipReason: null,
   });
 
-  const hostedPolicy = await resolveHostedEncryptionEnabled();
-  const hostedEncryptionEnabled = hostedPolicy.enabled;
+  // Policy resolve, initial V1 scan, and upgrade all share one error boundary so a
+  // hosted file/revision scan failure never leaves the runtime stuck at `checking`
+  // (Settings disables Resume while phase is checking/running).
+  try {
+    const hostedPolicy = await resolveHostedEncryptionEnabled();
+    const hostedEncryptionEnabled = hostedPolicy.enabled;
 
-  if (getActiveAccountUserId() !== userId || !session.isUnlocked()) {
-    return patchRuntime({
-      phase: "skipped",
-      userId,
-      progress: null,
-      error: null,
-      skipReason: "session_changed_during_check",
+    if (getActiveAccountUserId() !== userId || !session.isUnlocked()) {
+      return patchRuntime({
+        phase: "skipped",
+        userId,
+        progress: null,
+        error: null,
+        skipReason: "session_changed_during_check",
+      });
+    }
+
+    const counts = await countV1EnvelopesAtRestForMigration(userId, hostedEncryptionEnabled, {
+      localStorageForTests,
+      hostedStorageForTests,
     });
-  }
+    const schemaVersion = readNoteCipherSchemaVersionForUser(userId);
+    if (counts.total === 0 && schemaVersion === 2 && !hostedPolicy.policyUnknown) {
+      return patchRuntime({
+        phase: "complete",
+        userId,
+        progress: {
+          upgraded: 0,
+          skipped: 0,
+          errors: 0,
+          conflicts: 0,
+          remainingV1: 0,
+          dataComplete: true,
+          complete: true,
+        },
+        error: null,
+        skipReason: null,
+      });
+    }
 
-  const counts = await countV1EnvelopesAtRestForMigration(userId, hostedEncryptionEnabled, {
-    localStorageForTests,
-    hostedStorageForTests,
-  });
-  const schemaVersion = readNoteCipherSchemaVersionForUser(userId);
-  if (counts.total === 0 && schemaVersion === 2 && !hostedPolicy.policyUnknown) {
-    return patchRuntime({
-      phase: "complete",
+    const epochAtStart = session.getCryptoEpoch();
+    patchRuntime({
+      phase: "running",
       userId,
-      progress: {
-        upgraded: 0,
-        skipped: 0,
-        errors: 0,
-        conflicts: 0,
-        remainingV1: 0,
-        dataComplete: true,
-        complete: true,
-      },
       error: null,
       skipReason: null,
     });
-  }
 
-  const epochAtStart = session.getCryptoEpoch();
-  patchRuntime({
-    phase: "running",
-    userId,
-    error: null,
-    skipReason: null,
-  });
-
-  try {
     const progress = await runUpgradeV1EnvelopesToV2AtRest(userId, {
       ...buildRunOptions(),
       hostedEncryptionEnabled,
