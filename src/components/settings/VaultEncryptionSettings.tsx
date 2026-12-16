@@ -22,6 +22,12 @@ import {
   syncHostedEncryptionPolicy,
   type HostedEncryptionPolicyState,
 } from "@/lib/vault/client/hosted-encryption-policy";
+import {
+  readV1V2MigrationRuntimeSnapshot,
+  resumeV1V2MigrationIfNeeded,
+  subscribeV1V2MigrationRuntime,
+  type V1V2MigrationRuntimeSnapshot,
+} from "@/lib/vault/client/v1-v2-migration-lifecycle";
 import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
 
@@ -55,6 +61,9 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
   const [unencryptedCount, setUnencryptedCount] = useState<number | null>(null);
   const [migrateProgress, setMigrateProgress] = useState<EncryptExistingVaultProgress | null>(
     null,
+  );
+  const [v1v2Snapshot, setV1v2Snapshot] = useState<V1V2MigrationRuntimeSnapshot>(() =>
+    readV1V2MigrationRuntimeSnapshot(),
   );
   const [purgeConfirm, setPurgeConfirm] = useState(false);
 
@@ -93,6 +102,8 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
     void loadServerPolicy();
     void refreshUnencryptedCount();
   }, [refresh, loadServerPolicy, refreshUnencryptedCount]);
+
+  useEffect(() => subscribeV1V2MigrationRuntime(setV1v2Snapshot), []);
 
   useEffect(() => {
     if (unlocked) {
@@ -383,6 +394,46 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
                     }}
                   >
                     Encrypt existing notes &amp; history
+                  </Button>
+                </div>
+                <div className="rounded-md border p-3 space-y-2" data-testid="v1-v2-migration-status">
+                  <p className="text-sm font-medium">Envelope V1 → V2 upgrade</p>
+                  <p className="text-[13px] text-[var(--text-muted)]">
+                    Automatically resumes after unlock when leftover V1 note or revision envelopes
+                    remain (local and hosted). Safe to retry; never marks complete while V1 or
+                    integrity errors remain.
+                  </p>
+                  <p className="text-xs font-mono">
+                    status: {v1v2Snapshot.phase}
+                    {v1v2Snapshot.progress
+                      ? ` · upgraded ${v1v2Snapshot.progress.upgraded} · remaining ${v1v2Snapshot.progress.remainingV1} · errors ${v1v2Snapshot.progress.errors}`
+                      : null}
+                    {v1v2Snapshot.error ? ` · ${v1v2Snapshot.error}` : null}
+                    {v1v2Snapshot.skipReason ? ` · skip ${v1v2Snapshot.skipReason}` : null}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={
+                      busy ||
+                      !user?.id ||
+                      v1v2Snapshot.phase === "running" ||
+                      v1v2Snapshot.phase === "checking"
+                    }
+                    onClick={() => {
+                      if (!user?.id) return;
+                      setBusy(true);
+                      setError(null);
+                      void resumeV1V2MigrationIfNeeded(user.id)
+                        .catch((cause) => {
+                          setError(
+                            cause instanceof Error ? cause.message : "V1→V2 upgrade failed",
+                          );
+                        })
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    Resume V1 → V2 upgrade
                   </Button>
                 </div>
                 {serverFlag?.atRestEncryptionEnabled ? (

@@ -154,6 +154,13 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 8. App-written durable local chat in real IndexedDB across reload + runtime secret teardown + account-scope isolation (keyless; no Clerk multi-account UI) — PASS  
 9. Create-only collision UI (**Open existing note** / **Choose another name**) + raw IDB non-overwrite — PASS  
 
+## Final correctness pass — Task 3 (hosted V1→V2 production lifecycle)
+
+| Status | Detail |
+|--------|--------|
+| **Implemented (this PR)** | Wire `upgradeV1EnvelopesToV2` into the authenticated unlocked vault lifecycle: `runUpgradeV1EnvelopesToV2AtRest` + `resumeV1V2MigrationIfNeeded` / `V1V2MigrationLifecycleHost` auto-detect leftover V1 heads+revisions (local + hosted CAS), resume after unlock/reload, CAS guards against clobbering newer revisions, account/lock/epoch/rotation skips, client-side crypto only, recoverable runtime progress/error (never marks `complete` while V1 or integrity errors remain; schema flip deferred when hosted policy unconfirmed). Settings shows status + manual resume. Lifecycle acceptance: `v1-v2-migration-lifecycle.test.ts` (interrupt → destroy session → unlock → auto-resume → readable V2 bindings). |
+| **Outstanding** | Independent review / merge verification of this PR; browser E2E against live hosted Postgres ciphertext; no claim of independently verified production cutover. Parallel sibling tasks (guest adoption concurrency, relay completeness) are out of scope here. |
+
 ## Outstanding / remaining limitations (honest)
 
 - **No `main` merge** and **no production deployment** from this hardening pass
@@ -164,6 +171,7 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 - Hardening BYOK “Validate key” may fail against the real provider without live credentials; the gate asserts **no app HTTP 500s** and a handled UI validation **result** (not the button label)
 - Keyless hardening step 8 does **not** exercise a Clerk account A→B switch UI (that UI is absent without Clerk); it proves app-written IndexedDB durability + scope isolation across reload/lock instead. Multi-account switch durability remains covered by unit tests in `durable-chat-account-lifecycle.test.ts`
 - Hardening step 8 does not Send a chat turn (vault locked after offline cold-start refuses plaintext chat writes; no LLM stub); it proves the app-created `chat_threads` row via AgentDock “New conversation”
+- **Task 3 outstanding:** independent verification of production hosted V1→V2 lifecycle (this PR implements + unit lifecycle acceptance only; not independently verified)
 
 ## Bugs fixed in Wave 3 verification cleanup
 

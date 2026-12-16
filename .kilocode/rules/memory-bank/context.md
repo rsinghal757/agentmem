@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Final correctness Task 3 — hosted V1→V2 production lifecycle (2026-12-16)
+
+- Branch `cursor/hosted-v1-v2-migration-lifecycle-870a` targeting `dev` @ `66157e5`: wire resumable `upgradeV1EnvelopesToV2` into ordinary unlock lifecycle (`runUpgradeV1EnvelopesToV2AtRest`, `resumeV1V2MigrationIfNeeded`, `V1V2MigrationLifecycleHost` on WorkspaceShell + OfflineWorkspaceShell). Auto-detect leftover V1 heads+revisions (local + hosted CAS); idempotent across unlock/reload; skip on lock/pending rotation/account mismatch; never mark complete while V1 or integrity errors remain; schema marker `0xmem.vault.note-cipher-schema` flips only after data plane done and hosted policy confirmed. Recoverable runtime snapshot + Settings status/resume. Lifecycle acceptance: `v1-v2-migration-lifecycle.test.ts` (interrupt → destroy session → unlock → auto-resume). Not independently verified; no main merge / deploy.
+
 ## Verification follow-up (A1/R1/A2/C1/P3) (2026-12-12)
 
 - Branch `cursor/verification-followup-fixes-b906` targeting `dev` @ `ae5cb51`: surgical fixes from independent re-verification. (P1 A1) encrypted→plaintext adoption rollback snapshots/restores destination revision history (not only note heads) before deleting dest key. (P1 R1) asymmetric V1→V2 reseal recovery refuses when live head `revisionId` advanced (`HostedV2ResealConflictError`); same guard in note-migration asymmetric heal. (P2 A2) raw plaintext-leak check skips empty/short strings that false-positive against envelope prefix/base64; requires parseable envelope + round-trip. (P2 C1) Desk daily journal uses `createOnly: true` and opens existing on `VaultNoteAlreadyExistsError`. (P3) adoption passphrases no longer `.trim()`. Permanent regressions in matrix / reseal-recovery / create-only suites. Silent relay-cap logic untouched.
