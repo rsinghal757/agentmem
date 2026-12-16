@@ -1,0 +1,626 @@
+/**
+ * P0 concurrency regressions for encrypted guest adoption.
+ * These must fail on the pre-fix check-then-write / unconditional rollback baseline.
+ */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { indexedDB } from "fake-indexeddb";
+import {
+  bindAccountScope,
+  getAccountScopedStorageDriver,
+  resetAccountScopeForTests,
+  setAccountScopeStorageForTests,
+} from "@/lib/account/account-scope";
+import { createTestIndexedDbVaultStorage } from "@/lib/vault/test-indexeddb-vault";
+import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
+import {
+  EncryptedVaultStorage,
+  buildVaultCryptoAccess,
+} from "@/lib/crypto/encrypted-vault-storage";
+import {
+  VaultKeySession,
+  resetVaultKeySessionForTests,
+} from "@/lib/crypto/vault-session";
+import { setPbkdf2IterationsOverrideForTests } from "@/lib/crypto/constants";
+import {
+  adoptEncryptedLocalGuestVaultOnSignIn,
+  EncryptedGuestAdoptionError,
+  setBeforeAdoptionImportWriteHookForTests,
+} from "@/lib/account/encrypted-guest-adoption";
+import {
+  readVaultEncryptionEnabled,
+  readWrappedVaultKey,
+} from "@/lib/crypto/vault-key-storage";
+import { setBeforePlaintextHeadSealCasHookForTests } from "@/lib/crypto/note-migration";
+import { resetEncryptedGuestAdoptionGateForTests } from "@/lib/account/guest-adoption-consent";
+
+function memoryStorage() {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => void map.set(k, v),
+    removeItem: (k: string) => void map.delete(k),
+  };
+}
+
+describe("P0 encrypted guest adoption concurrency", () => {
+  let ls: ReturnType<typeof memoryStorage>;
+  let inner: ReturnType<typeof createTestIndexedDbVaultStorage>;
+
+  beforeEach(async () => {
+    setPbkdf2IterationsOverrideForTests(1_000);
+    await resetAccountScopeForTests();
+    resetEncryptedGuestAdoptionGateForTests();
+    setBeforeAdoptionImportWriteHookForTests(null);
+    setBeforePlaintextHeadSealCasHookForTests(null);
+    ls = memoryStorage();
+    setAccountScopeStorageForTests(ls);
+    Object.defineProperty(globalThis, "localStorage", {
+      value: ls,
+      configurable: true,
+      writable: true,
+    });
+    inner = createTestIndexedDbVaultStorage(indexedDB);
+    await inner.clear();
+    resetVaultKeySessionForTests(null);
+  });
+
+  afterEach(async () => {
+    setBeforeAdoptionImportWriteHookForTests(null);
+    setBeforePlaintextHeadSealCasHookForTests(null);
+    resetVaultKeySessionForTests(null);
+    setPbkdf2IterationsOverrideForTests(null);
+    resetEncryptedGuestAdoptionGateForTests();
+    await resetAccountScopeForTests();
+    setAccountScopeStorageForTests(null);
+  });
+
+  test("1. destination creation between existence check and import is a conflict (no overwrite)", async () => {
+    const guestId = "local-guest:conc-create";
+    const clerkId = "user_clerk_conc_create";
+    const destPass = "dest-conc-create";
+    const GUEST = "guest-body-must-not-clobber";
+    const CONCURRENT = "concurrent-destination-winner";
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
+    const clerkSession = new VaultKeySession(clerkDriver);
+    resetVaultKeySessionForTests(clerkSession);
+    await clerkSession.enableEncryption({
+      passphrase: destPass,
+      acknowledgedLockout: true,
+    });
+    const clerkStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(clerkSession),
+    );
+    await clerkStorage.prepareEncryptionAtRest(clerkId);
+    clerkSession.lock();
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    await inner.write(guestId, "race.md", GUEST);
+
+    // Simulate TOCTOU: after adoption observes absence, a concurrent writer creates
+    // the destination note. Create-only must treat this as conflict, not overwrite.
+    setBeforeAdoptionImportWriteHookForTests(async ({ path, clerkUserId }) => {
+      if (path === "race.md" && clerkUserId === clerkId) {
+        await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+        const driver = getAccountScopedStorageDriver(clerkId)!;
+        const session = new VaultKeySession(driver);
+        resetVaultKeySessionForTests(session);
+        await session.unlock(destPass);
+        const storage = new EncryptedVaultStorage(
+          inner,
+          buildVaultCryptoAccess(session),
+        );
+        await storage.write(clerkId, "race.md", CONCURRENT);
+        session.lock();
+      }
+    });
+
+    // Also plant via writeCreateOnly / write proxies so the baseline check-then-write
+    // path (which never calls the import hook) still races and overwrites.
+    const racingStorage = new Proxy(inner, {
+      get(target, prop, receiver) {
+        if (prop === "write") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === "race.md") {
+              const existing = await target.read(userId, path);
+              if (existing == null) {
+                await target.write(userId, path, CONCURRENT);
+              }
+            }
+            return target.write(userId, path, content);
+          };
+        }
+        if (prop === "writeCreateOnly") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === "race.md") {
+              const existing = await target.read(userId, path);
+              if (existing == null) {
+                await target.write(userId, path, CONCURRENT);
+              }
+            }
+            return target.writeCreateOnly(userId, path, content);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function"
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+
+    const result = await adoptEncryptedLocalGuestVaultOnSignIn({
+      guestUserId: guestId,
+      clerkUserId: clerkId,
+      consent: "adopt_encrypted",
+      destinationPassphrase: destPass,
+      storage: racingStorage as unknown as typeof inner,
+      baseStorage: ls,
+    });
+
+    expect(result.notesImported).toBe(0);
+    expect(result.notesConflicted).toBe(1);
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const unlocked = new VaultKeySession(getAccountScopedStorageDriver(clerkId)!);
+    resetVaultKeySessionForTests(unlocked);
+    await unlocked.unlock(destPass);
+    const storage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(unlocked),
+    );
+    expect(await storage.read(clerkId, "race.md")).toBe(CONCURRENT);
+    expect(await inner.read(guestId, "race.md")).toBe(GUEST);
+  });
+
+  test("2. destination modification after import but before rollback is not deleted", async () => {
+    const guestId = "local-guest:conc-rb-mod";
+    const clerkId = "user_clerk_conc_rb_mod";
+    const destPass = "dest-rb-mod";
+    // Lexicographic order: keep first, then fail.
+    const KEEP = "a-keep.md";
+    const FAIL = "z-fail.md";
+    const GUEST_A = "guest-import-a-body";
+    const GUEST_B = "guest-import-b-body";
+    const CONCURRENT = "concurrent-edit-after-import";
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
+    const clerkSession = new VaultKeySession(clerkDriver);
+    resetVaultKeySessionForTests(clerkSession);
+    await clerkSession.enableEncryption({
+      passphrase: destPass,
+      acknowledgedLockout: true,
+    });
+    const clerkStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(clerkSession),
+    );
+    await clerkStorage.prepareEncryptionAtRest(clerkId);
+    clerkSession.lock();
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    await inner.write(guestId, KEEP, GUEST_A);
+    await inner.write(guestId, FAIL, GUEST_B);
+
+    let importedKeep = false;
+    const failingStorage = new Proxy(inner, {
+      get(target, prop, receiver) {
+        if (prop === "writeCreateOnly") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === FAIL) {
+              expect(importedKeep).toBe(true);
+              await bindAccountScope({
+                userId: clerkId,
+                rememberedUserId: clerkId,
+              });
+              const driver = getAccountScopedStorageDriver(clerkId)!;
+              const session = new VaultKeySession(driver);
+              resetVaultKeySessionForTests(session);
+              await session.unlock(destPass);
+              const storage = new EncryptedVaultStorage(
+                target,
+                buildVaultCryptoAccess(session),
+              );
+              await storage.write(clerkId, KEEP, CONCURRENT);
+              session.lock();
+              throw new Error("forced_second_import_fail");
+            }
+            const outcome = await target.writeCreateOnly(userId, path, content);
+            if (
+              outcome === "created" &&
+              userId === clerkId &&
+              path === KEEP
+            ) {
+              importedKeep = true;
+            }
+            return outcome;
+          };
+        }
+        if (prop === "write") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === FAIL) {
+              expect(importedKeep).toBe(true);
+              await bindAccountScope({
+                userId: clerkId,
+                rememberedUserId: clerkId,
+              });
+              const driver = getAccountScopedStorageDriver(clerkId)!;
+              const session = new VaultKeySession(driver);
+              resetVaultKeySessionForTests(session);
+              await session.unlock(destPass);
+              const storage = new EncryptedVaultStorage(
+                target,
+                buildVaultCryptoAccess(session),
+              );
+              await storage.write(clerkId, KEEP, CONCURRENT);
+              session.lock();
+              throw new Error("forced_second_import_fail");
+            }
+            await target.write(userId, path, content);
+            if (userId === clerkId && path === KEEP) {
+              importedKeep = true;
+            }
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function"
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+
+    let caught: unknown;
+    try {
+      await adoptEncryptedLocalGuestVaultOnSignIn({
+        guestUserId: guestId,
+        clerkUserId: clerkId,
+        consent: "adopt_encrypted",
+        destinationPassphrase: destPass,
+        storage: failingStorage as unknown as typeof inner,
+        baseStorage: ls,
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(EncryptedGuestAdoptionError);
+    const err = caught as EncryptedGuestAdoptionError;
+    expect(err.rollbackConflicts.some((c) => c.kind === "imported_note_delete")).toBe(
+      true,
+    );
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const unlocked = new VaultKeySession(getAccountScopedStorageDriver(clerkId)!);
+    resetVaultKeySessionForTests(unlocked);
+    await unlocked.unlock(destPass);
+    const storage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(unlocked),
+    );
+    expect(await storage.read(clerkId, KEEP)).toBe(CONCURRENT);
+    expect(await inner.read(clerkId, FAIL)).toBeNull();
+    expect(await inner.read(guestId, KEEP)).toBe(GUEST_A);
+  });
+
+  test("3. concurrent destination modification during seal-before-enable aborts adoption", async () => {
+    const guestId = "local-guest:conc-seal";
+    const clerkId = "user_clerk_conc_seal";
+    const guestPass = "guest-seal-pass";
+    const DEST = "dest-plaintext-during-seal";
+    const CONCURRENT = "concurrent-plaintext-during-seal";
+    const SECRET = "guest-secret-seal-race";
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const guestDriver = getAccountScopedStorageDriver(guestId)!;
+    const guestSession = new VaultKeySession(guestDriver);
+    resetVaultKeySessionForTests(guestSession);
+    await guestSession.enableEncryption({
+      passphrase: guestPass,
+      acknowledgedLockout: true,
+    });
+    const guestStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(guestSession),
+    );
+    await guestStorage.prepareEncryptionAtRest(guestId);
+    await guestStorage.write(guestId, "from-guest.md", SECRET);
+    guestSession.lock();
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    await inner.write(clerkId, "preexist.md", DEST);
+
+    setBeforePlaintextHeadSealCasHookForTests(async ({ path }) => {
+      if (path === "preexist.md") {
+        await inner.write(clerkId, "preexist.md", CONCURRENT);
+      }
+    });
+
+    await expect(
+      adoptEncryptedLocalGuestVaultOnSignIn({
+        guestUserId: guestId,
+        clerkUserId: clerkId,
+        consent: "adopt_encrypted",
+        guestPassphrase: guestPass,
+        storage: inner,
+        baseStorage: ls,
+      }),
+    ).rejects.toBeInstanceOf(EncryptedGuestAdoptionError);
+
+    expect(await inner.read(clerkId, "from-guest.md")).toBeNull();
+    const raw = await inner.read(clerkId, "preexist.md");
+    expect(raw).not.toBeNull();
+    // Concurrent writer's content must survive — never rolled back to DEST.
+    expect(raw).not.toBe(DEST);
+    const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
+    if (isEncryptedNoteEnvelope(raw!)) {
+      // Seal eventually encrypted the concurrent plaintext; keep the key so
+      // surviving ciphertext is not orphaned. Do not CAS-restore the pre-race
+      // snapshot over the concurrent writer's bytes.
+      expect(readWrappedVaultKey(clerkDriver)).not.toBeNull();
+    } else {
+      expect(raw).toBe(CONCURRENT);
+    }
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const gDriver = getAccountScopedStorageDriver(guestId)!;
+    const gSession = new VaultKeySession(gDriver);
+    resetVaultKeySessionForTests(gSession);
+    await gSession.unlock(guestPass);
+    const gStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(gSession),
+    );
+    expect(await gStorage.read(guestId, "from-guest.md")).toBe(SECRET);
+  });
+
+  test("4. interrupted adoption followed by retry succeeds without clobbering", async () => {
+    const guestId = "local-guest:conc-retry";
+    const clerkId = "user_clerk_conc_retry";
+    const destPass = "dest-retry-pass";
+    const SECRET = "guest-retry-secret-body";
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
+    const clerkSession = new VaultKeySession(clerkDriver);
+    resetVaultKeySessionForTests(clerkSession);
+    await clerkSession.enableEncryption({
+      passphrase: destPass,
+      acknowledgedLockout: true,
+    });
+    const clerkStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(clerkSession),
+    );
+    await clerkStorage.prepareEncryptionAtRest(clerkId);
+    clerkSession.lock();
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    await inner.write(guestId, "retry.md", SECRET);
+
+    let attempts = 0;
+    const flakyStorage = new Proxy(inner, {
+      get(target, prop, receiver) {
+        if (prop === "writeCreateOnly") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === "retry.md" && attempts === 0) {
+              attempts += 1;
+              throw new Error("forced_interrupt_before_create");
+            }
+            return target.writeCreateOnly(userId, path, content);
+          };
+        }
+        if (prop === "write") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === "retry.md" && attempts === 0) {
+              attempts += 1;
+              throw new Error("forced_interrupt_before_create");
+            }
+            return target.write(userId, path, content);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function"
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+
+    await expect(
+      adoptEncryptedLocalGuestVaultOnSignIn({
+        guestUserId: guestId,
+        clerkUserId: clerkId,
+        consent: "adopt_encrypted",
+        destinationPassphrase: destPass,
+        storage: flakyStorage as unknown as typeof inner,
+        baseStorage: ls,
+      }),
+    ).rejects.toBeInstanceOf(EncryptedGuestAdoptionError);
+
+    expect(await inner.read(clerkId, "retry.md")).toBeNull();
+    expect(await inner.read(guestId, "retry.md")).not.toBeNull();
+
+    const result = await adoptEncryptedLocalGuestVaultOnSignIn({
+      guestUserId: guestId,
+      clerkUserId: clerkId,
+      consent: "adopt_encrypted",
+      destinationPassphrase: destPass,
+      storage: inner,
+      baseStorage: ls,
+    });
+    expect(result.notesImported).toBe(1);
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const unlocked = new VaultKeySession(getAccountScopedStorageDriver(clerkId)!);
+    resetVaultKeySessionForTests(unlocked);
+    await unlocked.unlock(destPass);
+    const storage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(unlocked),
+    );
+    expect(await storage.read(clerkId, "retry.md")).toBe(SECRET);
+  });
+
+  test("5. rollback conflict retains encryption key (no orphaned ciphertext)", async () => {
+    const guestId = "local-guest:conc-key-retain";
+    const clerkId = "user_clerk_conc_key";
+    const guestPass = "guest-key-retain";
+    const DEST = "dest-plaintext-key-retain-body";
+    const SECRET = "guest-secret-key-retain";
+    const CONCURRENT = "concurrent-reseal-after-adoption-seal";
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const guestDriver = getAccountScopedStorageDriver(guestId)!;
+    const guestSession = new VaultKeySession(guestDriver);
+    resetVaultKeySessionForTests(guestSession);
+    await guestSession.enableEncryption({
+      passphrase: guestPass,
+      acknowledgedLockout: true,
+    });
+    const guestStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(guestSession),
+    );
+    await guestStorage.prepareEncryptionAtRest(guestId);
+    await guestStorage.write(guestId, "import-me.md", SECRET);
+    guestSession.lock();
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    await inner.write(clerkId, "existing.md", DEST);
+    const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
+    expect(readWrappedVaultKey(clerkDriver)).toBeNull();
+
+    let sealedExisting = false;
+    const failingStorage = new Proxy(inner, {
+      get(target, prop, receiver) {
+        if (prop === "writeCreateOnly") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === "import-me.md") {
+              expect(sealedExisting).toBe(true);
+              const sealed = await target.read(clerkId, "existing.md");
+              expect(sealed).not.toBeNull();
+              expect(isEncryptedNoteEnvelope(sealed!)).toBe(true);
+              // Concurrent writer reseals under the installed dest key — new
+              // ciphertext must not be clobbered by unconditional plaintext restore,
+              // and the key must be retained so it stays recoverable.
+              await bindAccountScope({
+                userId: clerkId,
+                rememberedUserId: clerkId,
+              });
+              const driver = getAccountScopedStorageDriver(clerkId)!;
+              const session = new VaultKeySession(driver);
+              resetVaultKeySessionForTests(session);
+              await session.unlock(guestPass);
+              const storage = new EncryptedVaultStorage(
+                target,
+                buildVaultCryptoAccess(session),
+              );
+              await storage.write(clerkId, "existing.md", CONCURRENT);
+              session.lock();
+              throw new Error("forced_import_fail_after_seal");
+            }
+            return target.writeCreateOnly(userId, path, content);
+          };
+        }
+        if (prop === "write") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === "import-me.md") {
+              expect(sealedExisting).toBe(true);
+              await bindAccountScope({
+                userId: clerkId,
+                rememberedUserId: clerkId,
+              });
+              const driver = getAccountScopedStorageDriver(clerkId)!;
+              const session = new VaultKeySession(driver);
+              resetVaultKeySessionForTests(session);
+              await session.unlock(guestPass);
+              const storage = new EncryptedVaultStorage(
+                target,
+                buildVaultCryptoAccess(session),
+              );
+              await storage.write(clerkId, "existing.md", CONCURRENT);
+              session.lock();
+              throw new Error("forced_import_fail_after_seal");
+            }
+            return target.write(userId, path, content);
+          };
+        }
+        if (prop === "compareAndSetNoteContent") {
+          return async (
+            userId: string,
+            path: string,
+            expected: string,
+            next: string,
+          ) => {
+            const outcome = await target.compareAndSetNoteContent(
+              userId,
+              path,
+              expected,
+              next,
+            );
+            if (
+              outcome === "written" &&
+              userId === clerkId &&
+              path === "existing.md" &&
+              isEncryptedNoteEnvelope(next)
+            ) {
+              sealedExisting = true;
+            }
+            return outcome;
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function"
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+
+    let caught: unknown;
+    try {
+      await adoptEncryptedLocalGuestVaultOnSignIn({
+        guestUserId: guestId,
+        clerkUserId: clerkId,
+        consent: "adopt_encrypted",
+        guestPassphrase: guestPass,
+        storage: failingStorage as unknown as typeof inner,
+        baseStorage: ls,
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(EncryptedGuestAdoptionError);
+    const err = caught as EncryptedGuestAdoptionError;
+    expect(err.code).toBe("rollback_conflict");
+    expect(
+      err.rollbackConflicts.some((c) => c.kind === "sealed_head_restore"),
+    ).toBe(true);
+    expect(
+      err.rollbackConflicts.some((c) => c.kind === "encryption_binding_retained"),
+    ).toBe(true);
+
+    expect(readWrappedVaultKey(clerkDriver)).not.toBeNull();
+    expect(readVaultEncryptionEnabled(clerkDriver)).toBe(true);
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const unlocked = new VaultKeySession(getAccountScopedStorageDriver(clerkId)!);
+    resetVaultKeySessionForTests(unlocked);
+    await unlocked.unlock(guestPass);
+    const storage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(unlocked),
+    );
+    expect(await storage.read(clerkId, "existing.md")).toBe(CONCURRENT);
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const gDriver = getAccountScopedStorageDriver(guestId)!;
+    const gSession = new VaultKeySession(gDriver);
+    resetVaultKeySessionForTests(gSession);
+    await gSession.unlock(guestPass);
+    const gStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(gSession),
+    );
+    expect(await gStorage.read(guestId, "import-me.md")).toBe(SECRET);
+  });
+});

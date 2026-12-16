@@ -378,39 +378,32 @@ describe("guest adoption encryption matrix (all 4 combinations)", () => {
     expect(readVaultEncryptionEnabled(clerkDriver)).toBe(false);
 
     const activeBefore = getActiveAccountUserId();
-    let writes = 0;
-    const failingStorage = {
-      read: (userId: string, path: string) => inner.read(userId, path),
-      write: async (userId: string, path: string, content: string) => {
-        if (userId === clerkId && path === "a.md") {
-          writes += 1;
-          if (writes >= 1) {
-            throw new Error("forced_import_fail");
-          }
+    // Full IndexedDB API so create-only import + CAS seal/rollback are available;
+    // fail only on the guest import create-only write.
+    const failingStorage = new Proxy(inner, {
+      get(target, prop, receiver) {
+        if (prop === "writeCreateOnly") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === "a.md") {
+              throw new Error("forced_import_fail");
+            }
+            return target.writeCreateOnly(userId, path, content);
+          };
         }
-        return inner.write(userId, path, content);
+        if (prop === "write") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === "a.md") {
+              throw new Error("forced_import_fail");
+            }
+            return target.write(userId, path, content);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function"
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
       },
-      delete: (userId: string, path: string) => inner.delete(userId, path),
-      list: (userId: string, prefix?: string, recursive?: boolean) =>
-        inner.list(userId, prefix ?? "", recursive ?? true),
-      exists: (userId: string, path: string) => inner.exists(userId, path),
-      // Allow raw patch path used by encryptExistingPlaintextAtRest
-      patchNoteContentAtPath: async (
-        userId: string,
-        path: string,
-        content: string,
-      ) => {
-        await inner.write(userId, path, content);
-      },
-      getNoteHead: (userId: string, path: string) =>
-        inner.getNoteHead(userId, path),
-      listAllRevisionsForUser: (userId: string) =>
-        inner.listAllRevisionsForUser(userId),
-      listRevisions: (userId: string, noteId: string) =>
-        inner.listRevisions(userId, noteId),
-      getRevision: (userId: string, revisionId: string) =>
-        inner.getRevision(userId, revisionId),
-    };
+    });
 
     await expect(
       adoptEncryptedLocalGuestVaultOnSignIn({
@@ -486,9 +479,17 @@ describe("guest adoption encryption matrix (all 4 combinations)", () => {
     expect(readVaultEncryptionEnabled(clerkDriver)).toBe(false);
 
     // Full IndexedDB API (incl. revision patch) so seal encrypts revision history;
-    // fail only on the guest import write so rollback must unwind sealed revisions.
+    // fail only on the guest import create-only write so rollback must unwind sealed revisions.
     const failingStorage = new Proxy(inner, {
       get(target, prop, receiver) {
+        if (prop === "writeCreateOnly") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === "import-me.md") {
+              throw new Error("forced_import_fail_after_dest_seal");
+            }
+            return target.writeCreateOnly(userId, path, content);
+          };
+        }
         if (prop === "write") {
           return async (userId: string, path: string, content: string) => {
             if (userId === clerkId && path === "import-me.md") {

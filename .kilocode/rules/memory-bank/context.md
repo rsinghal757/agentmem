@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Final correctness pass Task 1 — concurrency-safe guest adoption (2026-12-16)
+
+- Branch `cursor/concurrency-safe-guest-adoption-3ba7` targeting `dev` @ `66157e5`: P0 make encrypted guest adoption concurrency-safe. Imports use atomic `writeCreateOnly` (concurrent destination create = conflict, never overwrite). Track imported noteId/revisionId/rawContent; rollback via `deleteWithExpectedRevision` + sealed head/revision raw-blob CAS. Do not remove installed wrap/encryption-on when surviving ciphertext still depends on the key; surface `rollback_conflict` with explicit conflicts; leave guest vault intact. Regressions in `encrypted-guest-adoption-concurrency.test.ts` (5 scenarios; fail on baseline). Stay out of relay-revision-query and hosted V1→V2 migration except adoption needs. Do not mark independently verified.
+
 ## Verification follow-up (A1/R1/A2/C1/P3) (2026-12-12)
 
 - Branch `cursor/verification-followup-fixes-b906` targeting `dev` @ `ae5cb51`: surgical fixes from independent re-verification. (P1 A1) encrypted→plaintext adoption rollback snapshots/restores destination revision history (not only note heads) before deleting dest key. (P1 R1) asymmetric V1→V2 reseal recovery refuses when live head `revisionId` advanced (`HostedV2ResealConflictError`); same guard in note-migration asymmetric heal. (P2 A2) raw plaintext-leak check skips empty/short strings that false-positive against envelope prefix/base64; requires parseable envelope + round-trip. (P2 C1) Desk daily journal uses `createOnly: true` and opens existing on `VaultNoteAlreadyExistsError`. (P3) adoption passphrases no longer `.trim()`. Permanent regressions in matrix / reseal-recovery / create-only suites. Silent relay-cap logic untouched.
