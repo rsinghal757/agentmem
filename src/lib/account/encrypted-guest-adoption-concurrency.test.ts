@@ -24,6 +24,7 @@ import { setPbkdf2IterationsOverrideForTests } from "@/lib/crypto/constants";
 import {
   adoptEncryptedLocalGuestVaultOnSignIn,
   EncryptedGuestAdoptionError,
+  setAfterAdoptionDestinationSealHookForTests,
   setBeforeAdoptionImportWriteHookForTests,
 } from "@/lib/account/encrypted-guest-adoption";
 import {
@@ -51,6 +52,7 @@ describe("P0 encrypted guest adoption concurrency", () => {
     await resetAccountScopeForTests();
     resetEncryptedGuestAdoptionGateForTests();
     setBeforeAdoptionImportWriteHookForTests(null);
+    setAfterAdoptionDestinationSealHookForTests(null);
     setBeforePlaintextHeadSealCasHookForTests(null);
     ls = memoryStorage();
     setAccountScopeStorageForTests(ls);
@@ -66,6 +68,7 @@ describe("P0 encrypted guest adoption concurrency", () => {
 
   afterEach(async () => {
     setBeforeAdoptionImportWriteHookForTests(null);
+    setAfterAdoptionDestinationSealHookForTests(null);
     setBeforePlaintextHeadSealCasHookForTests(null);
     resetVaultKeySessionForTests(null);
     setPbkdf2IterationsOverrideForTests(null);
@@ -354,10 +357,11 @@ describe("P0 encrypted guest adoption concurrency", () => {
     expect(raw).not.toBe(DEST);
     const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
     if (isEncryptedNoteEnvelope(raw!)) {
-      // Seal eventually encrypted the concurrent plaintext; keep the key so
-      // surviving ciphertext is not orphaned. Do not CAS-restore the pre-race
-      // snapshot over the concurrent writer's bytes.
+      // Seal eventually encrypted the concurrent plaintext; keep the key and
+      // encryption-enabled so surviving ciphertext is unlockable. Do not
+      // CAS-restore the pre-race snapshot over the concurrent writer's bytes.
       expect(readWrappedVaultKey(clerkDriver)).not.toBeNull();
+      expect(readVaultEncryptionEnabled(clerkDriver)).toBe(true);
     } else {
       expect(raw).toBe(CONCURRENT);
     }
@@ -622,5 +626,79 @@ describe("P0 encrypted guest adoption concurrency", () => {
       buildVaultCryptoAccess(gSession),
     );
     expect(await gStorage.read(guestId, "import-me.md")).toBe(SECRET);
+  });
+
+  test("6. partial destination seal then fail restores already-sealed notes to plaintext", async () => {
+    const guestId = "local-guest:conc-partial-seal";
+    const clerkId = "user_clerk_conc_partial";
+    const guestPass = "guest-partial-seal";
+    const FIRST = "dest-first-plaintext-body";
+    const SECOND = "dest-second-plaintext-body";
+    const SECRET = "guest-secret-partial-seal";
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const guestDriver = getAccountScopedStorageDriver(guestId)!;
+    const guestSession = new VaultKeySession(guestDriver);
+    resetVaultKeySessionForTests(guestSession);
+    await guestSession.enableEncryption({
+      passphrase: guestPass,
+      acknowledgedLockout: true,
+    });
+    const guestStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(guestSession),
+    );
+    await guestStorage.prepareEncryptionAtRest(guestId);
+    await guestStorage.write(guestId, "from-guest.md", SECRET);
+    guestSession.lock();
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    await inner.write(clerkId, "a-first.md", FIRST);
+    await inner.write(clerkId, "z-second.md", SECOND);
+    const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
+    expect(readWrappedVaultKey(clerkDriver)).toBeNull();
+    expect(readVaultEncryptionEnabled(clerkDriver)).toBe(false);
+
+    // Fail while sealing the second head — first head is already sealed.
+    // Pre-fix head left sealedHeads empty until after full seal+verify, so
+    // a-first.md stayed ciphertext with encryption-enabled still false.
+    setBeforePlaintextHeadSealCasHookForTests(async ({ path }) => {
+      if (path === "z-second.md") {
+        throw new Error("forced_fail_after_first_dest_head_sealed");
+      }
+    });
+
+    await expect(
+      adoptEncryptedLocalGuestVaultOnSignIn({
+        guestUserId: guestId,
+        clerkUserId: clerkId,
+        consent: "adopt_encrypted",
+        guestPassphrase: guestPass,
+        storage: inner,
+        baseStorage: ls,
+      }),
+    ).rejects.toBeInstanceOf(EncryptedGuestAdoptionError);
+
+    const firstRaw = await inner.read(clerkId, "a-first.md");
+    expect(firstRaw).toBe(FIRST);
+    expect(isEncryptedNoteEnvelope(firstRaw!)).toBe(false);
+    expect(await inner.read(clerkId, "z-second.md")).toBe(SECOND);
+    expect(isEncryptedNoteEnvelope((await inner.read(clerkId, "z-second.md"))!)).toBe(
+      false,
+    );
+    expect(await inner.read(clerkId, "from-guest.md")).toBeNull();
+    expect(readWrappedVaultKey(clerkDriver)).toBeNull();
+    expect(readVaultEncryptionEnabled(clerkDriver)).toBe(false);
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const gDriver = getAccountScopedStorageDriver(guestId)!;
+    const gSession = new VaultKeySession(gDriver);
+    resetVaultKeySessionForTests(gSession);
+    await gSession.unlock(guestPass);
+    const gStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(gSession),
+    );
+    expect(await gStorage.read(guestId, "from-guest.md")).toBe(SECRET);
   });
 });

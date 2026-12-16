@@ -134,6 +134,18 @@ type RevisionPatchStorage = VaultStorage & {
     path: string,
     expectedRevisionId: string | null,
   ) => Promise<"deleted" | "conflict">;
+  compareAndSetNoteContent?: (
+    userId: string,
+    path: string,
+    expectedContent: string,
+    nextContent: string,
+  ) => Promise<"written" | "conflict" | "deleted" | "missing">;
+  compareAndSetRevisionMarkdown?: (
+    userId: string,
+    revisionId: string,
+    expectedMarkdown: string,
+    nextMarkdown: string,
+  ) => Promise<"written" | "conflict" | "deleted" | "missing">;
 };
 
 let beforeAdoptionImportWriteHookForTests:
@@ -179,61 +191,28 @@ async function snapshotDestinationPlaintextRevisions(
   return snapshots;
 }
 
-async function captureSealedHeadRecords(
-  storage: VaultStorage,
-  userId: string,
-  priorByPath: Map<string, string>,
-): Promise<SealedHeadRecord[]> {
-  const underlying = getUnderlyingVaultStorage(storage) as RevisionPatchStorage;
-  const records: SealedHeadRecord[] = [];
-  for (const [path, priorRaw] of priorByPath) {
-    const sealedRaw = await readRawVaultBlob(underlying, userId, path);
-    if (sealedRaw == null || !isEncryptedNoteEnvelope(sealedRaw)) {
-      throw new EncryptedGuestAdoptionError(
-        "reseal_failed",
-        "destination_existing_plaintext_seal_incomplete",
-      );
-    }
-    const head =
-      typeof underlying.getNoteHead === "function"
-        ? await underlying.getNoteHead(userId, path)
-        : null;
-    records.push({
-      path,
-      noteId: head && !head.deleted ? head.noteId : null,
-      revisionId: head && !head.deleted ? head.currentRevisionId : null,
-      priorRaw,
-      sealedRaw,
-    });
-  }
-  return records;
-}
+let afterAdoptionDestinationSealHookForTests:
+  | ((ctx: {
+      kind: "head" | "revision";
+      path?: string;
+      revisionId?: string;
+    }) => void | Promise<void>)
+  | null = null;
 
-async function captureSealedRevisionRecords(
-  storage: VaultStorage,
-  userId: string,
-  priors: DestinationRevisionSnapshot[],
-): Promise<SealedRevisionRecord[]> {
-  const underlying = getUnderlyingVaultStorage(storage) as RevisionPatchStorage;
-  const records: SealedRevisionRecord[] = [];
-  if (typeof underlying.getRevision !== "function") {
-    return records;
-  }
-  for (const snap of priors) {
-    const row = await underlying.getRevision(userId, snap.revisionId);
-    if (row?.markdown == null || !isEncryptedNoteEnvelope(row.markdown)) {
-      throw new EncryptedGuestAdoptionError(
-        "reseal_failed",
-        "destination_revision_seal_incomplete",
-      );
-    }
-    records.push({
-      revisionId: snap.revisionId,
-      priorMarkdown: snap.markdown,
-      sealedMarkdown: row.markdown,
-    });
-  }
-  return records;
+/**
+ * Test-only: runs immediately after a destination head/revision seal is recorded
+ * for CAS rollback (encrypted-guest → plaintext-destination path).
+ */
+export function setAfterAdoptionDestinationSealHookForTests(
+  hook:
+    | ((ctx: {
+        kind: "head" | "revision";
+        path?: string;
+        revisionId?: string;
+      }) => void | Promise<void>)
+    | null,
+): void {
+  afterAdoptionDestinationSealHookForTests = hook;
 }
 
 export type EncryptedGuestAdoptionErrorCode =
@@ -490,16 +469,28 @@ async function createOnlyImportNote(
   return clerkStorage.writeCreateOnly(clerkUserId, path, plaintext);
 }
 
-async function recordImportedNote(
-  underlying: RevisionPatchStorage,
-  clerkUserId: string,
-  path: string,
-): Promise<ImportedNoteRecord> {
+/**
+ * Record an import only when the live destination note still decrypts to the
+ * plaintext we just create-only wrote. If another writer replaced the note in
+ * the window after create-only returned, return null so rollback will not
+ * delete the concurrent writer's identity/revision/raw content.
+ */
+async function recordImportedNoteIfStillOurs(input: {
+  clerkStorage: EncryptedVaultStorage;
+  underlying: RevisionPatchStorage;
+  clerkUserId: string;
+  path: string;
+  expectedPlaintext: string;
+}): Promise<ImportedNoteRecord | null> {
   const head =
-    typeof underlying.getNoteHead === "function"
-      ? await underlying.getNoteHead(clerkUserId, path)
+    typeof input.underlying.getNoteHead === "function"
+      ? await input.underlying.getNoteHead(input.clerkUserId, input.path)
       : null;
-  const rawContent = await readRawVaultBlob(underlying, clerkUserId, path);
+  const rawContent = await readRawVaultBlob(
+    input.underlying,
+    input.clerkUserId,
+    input.path,
+  );
   if (
     head == null ||
     head.deleted ||
@@ -511,8 +502,17 @@ async function recordImportedNote(
       "destination_import_identity_missing",
     );
   }
+  let livePlain: string | null;
+  try {
+    livePlain = await input.clerkStorage.read(input.clerkUserId, input.path);
+  } catch {
+    return null;
+  }
+  if (livePlain !== input.expectedPlaintext) {
+    return null;
+  }
   return {
-    path,
+    path: input.path,
     noteId: head.noteId,
     revisionId: head.currentRevisionId,
     rawContent,
@@ -758,6 +758,16 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
     });
 
     if (mustRetainKey) {
+      // Surviving ciphertext must remain unlockable — keep the wrap and ensure
+      // encryption-enabled so the session unlock gate is available.
+      try {
+        if (!readVaultEncryptionEnabled(clerkDriver)) {
+          writeVaultEncryptionEnabled(clerkDriver, true);
+          enabledDestinationEncryption = true;
+        }
+      } catch {
+        // Best-effort recoverability preference; wrap retention still applies.
+      }
       conflicts.push({
         kind: "encryption_binding_retained",
         reason: "surviving_ciphertext_depends_on_destination_key",
@@ -845,8 +855,115 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
           input.clerkUserId,
         );
       const unlocked = clerkSession.requireUnlocked();
+      const priorByPath = sealedExistingSnapshots;
+      const priorByRevisionId = new Map(
+        sealedExistingRevisionSnapshots.map((snap) => [
+          snap.revisionId,
+          snap.markdown,
+        ]),
+      );
+
+      // Track seal CAS successes incrementally so a later failure still has
+      // identity/raw records for conditional rollback. Only record seals whose
+      // expected blob matches our pre-seal snapshot (never a concurrent writer's).
+      const trackingStorage = new Proxy(underlying, {
+        get(target, prop, receiver) {
+          if (prop === "compareAndSetNoteContent") {
+            return async (
+              userId: string,
+              path: string,
+              expected: string,
+              next: string,
+            ) => {
+              if (typeof target.compareAndSetNoteContent !== "function") {
+                throw new EncryptedGuestAdoptionError(
+                  "reseal_failed",
+                  "destination_storage_no_note_cas",
+                );
+              }
+              const outcome = await target.compareAndSetNoteContent(
+                userId,
+                path,
+                expected,
+                next,
+              );
+              if (
+                outcome === "written" &&
+                userId === input.clerkUserId &&
+                priorByPath.get(path) === expected &&
+                isEncryptedNoteEnvelope(next)
+              ) {
+                const head =
+                  typeof target.getNoteHead === "function"
+                    ? await target.getNoteHead(userId, path)
+                    : null;
+                sealedHeads.push({
+                  path,
+                  noteId: head && !head.deleted ? head.noteId : null,
+                  revisionId:
+                    head && !head.deleted ? head.currentRevisionId : null,
+                  priorRaw: expected,
+                  sealedRaw: next,
+                });
+                if (afterAdoptionDestinationSealHookForTests) {
+                  await afterAdoptionDestinationSealHookForTests({
+                    kind: "head",
+                    path,
+                  });
+                }
+              }
+              return outcome;
+            };
+          }
+          if (prop === "compareAndSetRevisionMarkdown") {
+            return async (
+              userId: string,
+              revisionId: string,
+              expected: string,
+              next: string,
+            ) => {
+              if (typeof target.compareAndSetRevisionMarkdown !== "function") {
+                throw new EncryptedGuestAdoptionError(
+                  "reseal_failed",
+                  "destination_storage_no_revision_cas",
+                );
+              }
+              const outcome = await target.compareAndSetRevisionMarkdown(
+                userId,
+                revisionId,
+                expected,
+                next,
+              );
+              if (
+                outcome === "written" &&
+                userId === input.clerkUserId &&
+                priorByRevisionId.get(revisionId) === expected &&
+                isEncryptedNoteEnvelope(next)
+              ) {
+                sealedRevisions.push({
+                  revisionId,
+                  priorMarkdown: expected,
+                  sealedMarkdown: next,
+                });
+                if (afterAdoptionDestinationSealHookForTests) {
+                  await afterAdoptionDestinationSealHookForTests({
+                    kind: "revision",
+                    revisionId,
+                  });
+                }
+              }
+              return outcome;
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function"
+            ? (value as (...args: unknown[]) => unknown).bind(target)
+            : value;
+        },
+      }) as RevisionPatchStorage;
+
       const sealProgress = await encryptExistingPlaintextAtRest({
-        storage: underlying,
+        storage: trackingStorage,
         userId: input.clerkUserId,
         session: unlocked,
       });
@@ -869,10 +986,10 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
         );
       }
 
-      // Verify every snapshotted destination note is sealed as OUR plaintext before
-      // recording rollback identities. If a concurrent writer changed a note and we
-      // sealed their bytes instead, verification fails and we must not CAS-restore
-      // the pre-race snapshot (that would clobber the concurrent writer).
+      // Every snapshotted destination note must still decrypt as OUR plaintext.
+      // If a concurrent writer changed a note and seal retry encrypted their
+      // bytes, verification fails; we will not have recorded that seal for
+      // restore-to-our-prior (expected would not match our snapshot).
       for (const [path, priorPlain] of sealedExistingSnapshots) {
         await verifyAdoptedNoteRawSealedUnderDestination({
           storage: underlying,
@@ -883,17 +1000,6 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
           destinationSession: clerkSession,
         });
       }
-
-      sealedHeads = await captureSealedHeadRecords(
-        underlying,
-        input.clerkUserId,
-        sealedExistingSnapshots,
-      );
-      sealedRevisions = await captureSealedRevisionRecords(
-        underlying,
-        input.clerkUserId,
-        sealedExistingRevisionSnapshots,
-      );
 
       if (!priorDestinationEncryptionEnabled) {
         writeVaultEncryptionEnabled(clerkDriver, true);
@@ -982,14 +1088,22 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
         continue;
       }
 
-      const imported = await recordImportedNote(
+      const imported = await recordImportedNoteIfStillOurs({
+        clerkStorage,
         underlying,
-        input.clerkUserId,
+        clerkUserId: input.clerkUserId,
         path,
-      );
+        expectedPlaintext: plaintext,
+      });
+      if (imported == null) {
+        // Concurrent writer replaced our create-only note before we could
+        // record its identity — do not track for delete (would clobber them).
+        notesConflicted += 1;
+        continue;
+      }
       importedNotes.push(imported);
 
-      // Decrypted readability check.
+      // Decrypted readability check (identity already matched expected plaintext).
       let verified: string | null;
       try {
         verified = await clerkStorage.read(input.clerkUserId, path);
