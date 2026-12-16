@@ -164,6 +164,15 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 - Hardening BYOK “Validate key” may fail against the real provider without live credentials; the gate asserts **no app HTTP 500s** and a handled UI validation **result** (not the button label)
 - Keyless hardening step 8 does **not** exercise a Clerk account A→B switch UI (that UI is absent without Clerk); it proves app-written IndexedDB durability + scope isolation across reload/lock instead. Multi-account switch durability remains covered by unit tests in `durable-chat-account-lifecycle.test.ts`
 - Hardening step 8 does not Send a chat turn (vault locked after offline cold-start refuses plaintext chat writes; no LLM stub); it proves the app-created `chat_threads` row via AgentDock “New conversation”
+- **NIP-01 completeness (outstanding constraint, not a missing feature):** timestamp+`limit` pagination cannot cryptographically prove relay exhaustion under silent REQ caps; see [`nip01-timestamp-pagination-completeness.md`](./nip01-timestamp-pagination-completeness.md). NIP-11 `max_limit` remains an advertisement, not a guarantee.
+
+## Final correctness pass — Task 2 (this PR, targeting `dev` only)
+
+| Task | Status | What | Notes |
+|------|--------|------|-------|
+| **P1 prevent false relay completeness** | **Implemented** (agent suite + regressions; **not** independently verified) | Never certify `verified_complete` when same-timestamp silent caps of 1 / below-pageSize / pageSize(=200) remain unproven; empty-below-boundary must not prove exhaustion; soft `unverified_ambiguous` keeps watermarks frozen, data usable, reconciliation eligible; sync status surfaces ambiguity | Primary: `relay-revision-query.ts`; docs: `nip01-timestamp-pagination-completeness.md`; regressions: `relay-silent-cap-ambiguity.test.ts`, `relay-revision-query-hard-cap.e2e.test.ts`, `RelaySyncStatusPanel.test.tsx` |
+
+Parallel final-correctness tasks (guest adoption concurrency; hosted V1→V2 migration lifecycle) are **out of scope** for this PR and remain outstanding here.
 
 ## Bugs fixed in Wave 3 verification cleanup
 

@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Final correctness Task 2 — false relay completeness (2026-12-16)
+
+- Branch `cursor/relay-false-completeness-7c8e` targeting `dev` @ `66157e5`: P1 fix so silent REQ caps of 1, below-pageSize, and pageSize(=200) never yield `verified_complete`; empty-below-boundary is not exhaustion proof; soft `unverified_ambiguous` freezes watermarks, keeps partial data + reconciliation, surfaces `completenessAmbiguous` in sync status. Docs: `nip01-timestamp-pagination-completeness.md`. Stay out of guest-adoption + hosted V1→V2. Not independently verified.
+
 ## Verification follow-up (A1/R1/A2/C1/P3) (2026-12-12)
 
 - Branch `cursor/verification-followup-fixes-b906` targeting `dev` @ `ae5cb51`: surgical fixes from independent re-verification. (P1 A1) encrypted→plaintext adoption rollback snapshots/restores destination revision history (not only note heads) before deleting dest key. (P1 R1) asymmetric V1→V2 reseal recovery refuses when live head `revisionId` advanced (`HostedV2ResealConflictError`); same guard in note-migration asymmetric heal. (P2 A2) raw plaintext-leak check skips empty/short strings that false-positive against envelope prefix/base64; requires parseable envelope + round-trip. (P2 C1) Desk daily journal uses `createOnly: true` and opens existing on `VaultNoteAlreadyExistsError`. (P3) adoption passphrases no longer `.trim()`. Permanent regressions in matrix / reseal-recovery / create-only suites. Silent relay-cap logic untouched.
