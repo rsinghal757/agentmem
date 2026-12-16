@@ -31,6 +31,11 @@ function formatPhase(snapshot: RelaySyncRuntimeSnapshotV1, syncEnabled: boolean)
     case "error":
       return "Error";
     default:
+      if (snapshot.completenessAmbiguous) {
+        return snapshot.pendingOutboxCount > 0
+          ? "Partial sync (completeness unverified, outbox pending)"
+          : "Partial sync (relay completeness unverified)";
+      }
       return snapshot.pendingOutboxCount > 0 ? "Idle (outbox pending)" : "Synced";
   }
 }
@@ -119,6 +124,18 @@ export function RelaySyncStatusPanel({ settings: controlledSettings }: RelaySync
             <dd className="text-amber-700 dark:text-amber-400" data-testid="decrypt-failure-badge">
               {snapshot.decryptFailureCount} revision event(s) could not be decrypted — sync cursor
               was not advanced past them
+            </dd>
+          </div>
+        ) : null}
+        {snapshot.completenessAmbiguous ? (
+          <div className="sm:col-span-2">
+            <dt>Completeness</dt>
+            <dd
+              className="text-amber-700 dark:text-amber-400"
+              data-testid="relay-completeness-ambiguous"
+            >
+              Relay pull was soft-ambiguous (possible silent REQ cap). Applied events stay usable;
+              complete-sync watermarks were not advanced and reconciliation remains eligible.
             </dd>
           </div>
         ) : null}

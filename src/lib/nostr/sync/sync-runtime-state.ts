@@ -13,6 +13,12 @@ export type RelaySyncRuntimeSnapshotV1 = {
   affectedNoteIds: string[];
   /** Inbound revisions that failed NIP-44 decrypt during the last complete relay pull. */
   decryptFailureCount: number;
+  /**
+   * Soft silent-cap ambiguity on the last pull: events may be applied, but
+   * relay completeness was not verified (`unverified_ambiguous`). Watermarks
+   * must not advance; UI should not claim a full sync.
+   */
+  completenessAmbiguous: boolean;
 };
 
 const OFFLINE_PHASE: RelaySyncRuntimeSnapshotV1 = {
@@ -23,6 +29,7 @@ const OFFLINE_PHASE: RelaySyncRuntimeSnapshotV1 = {
   archivedBranchCount: 0,
   affectedNoteIds: [],
   decryptFailureCount: 0,
+  completenessAmbiguous: false,
 };
 
 let snapshot: RelaySyncRuntimeSnapshotV1 = { ...OFFLINE_PHASE, phase: "idle" };

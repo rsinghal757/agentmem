@@ -16,8 +16,10 @@ const outPath =
 const hold = process.argv.includes("--hold");
 const debugPort = Number(process.env.RELAY_DEBUG_PORT ?? "3199");
 
-const relayA = new MockNostrRelay();
-const relayB = new MockNostrRelay();
+// Advertise generous NIP-11 max_limit so multi-device acceptance can verify
+// completeness (silent-cap ambiguity suites set nip11MaxLimit: null explicitly).
+const relayA = new MockNostrRelay({ nip11MaxLimit: 500 });
+const relayB = new MockNostrRelay({ nip11MaxLimit: 500 });
 const urlA = relayA.start();
 const urlB = relayB.start();
 

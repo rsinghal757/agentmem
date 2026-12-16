@@ -17,12 +17,20 @@ export const PAGINATION_UNVERIFIED_AMBIGUOUS = "pagination_unverified_ambiguous"
 
 /**
  * Proven completeness of a relay revision pull:
- * - verified_complete: exhaustion proven (empty page, or strictly fewer than a
- *   known NIP-11/NOTICE cap with no same-timestamp silent-cap ambiguity)
+ * - verified_complete: exhaustion proven — either an empty first page, or
+ *   same-timestamp cardinality with advertised NIP-11 headroom (probe strictly
+ *   below max_limit), or distinct-timestamp drain where silent caps of 1 /
+ *   pageSize / short-C have been ruled out. An empty page after stepping
+ *   `until` below a still-unproven same-timestamp boundary is NOT proof.
  * - unverified_ambiguous: cannot rule out a silent relay cap without NOTICE /
  *   NIP-11 — must NOT advance complete-sync watermarks, but must NOT be treated
- *   as a fatal hard-cap that breaks ordinary same-second multi-device sync
+ *   as a fatal hard-cap that breaks ordinary same-second multi-device sync.
+ *   Partial events remain usable; reconciliation stays eligible.
  * - incomplete_capped: known truncation (NOTICE / NIP-11 max_limit hit / hard cap)
+ *
+ * NIP-01 `until`+`limit` pagination cannot cryptographically prove completeness
+ * when relays may silently truncate. NIP-11 `limitation.max_limit` is an
+ * advertisement used as best-effort headroom evidence, not a guarantee.
  */
 export type RelayPullCompleteness =
   | "verified_complete"
@@ -207,27 +215,57 @@ async function finishDrainOrOverflow(
 
   const looksExhausted = atTimestamp >= probe.count || probe.count < probeRequested;
   if (looksExhausted) {
-    // Known NIP-11 cap: returning strictly fewer than max_limit proves no more
-    // events at this timestamp (relay would have filled up to max_limit).
+    // Advertised NIP-11 max_limit: returning strictly fewer than max_limit is the
+    // only headroom proof we accept for same-timestamp exhaustion. NIP-11 is an
+    // advertisement, not a cryptographic guarantee — but without it, silent caps
+    // of 1, of pageSize, or of any fixed C are indistinguishable from true
+    // cardinality when the probe cannot exceed C.
     if (knownCap != null && probe.count < knownCap && atTimestamp < knownCap) {
       return { kind: "continue", until: Math.max(0, createdAt - 1) };
     }
 
-    // Without a known max_limit, multiple events at one timestamp + a full-looking
-    // short page cannot rule out L1 silent caps (e.g. 5/8 at T, until T-1 empty).
-    // Mark unverified_ambiguous — never claim verified completeness.
-    if (
-      knownCap == null &&
-      atTimestamp >= 2 &&
-      observedMaxPageSize > 0 &&
-      observedMaxPageSize < params.limit &&
-      probe.count === atTimestamp
-    ) {
-      return {
-        kind: "ambiguous",
-        error: PAGINATION_UNVERIFIED_AMBIGUOUS,
-        completeness: "unverified_ambiguous",
-      };
+    if (knownCap == null) {
+      // Silent cap equals requested page size (e.g. cap 200 with pageSize 200 and
+      // 201 same-ts events): probe(limit+1) returns exactly `limit`, then until
+      // T-1 is empty — never treat that empty page as verified exhaustion.
+      if (observedMaxPageSize >= params.limit && probe.count >= params.limit) {
+        return {
+          kind: "ambiguous",
+          error: PAGINATION_UNVERIFIED_AMBIGUOUS,
+          completeness: "unverified_ambiguous",
+        };
+      }
+
+      // Silent cap of 1: every observed page has length 1 and the probe returns 1.
+      // More same-`created_at` events may exist; stepping to T-1 yields an empty
+      // page that must not become verified_complete.
+      if (
+        params.limit > 1 &&
+        observedMaxPageSize === 1 &&
+        probe.count === 1 &&
+        atTimestamp === 1
+      ) {
+        return {
+          kind: "ambiguous",
+          error: PAGINATION_UNVERIFIED_AMBIGUOUS,
+          completeness: "unverified_ambiguous",
+        };
+      }
+
+      // Silent cap below pageSize with 2+ same-ts collected (e.g. 5/8 at T).
+      // Mark unverified_ambiguous — never claim verified completeness.
+      if (
+        atTimestamp >= 2 &&
+        observedMaxPageSize > 0 &&
+        observedMaxPageSize < params.limit &&
+        probe.count === atTimestamp
+      ) {
+        return {
+          kind: "ambiguous",
+          error: PAGINATION_UNVERIFIED_AMBIGUOUS,
+          completeness: "unverified_ambiguous",
+        };
+      }
     }
 
     return { kind: "continue", until: Math.max(0, createdAt - 1) };
@@ -305,10 +343,11 @@ export async function pullRevisionEventsFromRelay(
       }
 
       if (sorted.length === 0) {
-        // Empty page after a known-cap hit on a prior page still means we may
-        // have missed same-timestamp events if we stepped `until` incorrectly.
-        // Only claim verified completeness when we never hit a known/NOTICE cap
-        // mid-drain, or when the empty page is the first page (nothing to sync).
+        // Empty page is not evidence that a prior same-timestamp boundary was
+        // fully drained: stepping to T-1 after a silent cap leaves same-ts
+        // remainders invisible. finishDrainOrOverflow must reject those cases
+        // as unverified_ambiguous / incomplete_capped before we get here.
+        // Empty while still parked on a truncated drain boundary → capped.
         if (seenTruncatedPage && drainBoundaryAt != null) {
           return {
             status: "incomplete",

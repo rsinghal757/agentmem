@@ -17,10 +17,15 @@ import {
 } from "./relay-publisher";
 import {
   PAGINATION_RELAY_HARD_CAP,
+  PAGINATION_UNVERIFIED_AMBIGUOUS,
   pullRevisionEventsFromRelay,
 } from "./relay-revision-query";
 import { pullRevisionsFromRelaysWithCursors } from "./multi-device-sync";
 import { createTestSyncCursorStorage } from "./sync-cursor-storage";
+import {
+  clearRelayNip11CacheForTests,
+  setInjectedRelayMaxLimitForTests,
+} from "./relay-nip11";
 
 async function seedEvents(input: {
   signer: MemoryNostrSigner;
@@ -235,6 +240,161 @@ describe("Item 6 real queryEventsPage hard-cap (local WebSocket)", () => {
       relay.stop();
     }
   }, 30_000);
+
+  test("real WS: silent cap of 1 with multiple same-ts → unverified_ambiguous, no watermark", async () => {
+    const relay = new MockNostrRelay({
+      reqEventCap: 1,
+      silentCapWithoutNotice: true,
+      nip11MaxLimit: null,
+    });
+    relay.start();
+    const secret = generateSecretKey();
+    const signer = new MemoryNostrSigner(secret);
+    const pubkey = getPublicKey(secret);
+    const vaultId = `silent-cap1-${crypto.randomUUID()}`;
+    const userId = `silent-cap1-${crypto.randomUUID()}`;
+    try {
+      clearRelayNip11CacheForTests();
+      setInjectedRelayMaxLimitForTests(relay.url, null);
+      const events = await seedEvents({
+        signer,
+        pubkey,
+        vaultId,
+        rows: Array.from({ length: 3 }, (_, index) => ({
+          createdAt: 9_000,
+          path: `cap1-${index}.md`,
+        })),
+      });
+      relay.events.push(...events);
+
+      const publisher = createSimplePoolPublisher({
+        relayUrls: [relay.url],
+        signer,
+      });
+      const cursors = createTestSyncCursorStorage(
+        indexedDB,
+        `cap1-cursor-${crypto.randomUUID()}`,
+      );
+      const storage = new IndexedDbVaultStorage(
+        indexedDB,
+        `cap1-vault-${crypto.randomUUID()}`,
+      );
+      try {
+        const pull = await pullRevisionEventsFromRelay(
+          publisher,
+          relay.url,
+          { authors: [pubkey], vaultId },
+          { pageSize: 200, pageTimeoutMs: 3_000, skipNip11Lookup: true },
+        );
+        expect(pull.status).toBe("incomplete");
+        if (pull.status === "incomplete") {
+          expect(pull.completeness).toBe("unverified_ambiguous");
+          expect(pull.error).toBe(PAGINATION_UNVERIFIED_AMBIGUOUS);
+        }
+        expect(pull.events.length).toBeLessThan(3);
+
+        setInjectedRelayMaxLimitForTests(relay.url, null);
+        const synced = await pullRevisionsFromRelaysWithCursors({
+          userId,
+          signer,
+          settings: { version: 1, syncEnabled: true, relayUrls: [relay.url] },
+          storage,
+          vaultId,
+          publisher,
+          cursors,
+          forceFullHistory: true,
+          relayQueryPageSize: 200,
+          relayPageTimeoutMs: 3_000,
+        });
+        expect(synced.complete).toBe(false);
+        const cursor = await cursors.getCursor(userId, vaultId, relay.url);
+        expect(cursor?.hydrated).not.toBe(true);
+      } finally {
+        publisher.destroy();
+      }
+    } finally {
+      clearRelayNip11CacheForTests();
+      relay.stop();
+    }
+  }, 20_000);
+
+  test("real WS: silent cap of 200 with 201 same-ts → unverified_ambiguous, no watermark", async () => {
+    const relay = new MockNostrRelay({
+      reqEventCap: 200,
+      silentCapWithoutNotice: true,
+      nip11MaxLimit: null,
+    });
+    relay.start();
+    const secret = generateSecretKey();
+    const signer = new MemoryNostrSigner(secret);
+    const pubkey = getPublicKey(secret);
+    const vaultId = `silent-cap200-${crypto.randomUUID()}`;
+    const userId = `silent-cap200-${crypto.randomUUID()}`;
+    try {
+      clearRelayNip11CacheForTests();
+      setInjectedRelayMaxLimitForTests(relay.url, null);
+      const events = await seedEvents({
+        signer,
+        pubkey,
+        vaultId,
+        rows: Array.from({ length: 201 }, (_, index) => ({
+          createdAt: 9_000,
+          path: `cap200-${index}.md`,
+        })),
+      });
+      relay.events.push(...events);
+
+      const publisher = createSimplePoolPublisher({
+        relayUrls: [relay.url],
+        signer,
+      });
+      const cursors = createTestSyncCursorStorage(
+        indexedDB,
+        `cap200-cursor-${crypto.randomUUID()}`,
+      );
+      const storage = new IndexedDbVaultStorage(
+        indexedDB,
+        `cap200-vault-${crypto.randomUUID()}`,
+      );
+      try {
+        const pull = await pullRevisionEventsFromRelay(
+          publisher,
+          relay.url,
+          { authors: [pubkey], vaultId },
+          { pageSize: 200, pageTimeoutMs: 5_000, skipNip11Lookup: true },
+        );
+        expect(pull.status).toBe("incomplete");
+        if (pull.status === "incomplete") {
+          expect(pull.completeness).toBe("unverified_ambiguous");
+          expect(pull.error).toBe(PAGINATION_UNVERIFIED_AMBIGUOUS);
+        }
+        expect(pull.events.length).toBe(200);
+        expect(pull.events.length).toBeLessThan(201);
+
+        setInjectedRelayMaxLimitForTests(relay.url, null);
+        const synced = await pullRevisionsFromRelaysWithCursors({
+          userId,
+          signer,
+          settings: { version: 1, syncEnabled: true, relayUrls: [relay.url] },
+          storage,
+          vaultId,
+          publisher,
+          cursors,
+          forceFullHistory: true,
+          relayQueryPageSize: 200,
+          relayPageTimeoutMs: 5_000,
+        });
+        expect(synced.complete).toBe(false);
+        const cursor = await cursors.getCursor(userId, vaultId, relay.url);
+        expect(cursor?.hydrated).not.toBe(true);
+      } finally {
+        publisher.destroy();
+      }
+    } finally {
+      clearRelayNip11CacheForTests();
+      relay.stop();
+    }
+  }, 40_000);
 
   test("uncapped relay: 2 same-second events complete on initial + incremental since pull", async () => {
     // Declare generous NIP-11 max_limit so same-second cardinality is

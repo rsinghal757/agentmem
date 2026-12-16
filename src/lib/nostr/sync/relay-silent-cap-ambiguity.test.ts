@@ -18,6 +18,7 @@ import { createSimplePoolPublisher } from "./relay-publisher";
 import {
   PAGINATION_RELAY_HARD_CAP,
   PAGINATION_UNVERIFIED_AMBIGUOUS,
+  isVerifiedCompletePull,
   pullRevisionEventsFromRelay,
 } from "./relay-revision-query";
 import {
@@ -259,6 +260,97 @@ describe("Item 3: silent relay-cap ambiguity + NIP-11 max_limit", () => {
     expect(pull.events.every((event) => event.created_at === 9_000)).toBe(true);
   });
 
+  test("silent cap of 1 with multiple same-ts events → unverified_ambiguous (never verified_complete)", async () => {
+    const rows = Array.from({ length: 3 }, (_, index) => ({
+      createdAt: 9_000,
+      path: `cap1-${index}.md`,
+    }));
+    const events = await seedEvents({ signer, pubkey, vaultId: "vault-cap1", rows });
+    const publisher = silentCappedPublisher(events, 1, { emitTruncated: false });
+    const pull = await pullRevisionEventsFromRelay(
+      publisher,
+      "ws://mock-cap1",
+      { authors: [pubkey], vaultId: "vault-cap1" },
+      { pageSize: 200, skipNip11Lookup: true },
+    );
+    expect(pull.status).toBe("incomplete");
+    if (pull.status === "incomplete") {
+      expect(pull.completeness).toBe("unverified_ambiguous");
+      expect(pull.error).toBe(PAGINATION_UNVERIFIED_AMBIGUOUS);
+    }
+    expect(pull.events.length).toBe(1);
+    expect(pull.events.length).toBeLessThan(3);
+  });
+
+  test("silent cap of 5 with 8 same-ts events → unverified_ambiguous", async () => {
+    const rows = Array.from({ length: 8 }, (_, index) => ({
+      createdAt: 9_000,
+      path: `cap5-${index}.md`,
+    }));
+    const events = await seedEvents({ signer, pubkey, vaultId: "vault-cap5", rows });
+    const publisher = silentCappedPublisher(events, 5, { emitTruncated: false });
+    const pull = await pullRevisionEventsFromRelay(
+      publisher,
+      "ws://mock-cap5",
+      { authors: [pubkey], vaultId: "vault-cap5" },
+      { pageSize: 10, skipNip11Lookup: true },
+    );
+    expect(pull.status).toBe("incomplete");
+    if (pull.status === "incomplete") {
+      expect(pull.completeness).toBe("unverified_ambiguous");
+    }
+    expect(pull.events.length).toBe(5);
+  });
+
+  test("silent cap of 200 (= default pageSize) with 201 same-ts → unverified_ambiguous", async () => {
+    const rows = Array.from({ length: 201 }, (_, index) => ({
+      createdAt: 9_000,
+      path: `cap200-${index}.md`,
+    }));
+    const events = await seedEvents({ signer, pubkey, vaultId: "vault-cap200", rows });
+    const publisher = silentCappedPublisher(events, 200, { emitTruncated: false });
+    const pull = await pullRevisionEventsFromRelay(
+      publisher,
+      "ws://mock-cap200",
+      { authors: [pubkey], vaultId: "vault-cap200" },
+      { pageSize: 200, skipNip11Lookup: true },
+    );
+    expect(pull.status).toBe("incomplete");
+    if (pull.status === "incomplete") {
+      expect(pull.completeness).toBe("unverified_ambiguous");
+      expect(pull.error).toBe(PAGINATION_UNVERIFIED_AMBIGUOUS);
+    }
+    expect(pull.events.length).toBe(200);
+    expect(pull.events.length).toBeLessThan(201);
+  });
+
+  test("unknown NIP-11 + no truncation NOTICE: empty-below-boundary must not verify complete", async () => {
+    // 8 same-ts under silent cap 5; after collecting 5, until T-1 is empty.
+    // That empty page must not upgrade the pull to verified_complete.
+    const rows = Array.from({ length: 8 }, (_, index) => ({
+      createdAt: 9_000,
+      path: `empty-below-${index}.md`,
+    }));
+    const events = await seedEvents({
+      signer,
+      pubkey,
+      vaultId: "vault-empty-below",
+      rows,
+    });
+    const publisher = silentCappedPublisher(events, 5, { emitTruncated: false });
+    const pull = await pullRevisionEventsFromRelay(
+      publisher,
+      "ws://mock-empty-below",
+      { authors: [pubkey], vaultId: "vault-empty-below" },
+      { pageSize: 10, skipNip11Lookup: true },
+    );
+    expect(pull.status).toBe("incomplete");
+    if (pull.status === "incomplete") {
+      expect(pull.completeness).toBe("unverified_ambiguous");
+    }
+    expect(isVerifiedCompletePull(pull)).toBe(false);
+  });
+
   test("L1 soft ambiguous: watermark NOT advanced, reconciliation stays eligible, no fatal phase", async () => {
     const relay = new MockNostrRelay({
       reqEventCap: 5,
@@ -333,14 +425,65 @@ describe("Item 3: silent relay-cap ambiguity + NIP-11 max_limit", () => {
         relayQueryPageSize: 10,
         relayPageTimeoutMs: 3_000,
       });
-      // Soft ambiguous must not flip the runtime into a fatal error phase.
+      // Soft ambiguous must not flip the runtime into a fatal error phase,
+      // and must surface ambiguous completeness in sync status.
       const snapshot = readRelaySyncRuntimeSnapshot();
       expect(snapshot.phase).not.toBe("error");
       expect(snapshot.lastSyncedAt).toBeNull();
+      expect(snapshot.completenessAmbiguous).toBe(true);
     } finally {
       relay.stop();
     }
   }, 30_000);
+
+  test("ambiguous pull does not advance persisted watermarks (force-full + incremental)", async () => {
+    const rows = Array.from({ length: 8 }, (_, index) => ({
+      createdAt: 9_000,
+      path: `wm-${index}.md`,
+    }));
+    const events = await seedEvents({ signer, pubkey, vaultId: "vault-wm", rows });
+    const publisher = silentCappedPublisher(events, 5, { emitTruncated: false });
+    const userId = `wm-${randomUUID()}`;
+    const cursors = createTestSyncCursorStorage(indexedDB, `wm-cursor-${randomUUID()}`);
+    const storage = new IndexedDbVaultStorage(indexedDB, `wm-vault-${randomUUID()}`);
+
+    const synced = await pullRevisionsFromRelaysWithCursors({
+      userId,
+      signer,
+      settings: { version: 1, syncEnabled: true, relayUrls: [relayUrl] },
+      storage,
+      vaultId: "vault-wm",
+      publisher,
+      cursors,
+      forceFullHistory: true,
+      relayQueryPageSize: 10,
+    });
+    expect(synced.complete).toBe(false);
+    expect(
+      synced.incompleteRelays.some((row) => row.completeness === "unverified_ambiguous"),
+    ).toBe(true);
+    const cursor = await cursors.getCursor(userId, "vault-wm", relayUrl);
+    expect(cursor?.hydrated).not.toBe(true);
+    expect(cursor?.lastSeenCreatedAt ?? 0).toBe(0);
+
+    // Partial events remain usable / ingestible.
+    expect(synced.ingested).toBeGreaterThan(0);
+
+    const again = await pullRevisionsFromRelaysWithCursors({
+      userId,
+      signer,
+      settings: { version: 1, syncEnabled: true, relayUrls: [relayUrl] },
+      storage,
+      vaultId: "vault-wm",
+      publisher,
+      cursors,
+      forceFullHistory: true,
+      relayQueryPageSize: 10,
+    });
+    expect(again.complete).toBe(false);
+    const cursorAfter = await cursors.getCursor(userId, "vault-wm", relayUrl);
+    expect(cursorAfter?.hydrated).not.toBe(true);
+  });
 
   test("uncapped relay with 2 same-second edits + NIP-11 headroom → verified_complete", async () => {
     setInjectedRelayMaxLimitForTests(relayUrl, 500);
