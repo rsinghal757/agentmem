@@ -2,7 +2,7 @@
 
 ## Final correctness pass Task 1 — concurrency-safe guest adoption (2026-12-16)
 
-- Branch `cursor/concurrency-safe-guest-adoption-3ba7` targeting `dev` @ `66157e5` (PR #105): P0 concurrency-safe encrypted guest adoption. Imports use atomic `writeCreateOnly`; record import identity only while live plaintext still matches what adoption wrote; rollback via `deleteWithExpectedRevision` + sealed head/revision raw-blob CAS. Seal-before-enable records CAS rollback identities incrementally as each seal succeeds (Proxy around `compareAndSetNoteContent` / revision CAS). When surviving ciphertext depends on the installed key, retain wrap and turn encryption-enabled on for unlockability. Surface `rollback_conflict`. Regressions in `encrypted-guest-adoption-concurrency.test.ts` (6 scenarios; #6 fails on `b86abde`). Stay out of relay-revision-query and hosted V1→V2 migration. Do not mark independently verified.
+- Branch `cursor/concurrency-safe-guest-adoption-3ba7` targeting `dev` @ `66157e5` (PR #105): P0 concurrency-safe guest adoption across all 4 encryption combinations. Plaintext→plaintext `adoptLocalGuestVaultOnSignIn` requires `writeCreateOnly` (fail closed). Encrypted path: create-only imports; record identity only while plaintext still matches; incremental seal CAS rollback records; retain wrap + enable encryption when ciphertext survives. Regressions: `encrypted-guest-adoption-concurrency.test.ts` + `local-guest-adoption-concurrency.test.ts` (plaintext TOCTOU fails on `fbdf621`). Stay out of relay-revision-query and hosted V1→V2 migration. Do not mark independently verified.
 
 ## Verification follow-up (A1/R1/A2/C1/P3) (2026-12-12)
 

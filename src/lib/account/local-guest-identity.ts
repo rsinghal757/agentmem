@@ -30,6 +30,14 @@ import {
 } from "@/lib/vault/client/offline-vault-user";
 import type { VaultStorage } from "@/types/vault";
 
+type CreateOnlyVaultStorage = VaultStorage & {
+  writeCreateOnly?: (
+    userId: string,
+    path: string,
+    content: string,
+  ) => Promise<"created" | "already_exists">;
+};
+
 export const LOCAL_GUEST_USER_ID_PREFIX = "local-guest:";
 
 /** Dispatched on `window` after guest workspace start so layout can remount. */
@@ -136,8 +144,9 @@ export type AdoptLocalGuestVaultResult = {
 
 /**
  * Copy guest vault markdown + account-isolated localStorage into a Clerk user
- * namespace. Does not delete guest rows (caller may purge later). Never overwrites
- * differing Clerk note bodies.
+ * namespace. Does not delete guest rows (caller may purge later). Imports use
+ * atomic create-only writes — concurrent destination creation is a conflict,
+ * never an overwrite.
  */
 export async function adoptLocalGuestVaultOnSignIn(input: {
   guestUserId: string;
@@ -152,6 +161,13 @@ export async function adoptLocalGuestVaultOnSignIn(input: {
   if (!clerkUserId || isLocalGuestUserId(clerkUserId)) {
     throw new Error("adopt_requires_clerk_user");
   }
+  const createOnlyStorage = storage as CreateOnlyVaultStorage;
+  const writeCreateOnly = createOnlyStorage.writeCreateOnly?.bind(
+    createOnlyStorage,
+  );
+  if (typeof writeCreateOnly !== "function") {
+    throw new Error("adopt_requires_create_only_storage");
+  }
 
   const paths = await storage.list(guestUserId, "", true);
   let notesImported = 0;
@@ -163,12 +179,13 @@ export async function adoptLocalGuestVaultOnSignIn(input: {
     if (content === null) {
       continue;
     }
-    const existing = await storage.read(clerkUserId, path);
-    if (existing === null) {
-      await storage.write(clerkUserId, path, content);
+    const outcome = await writeCreateOnly(clerkUserId, path, content);
+    if (outcome === "created") {
       notesImported += 1;
       continue;
     }
+    // Concurrent (or pre-existing) destination note — never overwrite.
+    const existing = await storage.read(clerkUserId, path);
     if (existing === content) {
       notesSkipped += 1;
       continue;
