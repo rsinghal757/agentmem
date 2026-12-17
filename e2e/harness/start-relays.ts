@@ -17,11 +17,17 @@ const hold = process.argv.includes("--hold");
 const debugPort = Number(process.env.RELAY_DEBUG_PORT ?? "3199");
 
 // Advertise generous NIP-11 max_limit so multi-device acceptance can verify
-// completeness (silent-cap ambiguity suites set nip11MaxLimit: null explicitly).
+// completeness. A separate no-NIP-11 pair omits max_limit so same-second
+// multi-revision pulls cannot prove completeness (soft unverified UI) while
+// still returning every event on an uncapped relay (sync can converge).
 const relayA = new MockNostrRelay({ nip11MaxLimit: 500 });
 const relayB = new MockNostrRelay({ nip11MaxLimit: 500 });
+const noNip11RelayA = new MockNostrRelay({ nip11MaxLimit: null });
+const noNip11RelayB = new MockNostrRelay({ nip11MaxLimit: null });
 const urlA = relayA.start();
 const urlB = relayB.start();
+const noNip11UrlA = noNip11RelayA.start();
+const noNip11UrlB = noNip11RelayB.start();
 
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(
@@ -29,6 +35,7 @@ writeFileSync(
   JSON.stringify(
     {
       urls: [urlA, urlB],
+      noNip11LimitUrls: [noNip11UrlA, noNip11UrlB],
       debugUrl: `http://127.0.0.1:${debugPort}`,
       startedAt: new Date().toISOString(),
       pid: process.pid,
@@ -38,7 +45,14 @@ writeFileSync(
   ),
 );
 
-console.log(JSON.stringify({ urls: [urlA, urlB], outPath, debugPort }));
+console.log(
+  JSON.stringify({
+    urls: [urlA, urlB],
+    noNip11LimitUrls: [noNip11UrlA, noNip11UrlB],
+    outPath,
+    debugPort,
+  }),
+);
 
 const debugServer = Bun.serve({
   port: debugPort,
@@ -56,10 +70,24 @@ const debugServer = Bun.serve({
           contents: relayB.events.map((e) => e.content),
           ids: relayB.events.map((e) => e.id),
         },
+        noNip11RelayA: {
+          count: noNip11RelayA.events.length,
+          contents: noNip11RelayA.events.map((e) => e.content),
+          ids: noNip11RelayA.events.map((e) => e.id),
+        },
+        noNip11RelayB: {
+          count: noNip11RelayB.events.length,
+          contents: noNip11RelayB.events.map((e) => e.content),
+          ids: noNip11RelayB.events.map((e) => e.id),
+        },
       });
     }
     if (path === "/health") {
-      return Response.json({ ok: true, urls: [urlA, urlB] });
+      return Response.json({
+        ok: true,
+        urls: [urlA, urlB],
+        noNip11LimitUrls: [noNip11UrlA, noNip11UrlB],
+      });
     }
     return new Response("relay debug", { status: 200 });
   },
@@ -69,6 +97,8 @@ if (hold) {
   const shutdown = () => {
     relayA.stop();
     relayB.stop();
+    noNip11RelayA.stop();
+    noNip11RelayB.stop();
     debugServer.stop();
     process.exit(0);
   };

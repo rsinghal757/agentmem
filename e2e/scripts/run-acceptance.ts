@@ -264,7 +264,7 @@ async function main() {
     ),
   );
 
-  console.log("[acceptance] running Playwright 15-step suite…");
+  console.log("[acceptance] running Playwright acceptance suites…");
   const pw = await run(
     "bunx",
     [
@@ -273,6 +273,7 @@ async function main() {
       "-c",
       "e2e/playwright.config.ts",
       "e2e/acceptance/mvp-15-step.e2e.ts",
+      "e2e/acceptance/relay-no-nip11-limit.e2e.ts",
     ],
     {
       ...acceptanceEnv,
