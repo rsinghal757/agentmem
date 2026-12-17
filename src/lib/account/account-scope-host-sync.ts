@@ -11,6 +11,7 @@ import {
 } from "@/lib/account/account-scope";
 import {
   adoptEncryptedLocalGuestVaultOnSignIn,
+  EncryptedGuestAdoptionError,
   inspectGuestAdoptionEncryptionNeeds,
 } from "@/lib/account/encrypted-guest-adoption";
 import {
@@ -20,6 +21,7 @@ import {
   getPendingEncryptedGuestAdoption,
   peekEncryptedGuestAdoptionDestinationPassphrase,
   peekEncryptedGuestAdoptionPassphrase,
+  reportEncryptedGuestAdoptionFailure,
 } from "@/lib/account/guest-adoption-consent";
 import {
   adoptLocalGuestVaultOnSignIn,
@@ -47,6 +49,8 @@ export type AccountScopeHostSyncDeps = {
    * Clerk switch tears down the previous effect.
    */
   isCancelled?: () => boolean;
+  /** Test seam: override encrypted adopt so failure publishing can be asserted. */
+  adoptEncryptedLocalGuestVaultOnSignIn?: typeof adoptEncryptedLocalGuestVaultOnSignIn;
 };
 
 /**
@@ -155,8 +159,11 @@ export async function syncAccountScopeFromAuth(
           });
           return remembered;
         }
+        const adoptEncrypted =
+          deps.adoptEncryptedLocalGuestVaultOnSignIn ??
+          adoptEncryptedLocalGuestVaultOnSignIn;
         try {
-          await adoptEncryptedLocalGuestVaultOnSignIn({
+          await adoptEncrypted({
             guestUserId: remembered,
             clerkUserId: userId,
             consent: "adopt_encrypted",
@@ -167,17 +174,33 @@ export async function syncAccountScopeFromAuth(
             storage: deps.getClientStorage(),
           });
           if (cancelled()) return null;
-        } catch {
+        } catch (error) {
           if (cancelled()) return null;
-          // Abort without switching — keep guest bound and re-prompt.
-          clearEncryptedGuestAdoptionGate();
-          beginEncryptedGuestAdoptionPrompt({
-            guestUserId: remembered,
-            clerkUserId: userId,
-            needsGuestPassphrase: adoptionNeeds.needsGuestPassphrase,
-            needsDestinationPassphrase:
-              adoptionNeeds.needsDestinationPassphrase,
-          });
+          // Abort without switching — keep guest bound and surface the failure
+          // (including rollback_conflict + conflict list) instead of a silent re-prompt.
+          if (error instanceof EncryptedGuestAdoptionError) {
+            reportEncryptedGuestAdoptionFailure({
+              guestUserId: remembered,
+              clerkUserId: userId,
+              needsGuestPassphrase: adoptionNeeds.needsGuestPassphrase,
+              needsDestinationPassphrase:
+                adoptionNeeds.needsDestinationPassphrase,
+              code: error.code,
+              message: error.message,
+              rollbackConflicts: error.rollbackConflicts,
+            });
+          } else {
+            reportEncryptedGuestAdoptionFailure({
+              guestUserId: remembered,
+              clerkUserId: userId,
+              needsGuestPassphrase: adoptionNeeds.needsGuestPassphrase,
+              needsDestinationPassphrase:
+                adoptionNeeds.needsDestinationPassphrase,
+              code: "adoption_failed",
+              message:
+                error instanceof Error ? error.message : "adoption_failed",
+            });
+          }
           if (getActiveAccountUserId() !== remembered) {
             await bindAccountScope({
               userId: remembered,
