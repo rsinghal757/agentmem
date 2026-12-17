@@ -164,6 +164,7 @@ describe("hosted V1→V2 production lifecycle resume", () => {
     expect(hostSrc).toContain("ensureV1V2MigrationLifecycle(accountUserId)");
     expect(hostSrc).toContain("isEncryptionEnabled()");
     expect(hostSrc).toContain("useVaultSessionUnlocked");
+    expect(hostSrc).toContain("useVaultLockEpoch");
     expect(hostSrc).toContain("getActiveAccountUserId");
 
     const workspaceSrc = readFileSync(
@@ -175,7 +176,9 @@ describe("hosted V1→V2 production lifecycle resume", () => {
       "utf8",
     );
     expect(workspaceSrc).toContain("<V1V2MigrationLifecycleHost />");
+    expect(workspaceSrc).toContain("<V1V2MigrationE2EHooksHost />");
     expect(offlineSrc).toContain("<V1V2MigrationLifecycleHost />");
+    expect(offlineSrc).toContain("<V1V2MigrationE2EHooksHost />");
   });
 
   test("hosted scan failure publishes recoverable error instead of stuck checking", async () => {

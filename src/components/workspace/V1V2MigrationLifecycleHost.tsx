@@ -6,6 +6,7 @@ import {
   subscribeActiveAccountUserId,
 } from "@/lib/account/account-scope";
 import { useVaultSessionUnlocked } from "@/lib/vault/client/use-vault-session-unlocked";
+import { useVaultLockEpoch } from "@/lib/vault/client/use-vault-lock-epoch";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import {
   ensureV1V2MigrationLifecycle,
@@ -21,6 +22,9 @@ export function V1V2MigrationLifecycleHost() {
     getActiveAccountUserId(),
   );
   const unlocked = useVaultSessionUnlocked();
+  // Subscribe to lock-epoch remounts so encryptionEnabled is re-read after
+  // unlock/enable (a stale render-time capture was not reactive).
+  const lockEpoch = useVaultLockEpoch();
   const encryptionEnabled = getVaultKeySession().isEncryptionEnabled();
 
   useEffect(() => subscribeActiveAccountUserId(setAccountUserId), []);
@@ -31,7 +35,7 @@ export function V1V2MigrationLifecycleHost() {
       return;
     }
     return ensureV1V2MigrationLifecycle(accountUserId);
-  }, [accountUserId, unlocked, encryptionEnabled]);
+  }, [accountUserId, unlocked, encryptionEnabled, lockEpoch]);
 
   return null;
 }

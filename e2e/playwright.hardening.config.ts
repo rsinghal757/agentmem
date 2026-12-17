@@ -8,7 +8,10 @@ const baseURL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3110";
  */
 export default defineConfig({
   testDir: "./acceptance",
-  testMatch: "**/production-hardening.e2e.ts",
+  testMatch: [
+    "**/production-hardening.e2e.ts",
+    "**/v1-v2-hosted-resume.e2e.ts",
+  ],
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   retries: 0,

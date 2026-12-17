@@ -8,6 +8,7 @@ import { OfflineVaultModeProvider } from "@/components/workspace/OfflineVaultMod
 import { KeylessAccountScopeHost } from "@/components/workspace/KeylessAccountScopeHost";
 import { RelaySyncLifecycleHost } from "@/components/workspace/RelaySyncLifecycleHost";
 import { V1V2MigrationLifecycleHost } from "@/components/workspace/V1V2MigrationLifecycleHost";
+import { V1V2MigrationE2EHooksHost } from "@/components/workspace/V1V2MigrationE2EHooksHost";
 import { NoteDocument } from "@/components/vault/NoteDocument";
 import { OfflineGraphView } from "@/components/vault/GraphView";
 import { VaultCommandPalette } from "@/components/vault/VaultCommandPalette";
@@ -237,6 +238,7 @@ export function OfflineWorkspaceShell() {
       {/* Bind remembered offline / guest scope before vault IO (cold start / SW cache). */}
       <KeylessAccountScopeHost />
       <RelaySyncLifecycleHost />
+      <V1V2MigrationE2EHooksHost />
       <V1V2MigrationLifecycleHost />
       <div className="flex h-full w-full flex-col overflow-hidden">
         <header className="flex h-[var(--topbar-height)] shrink-0 items-center gap-2 border-b border-border bg-card px-3">
