@@ -11,6 +11,8 @@
  * remains allowed when none of those deployment signals are present.
  */
 
+import { hasRailwayDeployMarker } from "../host/railway-deploy-markers";
+
 export const ACCEPTANCE_USER_HEADER = "x-acceptance-user-id";
 export const ACCEPTANCE_USER_ID_PREFIX = "acceptance:";
 
@@ -23,8 +25,7 @@ function hasRealClerkSecretKey(): boolean {
 }
 
 function isDeployedProductionHost(): boolean {
-  if (process.env.RAILWAY_ENVIRONMENT?.trim()) return true;
-  if (process.env.RAILWAY_PUBLIC_DOMAIN?.trim()) return true;
+  if (hasRailwayDeployMarker(process.env)) return true;
   if (process.env.VERCEL_ENV === "production") return true;
   return false;
 }

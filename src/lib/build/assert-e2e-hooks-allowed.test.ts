@@ -11,6 +11,10 @@ function baseEnv(
 ): Record<string, string | undefined> {
   return {
     RAILWAY_ENVIRONMENT: undefined,
+    RAILWAY_ENVIRONMENT_NAME: undefined,
+    RAILWAY_ENVIRONMENT_ID: undefined,
+    RAILWAY_PROJECT_ID: undefined,
+    RAILWAY_DEPLOYMENT_ID: undefined,
     RAILWAY_PUBLIC_DOMAIN: undefined,
     VERCEL_ENV: undefined,
     [AGENTMEM_ALLOW_E2E_HOOKS]: undefined,
@@ -78,6 +82,43 @@ describe("assertE2eHooksAllowedForBuild", () => {
     expect(
       isDeploymentBuildContext(baseEnv({ VERCEL_ENV: "preview" })),
     ).toBe(true);
+  });
+
+  test("RAILWAY_ENVIRONMENT_NAME alone is a deployment context", () => {
+    expect(
+      isDeploymentBuildContext(
+        baseEnv({ RAILWAY_ENVIRONMENT_NAME: "production" }),
+      ),
+    ).toBe(true);
+  });
+
+  test("RAILWAY_ENVIRONMENT_ID alone is a deployment context", () => {
+    expect(
+      isDeploymentBuildContext(baseEnv({ RAILWAY_ENVIRONMENT_ID: "env-abc" })),
+    ).toBe(true);
+  });
+
+  test("RAILWAY_PROJECT_ID alone is a deployment context", () => {
+    expect(
+      isDeploymentBuildContext(baseEnv({ RAILWAY_PROJECT_ID: "proj-abc" })),
+    ).toBe(true);
+  });
+
+  test("RAILWAY_DEPLOYMENT_ID alone is a deployment context", () => {
+    expect(
+      isDeploymentBuildContext(
+        baseEnv({ RAILWAY_DEPLOYMENT_ID: "deploy-abc" }),
+      ),
+    ).toBe(true);
+  });
+
+  test("flag set + opt-in + RAILWAY_ENVIRONMENT_NAME still throws", () => {
+    const env = baseEnv({
+      NEXT_PUBLIC_E2E_HARDENING_V1V2: "1",
+      [AGENTMEM_ALLOW_E2E_HOOKS]: "1",
+      RAILWAY_ENVIRONMENT_NAME: "production",
+    });
+    expect(() => assertE2eHooksAllowedForBuild(env)).toThrow(/deploy/i);
   });
 
   test("NEXT_PUBLIC_ACCEPTANCE_E2E is outside the E2E_ prefix", () => {

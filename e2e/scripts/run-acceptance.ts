@@ -219,6 +219,10 @@ const acceptanceEnv: Record<string, string | undefined> = {
   // Ensure production guards do not trip on accidental Clerk / Railway env.
   CLERK_SECRET_KEY: "",
   RAILWAY_ENVIRONMENT: "",
+  RAILWAY_ENVIRONMENT_NAME: "",
+  RAILWAY_ENVIRONMENT_ID: "",
+  RAILWAY_PROJECT_ID: "",
+  RAILWAY_DEPLOYMENT_ID: "",
   RAILWAY_PUBLIC_DOMAIN: "",
   VERCEL_ENV: "",
 };
