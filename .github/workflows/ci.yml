@@ -67,6 +67,8 @@ jobs:
       NEXT_PUBLIC_ACCEPTANCE_E2E: ""
       CLERK_SECRET_KEY: ""
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ""
+      # Hardening-only interrupt/seed hooks for hosted V1→V2 resume browser case.
+      NEXT_PUBLIC_E2E_HARDENING_V1V2: "1"
       CI: "true"
     steps:
       - uses: actions/checkout@v4

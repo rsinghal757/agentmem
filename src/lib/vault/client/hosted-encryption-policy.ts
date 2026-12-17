@@ -18,8 +18,17 @@ export type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
+async function defaultVaultApiFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  // Accountless / acceptance identity headers (Clerk cookie auth unchanged).
+  const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
+  return acceptanceFetch(input, init);
+}
+
 export async function fetchHostedEncryptionPolicy(
-  fetchFn: FetchLike = fetch,
+  fetchFn: FetchLike = defaultVaultApiFetch,
 ): Promise<HostedPolicySyncResult> {
   try {
     const response = await fetchFn("/api/vault/encryption");
@@ -48,7 +57,7 @@ export async function fetchHostedEncryptionPolicy(
 /** Re-sync server ciphertext flag only (no local key changes). */
 export async function syncHostedEncryptionPolicy(
   atRestEncryptionEnabled: boolean,
-  fetchFn: FetchLike = fetch,
+  fetchFn: FetchLike = defaultVaultApiFetch,
 ): Promise<HostedPolicySyncResult> {
   try {
     const response = await fetchFn("/api/vault/encryption", {

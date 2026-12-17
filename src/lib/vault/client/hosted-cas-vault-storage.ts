@@ -10,6 +10,7 @@ import type {
   VaultDualBlobCasOutcome,
   VaultRawBlobCasOutcome,
 } from "@/lib/crypto/vault-raw-blob-cas";
+import { acceptanceFetch } from "@/lib/acceptance/acceptance-fetch";
 
 /**
  * Browser-only hosted Postgres adapter for zero-knowledge CAS sealing.
@@ -17,6 +18,11 @@ import type {
  */
 export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
   constructor(private readonly userId: string) {}
+
+  private apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    // Accountless local-guest (and acceptance) identity — Clerk cookie auth unchanged.
+    return acceptanceFetch(input, init, this.userId);
+  }
 
   private async fetchFileSnapshot(path: string): Promise<{
     content: string;
@@ -26,7 +32,7 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
     updatedAt?: number;
     createdAt?: number;
   } | null> {
-    const response = await fetch("/api/vault/files", {
+    const response = await this.apiFetch("/api/vault/files", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: normalizeVaultPath(path) }),
@@ -83,7 +89,7 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
       path: directory,
       recursive: String(recursive),
     });
-    const response = await fetch(`/api/vault/files?${params}`);
+    const response = await this.apiFetch(`/api/vault/files?${params}`);
     if (!response.ok) {
       throw new Error("hosted_list_failed");
     }
@@ -121,7 +127,9 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
   }
 
   async listRevisions(userId: string, noteId: string): Promise<NoteRevision[]> {
-    const response = await fetch(`/api/vault/revisions?noteId=${encodeURIComponent(noteId)}`);
+    const response = await this.apiFetch(
+      `/api/vault/revisions?noteId=${encodeURIComponent(noteId)}`,
+    );
     if (!response.ok) {
       throw new Error("hosted_list_revisions_failed");
     }
@@ -133,7 +141,7 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
   }
 
   async listAllRevisionsForUser(_userId: string): Promise<NoteRevision[]> {
-    const response = await fetch("/api/vault/revisions/all");
+    const response = await this.apiFetch("/api/vault/revisions/all");
     if (!response.ok) {
       throw new Error("hosted_list_all_revisions_failed");
     }
@@ -155,7 +163,7 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
     if (!isEncryptedNoteEnvelope(nextContent)) {
       throw new Error("hosted_cas_requires_ciphertext");
     }
-    const response = await fetch("/api/vault/encryption/cas/note", {
+    const response = await this.apiFetch("/api/vault/encryption/cas/note", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -186,7 +194,7 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
     if (!isEncryptedNoteEnvelope(nextMarkdown)) {
       throw new Error("hosted_cas_requires_ciphertext");
     }
-    const response = await fetch("/api/vault/encryption/cas/revision", {
+    const response = await this.apiFetch("/api/vault/encryption/cas/revision", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -218,7 +226,7 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
     if (!isEncryptedNoteEnvelope(nextContent)) {
       throw new Error("hosted_cas_requires_ciphertext");
     }
-    const response = await fetch("/api/vault/encryption/cas/head", {
+    const response = await this.apiFetch("/api/vault/encryption/cas/head", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

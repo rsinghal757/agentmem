@@ -39,6 +39,16 @@ import {
 } from "@/lib/vault/expected-revision-mutation";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
+import { acceptanceFetch } from "@/lib/acceptance/acceptance-fetch";
+
+/** Hosted vault HTTP with accountless/acceptance identity headers when needed. */
+function vaultFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  userId?: string | null,
+): Promise<Response> {
+  return acceptanceFetch(input, init, userId);
+}
 
 export type VaultFileListResponse = { files: string[]; count: number };
 export type VaultFileReadResponse = {
@@ -71,7 +81,7 @@ async function hostedList(
     path: directory,
     recursive: String(recursive),
   });
-  const response = await fetch(`/api/vault/files?${params}`);
+  const response = await vaultFetch(`/api/vault/files?${params}`);
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw new Error((data as { error?: string }).error || "Failed to list vault files");
@@ -83,11 +93,15 @@ async function hostedRead(
   userId: string,
   path: string,
 ): Promise<VaultFileReadResponse> {
-  const response = await fetch("/api/vault/files", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path }),
-  });
+  const response = await vaultFetch(
+    "/api/vault/files",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    },
+    userId,
+  );
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     const message = (data as { error?: string }).error || "Failed to read vault file";
@@ -199,18 +213,22 @@ export async function vaultClientWriteFile(
         plaintext: content,
       });
     }
-    const response = await fetch("/api/vault/files", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        path: normalizedPath,
-        content: outbound,
-        ...(createOnly ? { createOnly: true } : {}),
-        ...(expectedRevisionId !== undefined
-          ? { expectedRevisionId }
-          : {}),
-      }),
-    });
+    const response = await vaultFetch(
+      "/api/vault/files",
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          path: normalizedPath,
+          content: outbound,
+          ...(createOnly ? { createOnly: true } : {}),
+          ...(expectedRevisionId !== undefined
+            ? { expectedRevisionId }
+            : {}),
+        }),
+      },
+      userId,
+    );
     if (!response.ok) {
       const data = (await response.json().catch(() => ({}))) as {
         error?: string;
@@ -293,11 +311,15 @@ export async function vaultClientDeleteFile(
 ): Promise<void> {
   const normalizedPath = normalizeVaultPath(path);
   if (mode === "hosted") {
-    const response = await fetch("/api/vault/files", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: normalizedPath }),
-    });
+    const response = await vaultFetch(
+      "/api/vault/files",
+      {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: normalizedPath }),
+      },
+      userId,
+    );
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       throw new Error((data as { error?: string }).error || "Failed to delete vault file");
@@ -326,7 +348,7 @@ export async function vaultClientSearch(
     if (retrieval.localEmbeddingsEnabled) {
       params.set("embeddings", "1");
     }
-    const response = await fetch(`/api/vault/search?${params}`);
+    const response = await vaultFetch(`/api/vault/search?${params}`, undefined, userId);
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       throw new Error((data as { error?: string }).error || "Search failed");
@@ -346,7 +368,7 @@ export async function vaultClientGraph(
   userId: string,
 ): Promise<VaultGraph> {
   if (mode === "hosted") {
-    const response = await fetch("/api/vault/graph");
+    const response = await vaultFetch("/api/vault/graph", undefined, userId);
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       throw new Error((data as { error?: string }).error || "Failed to load graph");
@@ -363,7 +385,11 @@ export async function vaultClientBacklinks(
 ): Promise<VaultGraphLinkRef[]> {
   if (mode === "hosted") {
     const params = new URLSearchParams({ path });
-    const response = await fetch(`/api/vault/backlinks?${params}`);
+    const response = await vaultFetch(
+      `/api/vault/backlinks?${params}`,
+      undefined,
+      userId,
+    );
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       throw new Error((data as { error?: string }).error || "Failed to load backlinks");
@@ -380,7 +406,11 @@ export async function vaultClientRecentNotes(
   limit: number,
 ): Promise<{ notes: RecentNote[] }> {
   if (mode === "hosted") {
-    const response = await fetch(`/api/vault/recent?limit=${limit}`);
+    const response = await vaultFetch(
+      `/api/vault/recent?limit=${limit}`,
+      undefined,
+      userId,
+    );
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       throw new Error((data as { error?: string }).error || "Failed to list recent notes");
