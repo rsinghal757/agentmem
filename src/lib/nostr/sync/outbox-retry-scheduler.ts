@@ -2,8 +2,6 @@ import type { RevisionCapableVaultStorage } from "@/types/vault";
 import { resolveClientRelaySyncContext } from "@/lib/vault/client/relay-sync-context";
 import { flushRelayOutboxNow } from "./sync-coordinator";
 
-const OUTBOX_LOCK_NAME = "agentmem-relay-outbox-flush";
-
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
 type OutboxFlushFn = typeof flushRelayOutboxNow;
@@ -24,24 +22,14 @@ export function resetOutboxRetryDepsForTests(): void {
   contextResolverImpl = resolveClientRelaySyncContext;
 }
 
-async function withOutboxFlushLock<T>(fn: () => Promise<T>): Promise<T> {
-  if (typeof navigator !== "undefined" && navigator.locks?.request) {
-    return navigator.locks.request(OUTBOX_LOCK_NAME, () => fn());
-  }
-  return fn();
-}
-
-export function cancelScheduledOutboxRetry(): void {
-  if (retryTimer) {
-    clearTimeout(retryTimer);
-    retryTimer = null;
-  }
-}
-
-async function flushOutboxWithFreshContext(userId: string, storage: RevisionCapableVaultStorage): Promise<void> {
+async function flushOutboxWithFreshContext(
+  userId: string,
+  storage: RevisionCapableVaultStorage,
+): Promise<void> {
   const ctx = contextResolverImpl();
   if (!ctx || ctx.userId !== userId) return;
   if (!ctx.settings.syncEnabled || ctx.settings.relayUrls.length === 0) return;
+  // flushRelayOutboxNow takes the outbox flush lock and refreshes runtime.
   await outboxFlushImpl({
     userId: ctx.userId,
     signer: ctx.signer,
@@ -60,17 +48,22 @@ export function scheduleOutboxRetryAfterBackoff(input: {
   const delay = Math.max(1_000, input.delayMs);
   retryTimer = setTimeout(() => {
     retryTimer = null;
-    void withOutboxFlushLock(() => flushOutboxWithFreshContext(input.userId, input.storage)).catch(
-      () => {
-        // Outbox rows remain; lifecycle interval will retry.
-      },
-    );
+    void flushOutboxWithFreshContext(input.userId, input.storage).catch(() => {
+      // Outbox rows remain; lifecycle interval / next Sync now will retry.
+    });
   }, delay);
+}
+
+export function cancelScheduledOutboxRetry(): void {
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
 }
 
 export async function runOutboxFlushLocked(input: {
   userId: string;
   storage: RevisionCapableVaultStorage;
 }): Promise<void> {
-  await withOutboxFlushLock(() => flushOutboxWithFreshContext(input.userId, input.storage));
+  await flushOutboxWithFreshContext(input.userId, input.storage);
 }

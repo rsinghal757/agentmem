@@ -146,6 +146,28 @@ export class SyncOutboxStorage {
     return recovered;
   }
 
+  /**
+   * Under the outbox flush lock, any leftover `publishing` row is abandoned —
+   * no other flush holds the critical section. Reset immediately so Sync now
+   * cannot sit behind the 2-minute lease while the UI shows outbox=1.
+   */
+  async recoverAbandonedPublishingRows(
+    userId: string,
+    now = Date.now(),
+  ): Promise<number> {
+    const rows = await this.listAllEntriesForUser(userId);
+    let recovered = 0;
+    for (const row of rows) {
+      if (row.status !== "publishing") continue;
+      await this.transitionStatus(userId, row.revisionId, "failed", {
+        lastError: "publishing_abandoned",
+        nextAttemptAt: now,
+      });
+      recovered += 1;
+    }
+    return recovered;
+  }
+
   async rekeyVaultId(userId: string, fromVaultId: string, toVaultId: string): Promise<number> {
     if (fromVaultId === toVaultId) return 0;
     const rows = await this.listAllEntriesForUser(userId);

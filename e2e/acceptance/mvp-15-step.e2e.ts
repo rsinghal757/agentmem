@@ -537,9 +537,11 @@ test("Wave 3 MVP 15-step two-profile multi-relay acceptance", async ({
       const undo = pageA.getByRole("button", { name: /Undo \(restore previous\)/i }).first();
       await expect(undo).toBeVisible({ timeout: 20_000 });
       await undo.click();
-      await expect(pageA.getByText(/restored|undone|No agent edits|ideas\/smoke/i).first()).toBeVisible({
+      // Wait on the panel's real completion signal — do NOT match ideas/smoke
+      // (already on this page) or swallow the wait; early goto races the void undo.
+      await expect(pageA.getByTestId("agent-edit-undo-restored")).toBeVisible({
         timeout: 15_000,
-      }).catch(() => undefined);
+      });
       await pageA.goto("/vault/ideas/smoke.md");
       await expect(
         pageA.getByText(/Acceptance stub update for undo coverage/i),
