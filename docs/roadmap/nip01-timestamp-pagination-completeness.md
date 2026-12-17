@@ -47,7 +47,10 @@ silent caps.
 | `incomplete_capped` | NOTICE / known NIP-11 cap / hard truncation | Must **not** advance |
 
 Ambiguous and capped pulls still apply partially retrieved events and keep
-reconciliation eligible. Soft ambiguity is surfaced in sync status and must not
+reconciliation eligible. After a same-timestamp boundary is marked
+`unverified_ambiguous`, pagination continues best-effort below that boundary so
+older distinct timestamps are not starved; the pull stays ambiguous and
+watermarks stay frozen. Soft ambiguity is surfaced in sync status and must not
 enter a fatal sync-error loop on otherwise healthy relays.
 
 ## Operational guidance

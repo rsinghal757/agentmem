@@ -310,6 +310,25 @@ export async function pullRevisionEventsFromRelay(
   let seenTruncatedPage = false;
   let pagesFetched = 0;
   let previousNonEmptyPageLength: number | null = null;
+  // Silent-cap ambiguity at one timestamp must not certify the pull, but older
+  // distinct timestamps can still be fetched best-effort.
+  let sawUnverifiedAmbiguity = false;
+
+  const finishVerifiedOrAmbiguous = (): RelayPullOutcome => {
+    if (sawUnverifiedAmbiguity) {
+      return {
+        status: "incomplete",
+        events: collected,
+        completeness: "unverified_ambiguous",
+        error: PAGINATION_UNVERIFIED_AMBIGUOUS,
+      };
+    }
+    return {
+      status: "complete",
+      events: collected,
+      completeness: "verified_complete",
+    };
+  };
 
   const params: FilterParams = { ...filter, relayUrl, limit };
   const pageTimeoutMs = options?.pageTimeoutMs ?? DEFAULT_RELAY_PAGE_TIMEOUT_MS;
@@ -356,11 +375,7 @@ export async function pullRevisionEventsFromRelay(
             error: PAGINATION_RELAY_HARD_CAP,
           };
         }
-        return {
-          status: "complete",
-          events: collected,
-          completeness: "verified_complete",
-        };
+        return finishVerifiedOrAmbiguous();
       }
 
       pagesFetched += 1;
@@ -401,11 +416,7 @@ export async function pullRevisionEventsFromRelay(
       const newestInPage = sorted[0];
       const oldestInPage = sorted[sorted.length - 1];
       if (!newestInPage || !oldestInPage) {
-        return {
-          status: "complete",
-          events: collected,
-          completeness: "verified_complete",
-        };
+        return finishVerifiedOrAmbiguous();
       }
 
       // Do NOT treat sorted.length < limit as complete: relays may hard-cap
@@ -432,12 +443,22 @@ export async function pullRevisionEventsFromRelay(
             };
           }
           if (finish.kind === "ambiguous") {
-            return {
-              status: "incomplete",
-              events: collected,
-              completeness: finish.completeness,
-              error: finish.error,
-            };
+            // Keep the pull unverified, but step below this boundary so older
+            // timestamps are not permanently starved. Same-timestamp remainders
+            // at the ambiguous boundary may still be missing.
+            sawUnverifiedAmbiguity = true;
+            if (drainBoundaryAt <= 0) {
+              return {
+                status: "incomplete",
+                events: collected,
+                completeness: finish.completeness,
+                error: finish.error,
+              };
+            }
+            until = drainBoundaryAt - 1;
+            drainBoundaryAt = null;
+            previousNonEmptyPageLength = null;
+            continue;
           }
           until = finish.until;
           drainBoundaryAt = null;

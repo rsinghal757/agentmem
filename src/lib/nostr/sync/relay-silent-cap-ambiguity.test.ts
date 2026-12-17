@@ -282,6 +282,35 @@ describe("Item 3: silent relay-cap ambiguity + NIP-11 max_limit", () => {
     expect(pull.events.length).toBeLessThan(3);
   });
 
+  test("silent cap of 1 still retrieves older distinct timestamps without verifying complete", async () => {
+    const rows = [300, 200, 100].map((createdAt) => ({
+      createdAt,
+      path: `cap1-older-${createdAt}.md`,
+    }));
+    const events = await seedEvents({
+      signer,
+      pubkey,
+      vaultId: "vault-cap1-older",
+      rows,
+    });
+    const publisher = silentCappedPublisher(events, 1, { emitTruncated: false });
+    const pull = await pullRevisionEventsFromRelay(
+      publisher,
+      "ws://mock-cap1-older",
+      { authors: [pubkey], vaultId: "vault-cap1-older" },
+      { pageSize: 200, skipNip11Lookup: true },
+    );
+    expect(pull.status).toBe("incomplete");
+    if (pull.status === "incomplete") {
+      expect(pull.completeness).toBe("unverified_ambiguous");
+      expect(pull.error).toBe(PAGINATION_UNVERIFIED_AMBIGUOUS);
+    }
+    expect(isVerifiedCompletePull(pull)).toBe(false);
+    expect(pull.events.map((event) => event.created_at).sort((a, b) => b - a)).toEqual([
+      300, 200, 100,
+    ]);
+  });
+
   test("silent cap of 5 with 8 same-ts events → unverified_ambiguous", async () => {
     const rows = Array.from({ length: 8 }, (_, index) => ({
       createdAt: 9_000,
