@@ -1,60 +1,42 @@
 # Active Context: Obsidian Memory Agent
 
-## Final correctness Task 3 — hosted V1→V2 production lifecycle (2026-12-16)
+## Wave 3 consolidated status (2026-12-17)
 
-- Merged to `dev` at `cb657cc26d5990ee4edee39bb00a03eae0ae0f56` (PR #106): wire resumable `upgradeV1EnvelopesToV2` into ordinary unlock lifecycle (`runUpgradeV1EnvelopesToV2AtRest`, `resumeV1V2MigrationIfNeeded`, `V1V2MigrationLifecycleHost` on WorkspaceShell + OfflineWorkspaceShell). Auto-detect leftover V1 heads+revisions (local + hosted CAS); idempotent across unlock/reload; skip on lock/pending rotation/account mismatch; never mark complete while V1 or integrity errors remain; schema marker `0xmem.vault.note-cipher-schema` flips only after data plane done and hosted policy confirmed. Recoverable runtime snapshot + Settings status/resume. Lifecycle acceptance: `v1-v2-migration-lifecycle.test.ts` (interrupt → destroy session → unlock → auto-resume). **Implemented (merged to `dev`) — not independently verified**; no main merge / deploy.
+- Docs consolidation: `docs/roadmap/17-wave3-acceptance-and-roadmap.md` holds **one** Status table (as of `dev` @ `a50cefb`) and **one** Limitations list. Status phrase everywhere: **Implemented (merged to `dev`) — not independently verified**. No production deploy / no `main` merge (`main` @ `5ad0f11`).
+- Squash-merged to `dev` on 2026-12-17 (after `quality` + `e2e-hardening` + `e2e-acceptance`): #108 `84486b8` (CI Postgres ECR Public mirror) → #105 `dfac00d` (Task 1 concurrency-safe guest adoption) → #106 `cb657cc` (Task 3 V1→V2 lifecycle) → #107 `bdd6440` (Task 2 relay completeness / soft `unverified_ambiguous` when NIP-11 `max_limit` unknown) → #111 `289b5ac` (corrupt-V1 integrity-error guards) → #110 `771a603` (surface adoption `rollback_conflict` in UI) → #109 `d88497e` (expunge unchanged create-only imports on adoption rollback) → #112 `aec325d` (Playwright hosted V1→V2 interrupted resume) → #113 `a50cefb` (acceptance `nip11MaxLimit: null` scenario).
+- Earlier Wave 3 hardening also merged to `dev`: #94–#104 (acceptance E2E, cleanup, Items 1–8, focused follow-ups 1–5, raw IDB + CI browser jobs).
 
-## Final correctness pass Task 1 — concurrency-safe guest adoption (2026-12-16)
+## Final correctness Task 3 — hosted V1→V2 production lifecycle (merged to `dev`)
 
-- **Implemented (merged to `dev` via [#105](https://github.com/rsinghal757/agentmem/pull/105) @ `dfac00d`) — not independently verified.** P0 concurrency-safe guest adoption across all 4 encryption combinations. Plaintext→plaintext `adoptLocalGuestVaultOnSignIn` requires `writeCreateOnly` (fail closed). Encrypted path: create-only imports; record identity only while plaintext still matches; incremental seal CAS rollback records; retain wrap + enable encryption when ciphertext survives. Regressions: `encrypted-guest-adoption-concurrency.test.ts` + `local-guest-adoption-concurrency.test.ts` (plaintext TOCTOU fails on `fbdf621`).
+- **Implemented (merged to `dev` via [#106](https://github.com/rsinghal757/agentmem/pull/106) @ `cb657cc`) — not independently verified.** Wire resumable `upgradeV1EnvelopesToV2` into ordinary unlock lifecycle (`runUpgradeV1EnvelopesToV2AtRest`, `resumeV1V2MigrationIfNeeded`, `V1V2MigrationLifecycleHost`). Auto-detect leftover V1 heads+revisions; never mark complete while V1 or integrity errors remain; schema flip only after data plane done + hosted policy confirmed. Lifecycle: `v1-v2-migration-lifecycle.test.ts`. Follow-ons also merged: #111 integrity guards, #112 browser interrupted-resume E2E.
 
-## Final correctness Task 2 — false relay completeness (2026-12-16)
+## Final correctness Task 1 — concurrency-safe guest adoption (merged to `dev`)
 
-- Branch `cursor/relay-false-completeness-7c8e` targeting `dev` (PR #107): P1 fix so silent REQ caps of 1, below-pageSize, and pageSize(=200) never yield `verified_complete`; empty-below-boundary is not exhaustion proof; soft `unverified_ambiguous` freezes watermarks, keeps partial data + reconciliation, surfaces `completenessAmbiguous` in sync status. Docs: `nip01-timestamp-pagination-completeness.md`. Stay out of guest-adoption + hosted V1→V2. **Implemented in #107 — not independently verified.**
+- **Implemented (merged to `dev` via [#105](https://github.com/rsinghal757/agentmem/pull/105) @ `dfac00d`) — not independently verified.** P0 concurrency-safe guest adoption across all 4 encryption combinations. Follow-ons also merged: #110 surfaces `rollback_conflict` in consent UI; #109 expunges unchanged create-only imports so encrypted→plaintext rollback does not retain the guest key. Regressions: `encrypted-guest-adoption-concurrency.test.ts` + `local-guest-adoption-concurrency.test.ts`.
 
-## Verification follow-up (A1/R1/A2/C1/P3) (2026-12-12)
+## Final correctness Task 2 — false relay completeness (merged to `dev`)
 
-- Branch `cursor/verification-followup-fixes-b906` targeting `dev` @ `ae5cb51`: surgical fixes from independent re-verification. (P1 A1) encrypted→plaintext adoption rollback snapshots/restores destination revision history (not only note heads) before deleting dest key. (P1 R1) asymmetric V1→V2 reseal recovery refuses when live head `revisionId` advanced (`HostedV2ResealConflictError`); same guard in note-migration asymmetric heal. (P2 A2) raw plaintext-leak check skips empty/short strings that false-positive against envelope prefix/base64; requires parseable envelope + round-trip. (P2 C1) Desk daily journal uses `createOnly: true` and opens existing on `VaultNoteAlreadyExistsError`. (P3) adoption passphrases no longer `.trim()`. Permanent regressions in matrix / reseal-recovery / create-only suites. Silent relay-cap logic untouched.
+- **Implemented (merged to `dev` via [#107](https://github.com/rsinghal757/agentmem/pull/107) @ `bdd6440`) — not independently verified.** Silent REQ caps never yield `verified_complete`; soft `unverified_ambiguous` when NIP-11 `max_limit` unknown keeps paging older history. Docs: `nip01-timestamp-pagination-completeness.md`. Follow-on #113 acceptance scenario on relays with `nip11MaxLimit: null`.
 
-## Hardening follow-up PR 3 — Item 5 (2026-12-12)
+## Verification follow-up (A1/R1/A2/C1/P3) (merged to `dev`)
 
-- Branch `cursor/raw-idb-e2e-ci-aa07` targeting `dev` @ `3a55772` (includes #101+#102): (Item 5) Upgrade `production-hardening.e2e.ts` with genuine raw IndexedDB inspection of app-written records — (a) encrypted vault `agentmem-vault`/`notes` asserts `0xmem:enc:v1:` envelope and no plaintext after UI save; (b) durable local chats written via AgentDock “New conversation” into real `agentmem-chat`/`chat_threads`, survive reload+lock, isolated by `${local-guest:…}\0local` scope; (c) create-only collision UI Open existing / Choose another name with raw IDB byte-identical non-overwrite. Wire `e2e-hardening` + `e2e-acceptance` GitHub Actions jobs (Playwright Chromium, no Clerk secrets) parallel with `quality`. Roadmap `17-wave3-acceptance-and-roadmap.md` documents follow-up Items 1–5.
+- **Implemented (merged to `dev` via [#104](https://github.com/rsinghal757/agentmem/pull/104) @ `66157e5`) — not independently verified.** Encrypted→plaintext adoption rollback restores destination revision history; asymmetric V1→V2 reseal refuses when live head advanced; short-note plaintext-leak check; Desk daily journal `createOnly`; adoption passphrases no longer `.trim()`.
 
-## Hardening follow-up PR 2 — Items 3 & 4 (2026-12-12)
+## Hardening follow-up Items 1–5 (merged to `dev`)
 
-- Branch `cursor/relay-cap-v1v2-reseal-18ab` targeting `dev` @ `8022232` (rebased onto #101): (Item 3) NIP-11 `limitation.max_limit` best-effort fetch/cache + explicit pull completeness (`verified_complete` / `unverified_ambiguous` / `incomplete_capped`); L1 silent-cap never claims verified completeness or advances watermarks; soft ambiguous keeps reconciliation eligible without fatal sync phase; uncapped same-second with NIP-11 headroom stays verified. (Item 4) Idempotent/resumable hosted V1→V2 reseal (`resealHostedHeadToV2` recover already-v2 / asymmetric tip heal; `upgradeV1EnvelopesToV2` with interrupt hooks + schema flip); HostedCas 409→outcome; local dual-CAS reseal. Regressions: `relay-nip11.test.ts`, `relay-silent-cap-ambiguity.test.ts`, `hosted-v1-v2-reseal-recovery.test.ts`.
+- **Implemented (merged to `dev`) — not independently verified.** #101 `8022232` Items 1–2 (adoption encryption matrix + atomic create-only); #102 `3a55772` Items 3–4 (NIP-11 completeness + V1→V2 reseal recovery); #103 `ae5cb51` Item 5 (raw IndexedDB E2E + CI `e2e-hardening` / `e2e-acceptance`).
 
-## Hardening follow-up Items 1 & 2 (2026-12-12)
+## PR #99–#100 hardening cleanup (merged to `dev`)
 
-- Branch `cursor/hardening-guest-adoption-create-only-4ee6` targeting `dev` @ `55641fe` (merged as #101 / `8022232`): (1) All 4 guest→destination encryption adoption combinations — plaintext/plaintext, plaintext/encrypted, encrypted/plaintext (seal existing dest notes before enabling encryption), encrypted/encrypted with distinct passphrases; raw IDB ciphertext/AAD verification before finalize; full rollback of notes/key/encryption-on. (2) Atomic create-only note creation across IndexedDB (single txn), Postgres (conditional insert), API `createOnly` → 409 `NOTE_ALREADY_EXISTS`, UI Open existing / Choose another name. Permanent regressions in `encrypted-guest-adoption-matrix.test.ts` + `create-only-atomicity.test.ts` + `route.put.test.ts`.
+- **Implemented (merged to `dev`) — not independently verified.** #99 `2cdcc3d` relay hard-cap / BYOK consent / adoption rollback; #100 `55641fe` stop false hard-cap on uncapped same-second + account-scope cancel guard.
 
-## PR #99 re-verification cleanup (2026-12-12)
+## Hardening Items 1–8 (merged to `dev`)
 
-- Branch `cursor/relay-hardcap-scope-cleanup-0f2b` targeting `dev` @ `2cdcc3d`: surgical fixes from independent re-verification — (P1) stop false `pagination_relay_hard_cap` on uncapped same-second edits (require real truncation/NOTICE/consecutive silent-cap signal); (P2) `syncAccountScopeFromAuth` takes `isCancelled` and guards commits; (P3) restore `onnotice` after each page query; (P3) roadmap header `x-agentmem-local-user-id`. Regressions: uncapped 2-same-second initial+incremental complete + cursor advance; cancelled mid-flight sync does not overwrite account B.
+- **Implemented (merged to `dev`) — not independently verified.** #96 `6eb0450` Items 1–3; #97 `d8d6e4c` Items 4–7; #98 `0c287b3` Item 8 production + real SW + encrypted offline E2E. Accountless `local-guest:` header is a client-claimed partition key, not cryptographic identity.
 
-## Hardening audit follow-up (2026-12-12)
+## Wave 3 acceptance E2E + cleanup (merged to `dev`)
 
-- Branch `cursor/hardening-audit-followup-f245` targeting `dev` @ `0c287b3`: fixes independent hardening verification P1/P2 findings with permanent regressions. (P1-6) Real `queryEventsPage` NOTICE/`truncated` + same-timestamp silent-cap drain (`relay-revision-query-hard-cap.e2e.test.ts` Scenarios A/B/C). (P1-5) BYOK consent: no pre-tick on settings failure, no swallow of `CONSENT_REQUIRED`, no server auto-mint; explicit client consent headers + `0xmem.inference.provider-consents.v1`. (P2) Adoption rollback restores destination wrap/encryption-on; consent-gate clear commits clerk id before clear; dual-CAS missing note aborts txn; hardening E2E steps 4/8 + roadmap `local-guest:` trust boundary. BYOK validate probe now aborts after 15s; step 4 asserts real outcome text (incl. Chutes rejected), never the idle Validate button. Verified: typecheck/lint/1115 tests/drizzle/build/acceptance 15/15/hardening 8/8.
-
-## Hardening PR C / Item 8 (2026-12-12)
-
-- Branch `cursor/production-hardening-acceptance-a334` targeting `dev` (from `d8d6e4c` with #96+#97): extended Playwright suite `e2e/acceptance/production-hardening.e2e.ts` + `bun run test:e2e:hardening` runs ordinary production build/start **without** `ACCEPTANCE_E2E`/Clerk, allows real service workers, asserts guest settings + BYOK with zero HTTP 500s, encrypted offline cold-start fail-closed then unlock/edit offline, confirms durable-chat coverage from #96, clean port teardown. Roadmap `docs/roadmap/17-wave3-acceptance-and-roadmap.md` records Items 1–8 + honest remaining limitations. Minimal `data-testid`s on vault unlock/enable/lock + offline bind-required.
-
-## Hardening: atomic reads, accountless prod, sync caps, V2 enc (2026-12-12)
-
-- Branch `cursor/hardening-atomic-reads-accountless-sync-enc-6fa9` targeting `dev` (from `cd71b5a`, rebased onto #96): (4) `readNoteSnapshot` / `readVaultNoteSnapshot` — IndexedDB single readonly txn + Postgres single SELECT; wired through files POST, vault client, agent `executeVaultRead`, decorators. (5) Accountless production without Clerk keys — `AccountlessIdentityProvider`, guarded Clerk `auth()`, guest header + BYOK local consent synthesis; regressions in `accountless-production.test.ts`. (6) Relay sync never reports complete under REQ hard-caps / same-ts / max-pages — explicit `truncated` on page outcomes + `seenTruncatedPage` drain; incompleteness surfaced. (7) Hosted V2 encryption dual CAS (`compareAndSetNoteAndRevision` + `/api/vault/encryption/cas/head`) with validated conditional updates / typed conflict; `hosted-v2-encryption-atomicity.test.ts`.
-
-## Encrypted offline hardening (2026-12-12)
-
-- Branch `cursor/encrypted-offline-hardening-51b5` targeting `dev`: (1) offline cold-start fail-closed encryption binding (`offline-encryption-binding`, `EncryptedVaultStorage` refuses plaintext when wrap bound / unbound, `KeylessAccountScopeHost` on `/offline`). (2) Consent-based encrypted guest adoption (`encrypted-guest-adoption` + consent gate UI; decrypt → reseal → verify; abort without switch). (3) Durable local chats preserved across logout/account switch (teardown clears runtime secrets only). Permanent regressions in `offline-encryption-binding.test.ts`, `encrypted-guest-adoption.test.ts`, `durable-chat-account-lifecycle.test.ts`.
-
-## Wave 3 verification cleanup (2026-12-12)
-
-- Branch `cursor/wave3-verification-cleanup-a3be` targeting `dev`: P1 hosted CAS through `EncryptionPolicyVaultStorage`, BYOK SSRF (`validatePublicHttpsUrl`), shared path canonicalizer (folder-deny backslash/`..` bypass), acceptance production guards + `acceptance:` ids, tightened 15-step E2E + process-group teardown, roadmap honesty (no `/opt/cursor/artifacts` claims; stubs documented), remote embeddings wired into hybrid search with local fallback, Keyless listener cleanup, BYOK wrap AAD bound to `userId`, `db:rollback:dev` `requireJournalRemoval: true`.
-
-## Wave 3 Final Acceptance & Roadmap (2026-12-12)
-
-- Branch `cursor/wave3-acceptance-roadmap-096d` targeting `dev`: repeatable 15-step two-profile multi-relay Playwright E2E (`e2e/`, `bun run test:e2e:acceptance`), acceptance identity/inference stubs, keyless local-guest hardening, sync force-full + stale sync-status fixes, roadmap honesty docs (`docs/roadmap/17-wave3-acceptance-and-roadmap.md`, updated `09`/`10`). Outstanding: `main` cut, production deploy, live Clerk/Stripe/public-relay smoke.
+- **Implemented (merged to `dev`) — not independently verified.** #94 `a1d0abc` 15-step acceptance + roadmap honesty; #95 `cd71b5a` CAS/SSRF/path-deny/acceptance guards. Outstanding remain: `main` cut, production deploy, live Clerk/Stripe/public-relay smoke.
 
 ## Wave 3 / P2-4 Folder-level agent permissions & note exclusions (2026-12-12)
 

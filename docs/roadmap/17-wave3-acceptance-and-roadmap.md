@@ -1,43 +1,79 @@
 # Wave 3 — Final acceptance & roadmap honesty
 
-**Status:** Implemented + Verified — Hardening Pass Items 1–8 + focused follow-up Items 1–5 on branch targeting `dev`  
-**Date:** 2026-12-12  
+**Date:** 2026-12-17  
 **Canonical 15-step scenario:** [`00-master-plan.md`](./00-master-plan.md) §8 “End-to-end MVP scenario” / checklist in [`09-product-requirements.md`](./09-product-requirements.md)
 
-## Implemented
+## Status (as of `dev` @ `a50cefb`)
 
-- Repeatable two-profile, multi-relay Playwright acceptance suite under `e2e/`
-  - `bun run test:e2e:acceptance` (starts ≥2 local NIP-01 WebSocket relays, builds/starts Next with `ACCEPTANCE_E2E`, runs `e2e/acceptance/mvp-15-step.e2e.ts`, tears down process groups)
-- Extended production-hardening Playwright suite (Item 8)
-  - `bun run test:e2e:hardening` → `e2e/scripts/run-hardening.ts` + `e2e/acceptance/production-hardening.e2e.ts`
-  - Ordinary `next build` / `next start` **without** `ACCEPTANCE_E2E` and **without** Clerk keys
-  - Real service workers (`serviceWorkers: "allow"`) + encrypted offline cold-start fail-closed / unlock
-  - Process-group teardown with zero orphan listeners on the hardening port
-- Keyless / local-guest path hardening; acceptance mode uses dedicated `acceptance:` user ids (never Clerk `user_*`)
+All rows below are **Implemented (merged to `dev`) — not independently verified**. Independent verification is a separate reviewer pass later. No production deploy and no `main` merge from this wave.
+
+| Work item | Status | PR(s) / commit | Regression / evidence |
+|-----------|--------|----------------|------------------------|
+| 15-step two-profile multi-relay acceptance E2E + honest roadmap | **Implemented (merged to `dev`) — not independently verified** | [#94](https://github.com/rsinghal757/agentmem/pull/94) `a1d0abc` | `bun run test:e2e:acceptance` → `e2e/acceptance/mvp-15-step.e2e.ts`; `artifacts/mvp-15-step-acceptance.log.md` |
+| Wave 3 verification cleanup (CAS, SSRF, path deny, acceptance guards) | **Implemented (merged to `dev`) — not independently verified** | [#95](https://github.com/rsinghal757/agentmem/pull/95) `cd71b5a` | Hosted CAS via `EncryptionPolicyVaultStorage`; BYOK SSRF; folder-deny canonicalization; acceptance production hard-disable |
+| Hardening Items 1–3 (offline bind, guest adoption, durable chats) | **Implemented (merged to `dev`) — not independently verified** | [#96](https://github.com/rsinghal757/agentmem/pull/96) `6eb0450` | `offline-encryption-binding.test.ts`, `encrypted-guest-adoption.test.ts`, `durable-chat-account-lifecycle.test.ts` |
+| Hardening Items 4–7 (atomic reads, accountless prod, relay caps, V2 enc CAS) | **Implemented (merged to `dev`) — not independently verified** | [#97](https://github.com/rsinghal757/agentmem/pull/97) `d8d6e4c` | `atomic-note-snapshot.test.ts`, `accountless-production.test.ts`, `relay-sync-completeness.test.ts`, `hosted-v2-encryption-atomicity.test.ts` |
+| Hardening Item 8 (ordinary prod build + real SW + encrypted offline E2E) | **Implemented (merged to `dev`) — not independently verified** | [#98](https://github.com/rsinghal757/agentmem/pull/98) `0c287b3` | `bun run test:e2e:hardening` → `production-hardening.e2e.ts` (9/9) |
+| Hardening audit follow-up (relay caps, BYOK consent, adoption/CAS/E2E) | **Implemented (merged to `dev`) — not independently verified** | [#99](https://github.com/rsinghal757/agentmem/pull/99) `2cdcc3d` | `relay-revision-query-hard-cap.e2e.test.ts`; BYOK consent; adoption rollback wrap restore |
+| Relay hard-cap / account-scope race cleanup | **Implemented (merged to `dev`) — not independently verified** | [#100](https://github.com/rsinghal757/agentmem/pull/100) `55641fe` | Uncapped same-second completeness; cancelled sync scope guard |
+| Focused follow-up Items 1–2 (adoption encryption matrix + atomic create-only) | **Implemented (merged to `dev`) — not independently verified** | [#101](https://github.com/rsinghal757/agentmem/pull/101) `8022232` | `encrypted-guest-adoption-matrix.test.ts`, `create-only-atomicity.test.ts`, `route.put.test.ts`; hardening step 9 |
+| Focused follow-up Items 3–4 (NIP-11 completeness + V1→V2 reseal recovery) | **Implemented (merged to `dev`) — not independently verified** | [#102](https://github.com/rsinghal757/agentmem/pull/102) `3a55772` | `relay-nip11.test.ts`, `relay-silent-cap-ambiguity.test.ts`, `hosted-v1-v2-reseal-recovery.test.ts` |
+| Focused follow-up Item 5 (raw IndexedDB E2E + CI browser jobs) | **Implemented (merged to `dev`) — not independently verified** | [#103](https://github.com/rsinghal757/agentmem/pull/103) `ae5cb51` | Hardening steps 5/8/9; CI `e2e-hardening` + `e2e-acceptance` |
+| Adoption rollback history, stale V2 reseal race, short-note verify, daily createOnly | **Implemented (merged to `dev`) — not independently verified** | [#104](https://github.com/rsinghal757/agentmem/pull/104) `66157e5` | Matrix / reseal-recovery / create-only suites |
+| CI Postgres image via ECR Public mirror | **Implemented (merged to `dev`) — not independently verified** | [#108](https://github.com/rsinghal757/agentmem/pull/108) `84486b8` | `public.ecr.aws/docker/library/postgres:16` in CI workflow |
+| **Task 1** — P0 concurrency-safe guest adoption (all 4 encryption combos) | **Implemented (merged to `dev`) — not independently verified** | [#105](https://github.com/rsinghal757/agentmem/pull/105) `dfac00d` | `encrypted-guest-adoption-concurrency.test.ts` (6 races); `local-guest-adoption-concurrency.test.ts` |
+| **Task 3** — Hosted V1→V2 migration lifecycle (resume after unlock/reload) | **Implemented (merged to `dev`) — not independently verified** | [#106](https://github.com/rsinghal757/agentmem/pull/106) `cb657cc` | `v1-v2-migration-lifecycle.test.ts`; Settings status + manual resume |
+| **Task 2** — Relay completeness under silent REQ caps | **Implemented (merged to `dev`) — not independently verified** | [#107](https://github.com/rsinghal757/agentmem/pull/107) `bdd6440` | Soft `unverified_ambiguous` when NIP-11 `max_limit` unknown; keeps paging older history. `relay-silent-cap-ambiguity.test.ts`, `relay-revision-query-hard-cap.e2e.test.ts`, `RelaySyncStatusPanel.test.tsx`; docs: [`nip01-timestamp-pagination-completeness.md`](./nip01-timestamp-pagination-completeness.md) |
+| Corrupt-V1 integrity-error guards (no schema flip on integrity failure) | **Implemented (merged to `dev`) — not independently verified** | [#111](https://github.com/rsinghal757/agentmem/pull/111) `289b5ac` | `note-migration.ts`, `upgrade-v1-envelopes-at-rest.ts`, `v1-v2-migration-lifecycle.ts` — errors, `complete:false`, no schema flip |
+| Surface encrypted guest adoption failures in consent state/UI | **Implemented (merged to `dev`) — not independently verified** | [#110](https://github.com/rsinghal757/agentmem/pull/110) `771a603` | `rollback_conflict` + conflict list; guest passphrase unlocks retained encryption; failure persists across host-sync re-entry (no silent re-prompt) |
+| Adoption rollback expunges unchanged create-only imports | **Implemented (merged to `dev`) — not independently verified** | [#109](https://github.com/rsinghal757/agentmem/pull/109) `d88497e` | Head + single adoption revision expunged so encrypted→plaintext rollback does not retain guest key; archived orphan revisions or other-writer changes still yield conflict |
+| Playwright hosted V1→V2 interrupted resume in e2e-hardening | **Implemented (merged to `dev`) — not independently verified** | [#112](https://github.com/rsinghal757/agentmem/pull/112) `aec325d` | Postgres-seeded hosted V1 heads+history; interrupt after N CAS writes; new browser context; UI unlock; Settings complete; raw DB V2 bindings readable. Production wiring: hosted vault fetches attach accountless identity headers via `acceptanceFetch` (no-op without acceptance headers); lifecycle host re-reads encryption on lock-epoch |
+| Acceptance browser scenario: relays with `nip11MaxLimit: null` | **Implemented (merged to `dev`) — not independently verified** | [#113](https://github.com/rsinghal757/agentmem/pull/113) `a50cefb` | Asserts unverified/partial completeness UI + two-profile convergence |
+
+Squash-merged to `dev` on 2026-12-17 after `quality`, `e2e-hardening`, and `e2e-acceptance` passed (each PR): #108 → #105 → #106 → #107 → #111 → #110 → #109 → #112 → #113 (tip `a50cefb`).
+
+### Wave 3 feature summary (non-status)
+
+- Repeatable two-profile, multi-relay Playwright acceptance suite under `e2e/` (`bun run test:e2e:acceptance`)
+- Extended production-hardening Playwright suite (`bun run test:e2e:hardening`)
+- Keyless / local-guest path; acceptance mode uses dedicated `acceptance:` user ids (never Clerk `user_*`)
 - Acceptance identity + MockLanguageModelV3 inference stub (`src/lib/acceptance/`)
 - Production guards: acceptance mode hard-disabled when `RAILWAY_ENVIRONMENT` / `RAILWAY_PUBLIC_DOMAIN` / `VERCEL_ENV=production` / real `CLERK_SECRET_KEY` is present
-- Sync lifecycle fix: manual Sync now always runs a fresh force-full cycle after in-flight kicks
-- Sync UI: clear stale “Sync cycle completed.” before a new cycle (`data-testid="sync-cycle-status"`)
-- Agent edit audit: await audit append on successful local mutations
+- Sync lifecycle: manual Sync always runs a fresh force-full cycle after in-flight kicks; UI clears stale “Sync cycle completed.” (`data-testid="sync-cycle-status"`)
+- Agent edit audit awaits append on successful local mutations
 - FNV-1a content hash (browser-safe; no `Bun.hash` in client ZIP import)
 - `db:rollback:dev` exits cleanly after soft rollback (`requireJournalRemoval: true`)
 - Hosted vault CAS: `EncryptionPolicyVaultStorage` delegates atomic `writeWithExpectedRevision` / `deleteWithExpectedRevision`
-- BYOK base URL SSRF validation (https-only, no private/reserved hosts) at chat route + model factory
-- Folder-deny path canonicalization shared with exclusions / vault paths (backslash / `..` bypass closed)
+- BYOK base URL SSRF validation (https-only, no private/reserved hosts)
+- Folder-deny path canonicalization shared with exclusions / vault paths
 - Semantic retrieval: local hybrid BM25 + concept expansion offline; remote OpenAI-compatible embeddings when consented BYOK/embedding endpoint is configured (SSRF-validated), with graceful local fallback
 
-## Hardening Pass (Items 1–8)
+## Limitations / Outstanding
 
-| Item | Scope | Where verified |
-|------|--------|----------------|
+- **No independent verification** of any row in the Status table (use the exact status phrase only)
+- **No `main` merge** and **no production deployment** from this wave (`main` remains at `5ad0f11`)
+- **No live Clerk / Stripe / public-relay** smoke
+- Hosted Postgres “upgrade from production `main` dump” was **not** exercised
+- Long-lived external relay / NIP-42 auth against public relays remains a follow-up ops concern
+- In-browser neural / WebGPU embedding model weights remain deferred (see Semantic retrieval table)
+- Hardening BYOK “Validate key” may fail against the real provider without live credentials; the gate asserts **no app HTTP 500s** and a handled UI validation **result** (not the button label)
+- Keyless hardening step 8 does **not** exercise a Clerk account A→B switch UI (absent without Clerk); it proves app-written IndexedDB durability + scope isolation across reload/lock. Multi-account switch durability remains covered by unit tests in `durable-chat-account-lifecycle.test.ts`
+- Hardening step 8 does not Send a chat turn (vault locked after offline cold-start refuses plaintext chat writes; no LLM stub); it proves the app-created `chat_threads` row via AgentDock “New conversation”
+- **NIP-01 completeness constraint (not a missing feature):** timestamp+`limit` pagination cannot cryptographically prove relay exhaustion under silent REQ caps; see [`nip01-timestamp-pagination-completeness.md`](./nip01-timestamp-pagination-completeness.md). NIP-11 `max_limit` remains an advertisement, not a guarantee. Soft `unverified_ambiguous` is the honest outcome when caps cannot be proven.
+- **#112 E2E limitations:** new browser context restores `storageState` (wrapped key persists; unlock is UI-only); test sets `agentmem:vault-persistence-mode=hosted` in localStorage because keyless UI blocks switching; interrupt uses gated hook (`NEXT_PUBLIC_E2E_HARDENING_V1V2=1`), not a mid-CAS page kill; historical revision plaintext checked via API decrypt, heads via UI
+
+## Hardening Pass (Items 1–8) — reference
+
+| Item | Scope | Where covered |
+|------|--------|---------------|
 | **1** | Encrypted offline cold-start fail-closed binding | Unit: `offline-encryption-binding.test.ts`; E2E: `test:e2e:hardening` steps 6–7 |
 | **2** | Consent-based encrypted guest adoption + full destination rollback (wrap + encryption-on flag) + consent-gate clear without stale guest re-bind | Unit: `encrypted-guest-adoption.test.ts`, `account-scope-host-sync.test.ts` |
-| **3** | Durable local chats across logout / account switch | Unit: `durable-chat-account-lifecycle.test.ts`; E2E hardening step 8 (app-written chat via AgentDock → real `agentmem-chat` IndexedDB, survives reload + lock, account-scoped) |
+| **3** | Durable local chats across logout / account switch | Unit: `durable-chat-account-lifecycle.test.ts`; E2E hardening step 8 |
 | **4** | Atomic note + revision reads | Unit: `atomic-note-snapshot.test.ts` |
-| **5** | Accountless production (no Clerk 500s) + guest BYOK/settings with **explicit** consent (no auto-mint, no swallow of `CONSENT_REQUIRED`) | Unit: `accountless-production.test.ts`, `byok-local-consent.test.ts`, `InferenceSettingsPanel.test.tsx`, `resolve.test.ts`; E2E hardening steps 1, 3, 4 |
-| **6** | Relay sync never false-complete under silent/hard REQ caps (real `queryEventsPage` + local WebSocket) | Unit/E2E-style: `relay-revision-query.test.ts`, `relay-revision-query-hard-cap.e2e.test.ts`, `relay-sync-completeness.test.ts` |
+| **5** | Accountless production (no Clerk 500s) + guest BYOK/settings with **explicit** consent | Unit: `accountless-production.test.ts`, `byok-local-consent.test.ts`, `InferenceSettingsPanel.test.tsx`, `resolve.test.ts`; E2E hardening steps 1, 3, 4 |
+| **6** | Relay sync never false-complete under silent/hard REQ caps | Unit/E2E-style: `relay-revision-query.test.ts`, `relay-revision-query-hard-cap.e2e.test.ts`, `relay-sync-completeness.test.ts` |
 | **7** | Hosted V2 encryption dual-CAS atomicity (missing note rolls back revision write) | Unit: `hosted-v2-encryption-atomicity.test.ts`, `cas-routes.test.ts` |
-| **8** | Ordinary production build + real SW + encrypted offline cold-start E2E | `bun run test:e2e:hardening` (9/9) + re-verify `bun run test:e2e:acceptance` (15/15); both suites also run in GitHub Actions CI |
+| **8** | Ordinary production build + real SW + encrypted offline cold-start E2E | `bun run test:e2e:hardening` (9/9) + `bun run test:e2e:acceptance` (15/15); both also in GitHub Actions CI |
 
 ### What Item 8 genuinely exercises
 
@@ -82,7 +118,7 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 
 | Job | Command | Notes |
 |-----|---------|-------|
-| `quality` | typecheck / lint / unit tests / drizzle / build | Postgres service `agentmem_ci` |
+| `quality` | typecheck / lint / unit tests / drizzle / build | Postgres service via ECR Public mirror `public.ecr.aws/docker/library/postgres:16` (`agentmem_ci`) |
 | `e2e-hardening` | `bunx playwright install --with-deps chromium` then `bun run test:e2e:hardening` | Ordinary production bake; **no** Clerk / acceptance secrets; timeout 20m |
 | `e2e-acceptance` | `bunx playwright install --with-deps chromium` then `bun run test:e2e:acceptance` | Acceptance stubs only; **no** Clerk keys; timeout 20m |
 
@@ -91,7 +127,7 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 | Surface | 15-step acceptance | Hardening Item 8 |
 |---------|--------------------|------------------|
 | LLM | In-process `MockLanguageModelV3` via acceptance inference | Not exercised (no agent turn) |
-| Relays | Local in-process NIP-01 WebSocket relays | Not started |
+| Relays | Local in-process NIP-01 WebSocket relays (incl. `nip11MaxLimit: null` scenario) | Not started for Item 8; #112 hosted V1→V2 interrupt uses Postgres seed, not relays |
 | Auth | `ACCEPTANCE_E2E` + `acceptance:…` headers (Clerk skipped) | Ordinary accountless guest (`local-guest:…`); Clerk keys absent |
 | Service workers | **Blocked** (`serviceWorkers: "block"`) | **Allowed** (real SW register/activate + offline shell) |
 | BYOK validate | Settings save/persist; probe may be mocked | Save with explicit consent + Validate UI result message; probe hits network and may error without live keys |
@@ -108,81 +144,55 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 | Query-time remote embeddings when `embeddingBackend=remote-openai-compatible` + explicit consent + valid public https endpoint + network available | Always-on remote index writes without consent |
 | Automatic fallback to local BM25 + local-dense when offline / unconfigured / remote fails | |
 
-## Verified
+## Local / CI checks run
 
-| Gate | Result | Evidence |
-|------|--------|----------|
+Historical local gates exercised during Wave 3 hardening (describe what was run — not an independent-verification claim):
+
+| Gate | Typical result | Evidence |
+|------|----------------|----------|
 | `bun install --frozen-lockfile` | Pass | local install |
 | Fresh-DB migrations | Pass | `bun run db:migrate` |
 | Non-destructive rollback + re-upgrade | Pass | `bun run db:rollback:dev` then `bun run db:migrate`; `bunx drizzle-kit check` |
-| `bun run typecheck` | Pass | terminal output for this branch |
-| `bun run lint` | Pass | terminal output for this branch |
-| `CI=true bun test` | Pass | terminal output for this branch |
-| `bunx drizzle-kit check` / `generate` | Pass / no schema drift | terminal output for this branch |
-| `bun run build` | Pass | terminal output for this branch |
-| 15-step two-profile multi-relay E2E | **15 / 15 PASS** | `artifacts/mvp-15-step-acceptance.log.md` + clean process teardown |
-| Production + real SW + encrypted offline cold-start + raw IDB | **9 / 9 PASS** | `artifacts/production-hardening-acceptance.log.md` + clean process teardown |
-| GitHub Actions `e2e-hardening` + `e2e-acceptance` | Wired | `.github/workflows/ci.yml` parallel jobs (no Clerk secrets) |
+| `bun run typecheck` | Pass | terminal output |
+| `bun run lint` | Pass | terminal output |
+| `CI=true bun test` | Pass | terminal output |
+| `bunx drizzle-kit check` / `generate` | Pass / no schema drift | terminal output |
+| `bun run build` | Pass | terminal output |
+| 15-step two-profile multi-relay E2E | 15 / 15 | `artifacts/mvp-15-step-acceptance.log.md` + clean process teardown |
+| Production + real SW + encrypted offline cold-start + raw IDB | 9 / 9 | `artifacts/production-hardening-acceptance.log.md` + clean process teardown |
+| GitHub Actions `quality` + `e2e-hardening` + `e2e-acceptance` | Wired; PRs #105–#113 squash-merged after these jobs passed | `.github/workflows/ci.yml` parallel jobs (no Clerk secrets) |
 
 ### 15-step E2E checklist
 
-1. Open without mandatory hosted account — PASS  
-2. Create local knowledge vault — PASS (`acceptance:` id)  
-3. Import Obsidian notes — PASS  
-4. Read/edit offline — PASS  
-5. Search + knowledge graph — PASS  
-6. Connect Nostr identity — PASS  
-7. Configure relays (≥2) — PASS  
-8. Synchronise to another device (ciphertext on wire) — PASS  
-9. Resolve simultaneous offline edits (Keep both; both bodies preserved) — PASS  
-10. Configure Chutes / BYOK in Settings UI (persist) — PASS  
-11. Ask agent about selected knowledge (answer distinct from note text) — PASS  
-12. Create/update atomic note via agent — PASS  
-13. Inspect and reverse (undo) — PASS  
-14. Export Markdown ZIP — PASS  
-15. Continue with AI + network offline; read/edit still works — PASS  
+1. Open without mandatory hosted account — covered by acceptance suite  
+2. Create local knowledge vault — covered (`acceptance:` id)  
+3. Import Obsidian notes — covered  
+4. Read/edit offline — covered  
+5. Search + knowledge graph — covered  
+6. Connect Nostr identity — covered  
+7. Configure relays (≥2) — covered  
+8. Synchronise to another device (ciphertext on wire) — covered  
+9. Resolve simultaneous offline edits (Keep both; both bodies preserved) — covered  
+10. Configure Chutes / BYOK in Settings UI (persist) — covered  
+11. Ask agent about selected knowledge (answer distinct from note text) — covered  
+12. Create/update atomic note via agent — covered  
+13. Inspect and reverse (undo) — covered  
+14. Export Markdown ZIP — covered  
+15. Continue with AI + network offline; read/edit still works — covered  
 
 ### Hardening Item 8 checklist
 
-1. Ordinary production load + local vault (no `ACCEPTANCE_E2E`, no Clerk) — PASS  
-2. Real service worker registers and activates — PASS  
-3. Guest settings: agent folder permissions + exclusions (zero 500s) — PASS  
-4. BYOK configuration with explicit consent + validate result message (zero HTTP 500s) — PASS  
-5. Enable local vault encryption + save encrypted note + **raw IDB ciphertext envelope** — PASS  
-6. Encrypted offline cold-start fail-closed before unlock — PASS  
-7. Unlock offline and read/edit encrypted note — PASS  
-8. App-written durable local chat in real IndexedDB across reload + runtime secret teardown + account-scope isolation (keyless; no Clerk multi-account UI) — PASS  
-9. Create-only collision UI (**Open existing note** / **Choose another name**) + raw IDB non-overwrite — PASS  
+1. Ordinary production load + local vault (no `ACCEPTANCE_E2E`, no Clerk) — covered  
+2. Real service worker registers and activates — covered  
+3. Guest settings: agent folder permissions + exclusions (zero 500s) — covered  
+4. BYOK configuration with explicit consent + validate result message (zero HTTP 500s) — covered  
+5. Enable local vault encryption + save encrypted note + **raw IDB ciphertext envelope** — covered  
+6. Encrypted offline cold-start fail-closed before unlock — covered  
+7. Unlock offline and read/edit encrypted note — covered  
+8. App-written durable local chat in real IndexedDB across reload + runtime secret teardown + account-scope isolation (keyless; no Clerk multi-account UI) — covered  
+9. Create-only collision UI (**Open existing note** / **Choose another name**) + raw IDB non-overwrite — covered  
 
-## Final correctness pass — Task 3 (hosted V1→V2 production lifecycle)
-
-| Status | Detail |
-|--------|--------|
-| **Implemented (merged to `dev` via #106)** — not independently verified | Wire `upgradeV1EnvelopesToV2` into the authenticated unlocked vault lifecycle: `runUpgradeV1EnvelopesToV2AtRest` + `resumeV1V2MigrationIfNeeded` / `V1V2MigrationLifecycleHost` auto-detect leftover V1 heads+revisions (local + hosted CAS), resume after unlock/reload, CAS guards against clobbering newer revisions, account/lock/epoch/rotation skips, client-side crypto only, recoverable runtime progress/error (never marks `complete` while V1 or integrity errors remain; schema flip deferred when hosted policy unconfirmed). Settings shows status + manual resume. Lifecycle acceptance: `v1-v2-migration-lifecycle.test.ts` (interrupt → destroy session → unlock → auto-resume → readable V2 bindings). |
-| **Outstanding** | Independent verification of the production hosted V1→V2 lifecycle; browser E2E against live hosted Postgres ciphertext; no claim of independently verified production cutover. Task 1 (guest adoption) is merged to `dev` via #105 and is **not independently verified**. Task 2 (relay completeness) is implemented in #107 and is **not independently verified**. |
-
-## Outstanding / remaining limitations (honest)
-
-- **No `main` merge** and **no production deployment** from this hardening pass
-- **No live Clerk / Stripe / public-relay** smoke
-- Hosted Postgres “upgrade from production `main` dump” was **not** exercised
-- Long-lived external relay / NIP-42 auth against public relays remains a follow-up ops concern
-- In-browser neural / WebGPU embedding model weights remain deferred (see table above)
-- Hardening BYOK “Validate key” may fail against the real provider without live credentials; the gate asserts **no app HTTP 500s** and a handled UI validation **result** (not the button label)
-- Keyless hardening step 8 does **not** exercise a Clerk account A→B switch UI (that UI is absent without Clerk); it proves app-written IndexedDB durability + scope isolation across reload/lock instead. Multi-account switch durability remains covered by unit tests in `durable-chat-account-lifecycle.test.ts`
-- Hardening step 8 does not Send a chat turn (vault locked after offline cold-start refuses plaintext chat writes; no LLM stub); it proves the app-created `chat_threads` row via AgentDock “New conversation”
-- **NIP-01 completeness (outstanding constraint, not a missing feature):** timestamp+`limit` pagination cannot cryptographically prove relay exhaustion under silent REQ caps; see [`nip01-timestamp-pagination-completeness.md`](./nip01-timestamp-pagination-completeness.md). NIP-11 `max_limit` remains an advertisement, not a guarantee.
-- **Task 1:** implemented and merged to `dev` (#105) — **not independently verified**
-- **Task 2:** implemented in #107 — **not independently verified**
-- **Task 3:** implemented and merged to `dev` (#106) — **not independently verified**
-
-## Final correctness pass — Task 2 (PR #107, targeting `dev` only)
-
-| Task | Status | What | Notes |
-|------|--------|------|-------|
-| **P1 prevent false relay completeness** | **Implemented in #107** (**not** independently verified) | Never certify `verified_complete` when same-timestamp silent caps of 1 / below-pageSize / pageSize(=200) remain unproven; empty-below-boundary must not prove exhaustion; soft `unverified_ambiguous` keeps watermarks frozen, data usable, reconciliation eligible; sync status surfaces ambiguity | Primary: `relay-revision-query.ts`; docs: `nip01-timestamp-pagination-completeness.md`; regressions: `relay-silent-cap-ambiguity.test.ts`, `relay-revision-query-hard-cap.e2e.test.ts`, `RelaySyncStatusPanel.test.tsx` |
-
-## Bugs fixed in Wave 3 verification cleanup
+## Bugs fixed in Wave 3 cleanup (historical)
 
 1. Hosted save CAS bypassed via `EncryptionPolicyVaultStorage` wrapper → atomic CAS delegated  
 2. BYOK `x-agentmem-byok-base-url` SSRF → strict public https validation + HTTP 400  
@@ -193,15 +203,15 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 7. Remote embeddings module unused → wired into semantic/hybrid search with local fallback  
 8. `KeylessAccountScopeHost` leaked window listeners; BYOK wrap AAD unbound to userId; rollback default soft  
 
-## Focused hardening follow-up Items 1–5 (PRs #101, #102, this PR)
+## Focused hardening follow-up Items 1–5 — reference
 
-| Item | PR | What landed | Verification |
-|------|-----|-------------|--------------|
-| **1** | [#101](https://github.com/rsinghal757/agentmem/pull/101) | Guest→destination encryption adoption matrix (all 4 plaintext/encrypted combos); raw IDB ciphertext/AAD verify before finalize; full wrap + encryption-on rollback | Unit: `encrypted-guest-adoption-matrix.test.ts` |
-| **2** | [#101](https://github.com/rsinghal757/agentmem/pull/101) | Atomic create-only note creation (IndexedDB txn, Postgres conditional insert, API `createOnly` → 409 `NOTE_ALREADY_EXISTS`, UI Open existing / Choose another name) | Unit: `create-only-atomicity.test.ts`, `route.put.test.ts`; **browser:** hardening step 9 (raw IDB non-overwrite) |
+| Item | PR | What landed | Coverage |
+|------|-----|-------------|----------|
+| **1** | [#101](https://github.com/rsinghal757/agentmem/pull/101) | Guest→destination encryption adoption matrix (all 4 plaintext/encrypted combos); raw IDB ciphertext/AAD check before finalize; full wrap + encryption-on rollback | Unit: `encrypted-guest-adoption-matrix.test.ts` |
+| **2** | [#101](https://github.com/rsinghal757/agentmem/pull/101) | Atomic create-only note creation (IndexedDB txn, Postgres conditional insert, API `createOnly` → 409 `NOTE_ALREADY_EXISTS`, UI Open existing / Choose another name) | Unit: `create-only-atomicity.test.ts`, `route.put.test.ts`; browser: hardening step 9 |
 | **3** | [#102](https://github.com/rsinghal757/agentmem/pull/102) | NIP-11 silent/hard REQ-cap completeness (`verified_complete` / `unverified_ambiguous` / `incomplete_capped`); never false-completes | Unit: `relay-nip11.test.ts`, `relay-silent-cap-ambiguity.test.ts` |
 | **4** | [#102](https://github.com/rsinghal757/agentmem/pull/102) | Hosted V1→V2 reseal recovery (idempotent/resumable; asymmetric tip heal; local dual-CAS) | Unit: `hosted-v1-v2-reseal-recovery.test.ts` |
-| **5** | this PR | Raw IndexedDB inspection of **app-written** records in Playwright + wire both browser suites into GitHub Actions | Hardening steps 5/8/9; CI jobs `e2e-hardening` + `e2e-acceptance` |
+| **5** | [#103](https://github.com/rsinghal757/agentmem/pull/103) | Raw IndexedDB inspection of **app-written** records in Playwright + wire both browser suites into GitHub Actions | Hardening steps 5/8/9; CI jobs `e2e-hardening` + `e2e-acceptance` |
 
 ### Item 5 raw IndexedDB checks (Playwright `page.evaluate`)
 
@@ -217,11 +227,3 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 4. Consent gate clear commits clerk remembered id before clear so subscribers do not re-bind the stale guest  
 5. Dual CAS missing-note path aborts the transaction (revision write rolled back)  
 6. Hardening E2E step 4/8 + roadmap honesty (including `local-guest:` trust boundary)
-
-## Final correctness pass (Dec 17 review) — Task 1
-
-| Task | Status | What | Verification |
-|------|--------|------|--------------|
-| **1** | **Implemented (merged to `dev` via [#105](https://github.com/rsinghal757/agentmem/pull/105))** — not independently verified | P0 concurrency-safe guest adoption: atomic `writeCreateOnly` imports for **all four** encryption combinations including plaintext→plaintext (`adoptLocalGuestVaultOnSignIn`); encrypted-path identity/revision/raw-content tracking + CAS rollback; incremental seal rollback records; retain wrap + enable encryption when surviving ciphertext depends on the installed key; surface `rollback_conflict`; preserve guest source | Unit: `encrypted-guest-adoption-concurrency.test.ts` (6 races); `local-guest-adoption-concurrency.test.ts` (plaintext TOCTOU fails on `fbdf621`); matrix + consent + onboarding suites still green |
-| **2** | **Implemented in #107** — not independently verified | P1 prevent false relay completeness under silent REQ caps | See Task 2 section above |
-| **3** | **Implemented (merged to `dev` via #106)** — not independently verified | Hosted V1→V2 production lifecycle | See Task 3 section above |
