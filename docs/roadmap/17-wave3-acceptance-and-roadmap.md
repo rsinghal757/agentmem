@@ -200,3 +200,10 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 4. Consent gate clear commits clerk remembered id before clear so subscribers do not re-bind the stale guest  
 5. Dual CAS missing-note path aborts the transaction (revision write rolled back)  
 6. Hardening E2E step 4/8 + roadmap honesty (including `local-guest:` trust boundary)
+
+## Final correctness pass (Dec 17 review) — Task 1 only
+
+| Task | Status | What | Verification |
+|------|--------|------|--------------|
+| **1** | **Implemented (this PR)** — not independently verified | P0 concurrency-safe guest adoption: atomic `writeCreateOnly` imports for **all four** encryption combinations including plaintext→plaintext (`adoptLocalGuestVaultOnSignIn`); encrypted-path identity/revision/raw-content tracking + CAS rollback; incremental seal rollback records; retain wrap + enable encryption when surviving ciphertext depends on the installed key; surface `rollback_conflict`; preserve guest source | Unit: `encrypted-guest-adoption-concurrency.test.ts` (6 races); `local-guest-adoption-concurrency.test.ts` (plaintext TOCTOU fails on `fbdf621`); matrix + consent + onboarding suites still green |
+| **2+** | **Outstanding** | Parallel workstreams (relay completeness / hosted V1→V2 migration lifecycle) and any further Dec 17 review items — not claimed here | — |
