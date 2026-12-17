@@ -154,6 +154,13 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 8. App-written durable local chat in real IndexedDB across reload + runtime secret teardown + account-scope isolation (keyless; no Clerk multi-account UI) — PASS  
 9. Create-only collision UI (**Open existing note** / **Choose another name**) + raw IDB non-overwrite — PASS  
 
+## Final correctness pass — Task 3 (hosted V1→V2 production lifecycle)
+
+| Status | Detail |
+|--------|--------|
+| **Implemented (merged to `dev` via #106)** — not independently verified | Wire `upgradeV1EnvelopesToV2` into the authenticated unlocked vault lifecycle: `runUpgradeV1EnvelopesToV2AtRest` + `resumeV1V2MigrationIfNeeded` / `V1V2MigrationLifecycleHost` auto-detect leftover V1 heads+revisions (local + hosted CAS), resume after unlock/reload, CAS guards against clobbering newer revisions, account/lock/epoch/rotation skips, client-side crypto only, recoverable runtime progress/error (never marks `complete` while V1 or integrity errors remain; schema flip deferred when hosted policy unconfirmed). Settings shows status + manual resume. Lifecycle acceptance: `v1-v2-migration-lifecycle.test.ts` (interrupt → destroy session → unlock → auto-resume → readable V2 bindings). |
+| **Outstanding** | Independent verification of the production hosted V1→V2 lifecycle; browser E2E against live hosted Postgres ciphertext; no claim of independently verified production cutover. Task 1 (guest adoption) is merged to `dev` via #105 and is **not independently verified**. Task 2 (relay completeness) is implemented in #107 and is **not independently verified**. |
+
 ## Outstanding / remaining limitations (honest)
 
 - **No `main` merge** and **no production deployment** from this hardening pass
@@ -165,14 +172,15 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 - Keyless hardening step 8 does **not** exercise a Clerk account A→B switch UI (that UI is absent without Clerk); it proves app-written IndexedDB durability + scope isolation across reload/lock instead. Multi-account switch durability remains covered by unit tests in `durable-chat-account-lifecycle.test.ts`
 - Hardening step 8 does not Send a chat turn (vault locked after offline cold-start refuses plaintext chat writes; no LLM stub); it proves the app-created `chat_threads` row via AgentDock “New conversation”
 - **NIP-01 completeness (outstanding constraint, not a missing feature):** timestamp+`limit` pagination cannot cryptographically prove relay exhaustion under silent REQ caps; see [`nip01-timestamp-pagination-completeness.md`](./nip01-timestamp-pagination-completeness.md). NIP-11 `max_limit` remains an advertisement, not a guarantee.
+- **Task 1:** implemented and merged to `dev` (#105) — **not independently verified**
+- **Task 2:** implemented in #107 — **not independently verified**
+- **Task 3:** implemented and merged to `dev` (#106) — **not independently verified**
 
-## Final correctness pass — Task 2 (this PR, targeting `dev` only)
+## Final correctness pass — Task 2 (PR #107, targeting `dev` only)
 
 | Task | Status | What | Notes |
 |------|--------|------|-------|
-| **P1 prevent false relay completeness** | **Implemented** (agent suite + regressions; **not** independently verified) | Never certify `verified_complete` when same-timestamp silent caps of 1 / below-pageSize / pageSize(=200) remain unproven; empty-below-boundary must not prove exhaustion; soft `unverified_ambiguous` keeps watermarks frozen, data usable, reconciliation eligible; sync status surfaces ambiguity | Primary: `relay-revision-query.ts`; docs: `nip01-timestamp-pagination-completeness.md`; regressions: `relay-silent-cap-ambiguity.test.ts`, `relay-revision-query-hard-cap.e2e.test.ts`, `RelaySyncStatusPanel.test.tsx` |
-
-Guest-adoption concurrency (Task 1) is **implemented and merged to `dev`** (PR #105) and is **not** independently verified. Hosted V1→V2 migration lifecycle remains outstanding and out of scope for this PR.
+| **P1 prevent false relay completeness** | **Implemented in #107** (**not** independently verified) | Never certify `verified_complete` when same-timestamp silent caps of 1 / below-pageSize / pageSize(=200) remain unproven; empty-below-boundary must not prove exhaustion; soft `unverified_ambiguous` keeps watermarks frozen, data usable, reconciliation eligible; sync status surfaces ambiguity | Primary: `relay-revision-query.ts`; docs: `nip01-timestamp-pagination-completeness.md`; regressions: `relay-silent-cap-ambiguity.test.ts`, `relay-revision-query-hard-cap.e2e.test.ts`, `RelaySyncStatusPanel.test.tsx` |
 
 ## Bugs fixed in Wave 3 verification cleanup
 
@@ -214,6 +222,6 @@ Guest-adoption concurrency (Task 1) is **implemented and merged to `dev`** (PR #
 
 | Task | Status | What | Verification |
 |------|--------|------|--------------|
-| **1** | **Implemented (merged to `dev`)** — not independently verified | P0 concurrency-safe guest adoption: atomic `writeCreateOnly` imports for **all four** encryption combinations including plaintext→plaintext (`adoptLocalGuestVaultOnSignIn`); encrypted-path identity/revision/raw-content tracking + CAS rollback; incremental seal rollback records; retain wrap + enable encryption when surviving ciphertext depends on the installed key; surface `rollback_conflict`; preserve guest source | Unit: `encrypted-guest-adoption-concurrency.test.ts` (6 races); `local-guest-adoption-concurrency.test.ts` (plaintext TOCTOU fails on `fbdf621`); matrix + consent + onboarding suites still green |
-| **2** | **Implemented** (this PR; **not** independently verified) | P1 prevent false relay completeness under silent REQ caps | See Task 2 section above |
-| **3+** | **Outstanding** | Hosted V1→V2 migration lifecycle and any further Dec 17 review items — not claimed here | — |
+| **1** | **Implemented (merged to `dev` via [#105](https://github.com/rsinghal757/agentmem/pull/105))** — not independently verified | P0 concurrency-safe guest adoption: atomic `writeCreateOnly` imports for **all four** encryption combinations including plaintext→plaintext (`adoptLocalGuestVaultOnSignIn`); encrypted-path identity/revision/raw-content tracking + CAS rollback; incremental seal rollback records; retain wrap + enable encryption when surviving ciphertext depends on the installed key; surface `rollback_conflict`; preserve guest source | Unit: `encrypted-guest-adoption-concurrency.test.ts` (6 races); `local-guest-adoption-concurrency.test.ts` (plaintext TOCTOU fails on `fbdf621`); matrix + consent + onboarding suites still green |
+| **2** | **Implemented in #107** — not independently verified | P1 prevent false relay completeness under silent REQ caps | See Task 2 section above |
+| **3** | **Implemented (merged to `dev` via #106)** — not independently verified | Hosted V1→V2 production lifecycle | See Task 3 section above |

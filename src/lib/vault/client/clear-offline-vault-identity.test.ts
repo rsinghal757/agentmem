@@ -29,16 +29,25 @@ function memoryStorage() {
 
 describe("offline vault identity lifecycle", () => {
   const originalWindow = (globalThis as { window?: unknown }).window;
+  const originalLocalStorage = globalThis.localStorage;
   let storage: IndexedDbVaultStorage;
   let ls: ReturnType<typeof memoryStorage>;
 
   beforeEach(async () => {
+    // clearAccountScope migrates via account-scope storage; offline-vault-user
+    // reads the test override or window.localStorage. Install one full driver
+    // so suite order cannot leave a partial stub without removeItem.
     ls = memoryStorage();
     setAccountScopeStorageForTests(ls);
     setOfflineVaultUserStorageForTests(ls);
-    (globalThis as { window?: unknown }).window = {
-      localStorage: ls,
-    };
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      writable: true,
+      value: ls,
+    });
+    (globalThis as { window?: unknown }).window = { localStorage: ls };
+    await resetAccountScopeForTests();
+
     storage = new IndexedDbVaultStorage(indexedDB, `offline-vault-${randomUUID()}`);
     await storage.clear();
     setClientVaultStorage(storage);
@@ -48,10 +57,15 @@ describe("offline vault identity lifecycle", () => {
 
   afterEach(async () => {
     setClientVaultStorage(null);
-    (globalThis as { window?: unknown }).window = originalWindow;
     await resetAccountScopeForTests();
     setAccountScopeStorageForTests(null);
     setOfflineVaultUserStorageForTests(null);
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      writable: true,
+      value: originalLocalStorage,
+    });
+    (globalThis as { window?: unknown }).window = originalWindow;
   });
 
   function applyAuthState(explicitSignOutIntent: boolean) {

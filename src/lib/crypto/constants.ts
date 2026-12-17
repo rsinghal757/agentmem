@@ -21,6 +21,8 @@ export const VAULT_KEY_BYTES = 32;
 
 export const WRAPPED_VAULT_KEY_STORAGE_KEY = "0xmem.vault.wrapped-key";
 export const VAULT_ENCRYPTION_ENABLED_KEY = "0xmem.vault.encryption-enabled";
+/** Account-scoped marker: note envelope cipher schema finished V1→V2 upgrade. */
+export const VAULT_NOTE_CIPHER_SCHEMA_KEY = "0xmem.vault.note-cipher-schema";
 
 let pbkdf2IterationsOverrideForTests: number | null = null;
 

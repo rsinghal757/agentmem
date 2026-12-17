@@ -1,5 +1,6 @@
 import {
   VAULT_ENCRYPTION_ENABLED_KEY,
+  VAULT_NOTE_CIPHER_SCHEMA_KEY,
   WRAPPED_VAULT_KEY_STORAGE_KEY,
 } from "./constants";
 import {
@@ -70,6 +71,23 @@ export function exportWrappedVaultKeyJson(driver: VaultKeyStorageDriver): string
   const record = readWrappedVaultKey(driver);
   if (!record) return null;
   return JSON.stringify(record, null, 2);
+}
+
+/** Note envelope cipher schema marker (1 = legacy/mixed, 2 = all envelopes upgraded). */
+export function readNoteCipherSchemaVersion(driver: VaultKeyStorageDriver): 1 | 2 {
+  return driver.getItem(VAULT_NOTE_CIPHER_SCHEMA_KEY) === "2" ? 2 : 1;
+}
+
+/** Idempotent flip after every note head + revision envelope is v2. */
+export function writeNoteCipherSchemaVersion(
+  driver: VaultKeyStorageDriver,
+  version: 1 | 2,
+): void {
+  if (version === 2) {
+    driver.setItem(VAULT_NOTE_CIPHER_SCHEMA_KEY, "2");
+    return;
+  }
+  driver.removeItem(VAULT_NOTE_CIPHER_SCHEMA_KEY);
 }
 
 /**

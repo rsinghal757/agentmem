@@ -1087,7 +1087,8 @@ export async function upgradeV1EnvelopesToV2(
       progress.dataComplete = after.total === 0;
       report();
 
-      if (progress.dataComplete) {
+      // Never mark complete while V1 remains or this pass recorded integrity errors.
+      if (progress.dataComplete && progress.errors === 0) {
         if (beforeSchemaFlipHookForTests) {
           await beforeSchemaFlipHookForTests();
         }
