@@ -208,6 +208,10 @@ const prodEnv: Record<string, string | undefined> = {
   CLERK_SECRET_KEY: "",
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
   RAILWAY_ENVIRONMENT: "",
+  RAILWAY_ENVIRONMENT_NAME: "",
+  RAILWAY_ENVIRONMENT_ID: "",
+  RAILWAY_PROJECT_ID: "",
+  RAILWAY_DEPLOYMENT_ID: "",
   RAILWAY_PUBLIC_DOMAIN: "",
   VERCEL_ENV: "",
   // Hardening-only: enables inert window.__agentmemE2E interrupt/seed hooks for

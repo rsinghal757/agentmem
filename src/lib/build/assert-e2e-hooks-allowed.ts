@@ -5,10 +5,13 @@
  * Opt-in never overrides a deployment context.
  */
 
+import {
+  hasRailwayDeployMarker,
+  type EnvLike,
+} from "../host/railway-deploy-markers";
+
 export const NEXT_PUBLIC_E2E_PREFIX = "NEXT_PUBLIC_E2E_";
 export const AGENTMEM_ALLOW_E2E_HOOKS = "AGENTMEM_ALLOW_E2E_HOOKS";
-
-type EnvLike = Record<string, string | undefined>;
 
 /** Non-empty NEXT_PUBLIC_E2E_* keys present in env (sorted). */
 export function listSetNextPublicE2eEnvKeys(env: EnvLike = process.env): string[] {
@@ -23,8 +26,7 @@ export function listSetNextPublicE2eEnvKeys(env: EnvLike = process.env): string[
  * Matches markers this repo already uses (Railway / Vercel), including preview.
  */
 export function isDeploymentBuildContext(env: EnvLike = process.env): boolean {
-  if (env.RAILWAY_ENVIRONMENT?.trim()) return true;
-  if (env.RAILWAY_PUBLIC_DOMAIN?.trim()) return true;
+  if (hasRailwayDeployMarker(env)) return true;
   const vercelEnv = env.VERCEL_ENV?.trim();
   if (vercelEnv === "production" || vercelEnv === "preview") return true;
   return false;
@@ -50,7 +52,9 @@ export function assertE2eHooksAllowedForBuild(env: EnvLike = process.env): void 
   if (isDeploymentBuildContext(env)) {
     throw new Error(
       `Refusing to build with ${listed} set in a deployment context ` +
-        `(RAILWAY_ENVIRONMENT / RAILWAY_PUBLIC_DOMAIN / VERCEL_ENV=production|preview). ` +
+        `(RAILWAY_ENVIRONMENT / RAILWAY_ENVIRONMENT_NAME / RAILWAY_ENVIRONMENT_ID / ` +
+        `RAILWAY_PROJECT_ID / RAILWAY_DEPLOYMENT_ID / RAILWAY_PUBLIC_DOMAIN / ` +
+        `VERCEL_ENV=production|preview). ` +
         `NEXT_PUBLIC_E2E_* hooks must never ship in deployed builds ` +
         `(AGENTMEM_ALLOW_E2E_HOOKS cannot override deploy).`,
     );
