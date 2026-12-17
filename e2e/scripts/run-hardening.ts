@@ -213,6 +213,8 @@ const prodEnv: Record<string, string | undefined> = {
   // Hardening-only: enables inert window.__agentmemE2E interrupt/seed hooks for
   // the hosted V1→V2 resume browser case. Must stay unset in real deployments.
   NEXT_PUBLIC_E2E_HARDENING_V1V2: "1",
+  // CI/test-only opt-in for next.config NEXT_PUBLIC_E2E_* build guard.
+  AGENTMEM_ALLOW_E2E_HOOKS: "1",
 };
 
 async function main() {
