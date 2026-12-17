@@ -496,6 +496,47 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
     });
   }
 
+  /**
+   * Adoption rollback helper: when the live note is still exactly what a
+   * create-only import wrote, remove head + all revision history (no tombstone).
+   */
+  async expungeUnchangedNote(
+    userId: string,
+    filePath: string,
+    expected: {
+      noteId: string;
+      revisionId: string;
+      rawContent: string;
+    },
+  ): Promise<"expunged" | "conflict"> {
+    return this.withMutationLock(async () => {
+      const normalizedPath = normalizeVaultPath(filePath);
+      const existing = this.getStoredAtPath(userId, normalizedPath);
+      if (
+        !existing ||
+        existing.deleted ||
+        existing.noteId !== expected.noteId ||
+        existing.currentRevisionId !== expected.revisionId ||
+        existing.content !== expected.rawContent
+      ) {
+        if (!existing) {
+          const idKey = noteIdentityKey(userId, expected.noteId);
+          const leftover = this.revisionsByNote.get(idKey) ?? [];
+          if (leftover.length === 0 && !this.notesById.has(idKey)) {
+            return "expunged";
+          }
+        }
+        return "conflict";
+      }
+
+      this.notesByPath.delete(vaultStorageKey(userId, normalizedPath));
+      this.notesById.delete(noteIdentityKey(userId, expected.noteId));
+      this.revisionsByNote.delete(noteIdentityKey(userId, expected.noteId));
+      await this.searchIndex.remove(userId, normalizedPath);
+      return "expunged";
+    });
+  }
+
   async moveNoteCas(
     userId: string,
     fromPath: string,

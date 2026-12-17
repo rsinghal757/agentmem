@@ -853,6 +853,67 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
     return "deleted";
   }
 
+  /**
+   * Adoption rollback helper: when the live note is still exactly what a
+   * create-only import wrote, remove head + all revision history in one txn
+   * (no tombstone / delete revision left behind).
+   */
+  async expungeUnchangedNote(
+    userId: string,
+    filePath: string,
+    expected: {
+      noteId: string;
+      revisionId: string;
+      rawContent: string;
+    },
+  ): Promise<"expunged" | "conflict"> {
+    const normalizedPath = normalizeVaultPath(filePath);
+    const db = await this.openDatabase();
+    const tx = db.transaction([...VAULT_CORE_MUTATION_STORES], "readwrite");
+    const notes = tx.objectStore(VAULT_IDB_STORE);
+    const noteHeads = tx.objectStore(VAULT_IDB_NOTE_HEADS_STORE);
+    const revisions = tx.objectStore(VAULT_IDB_REVISIONS_STORE);
+
+    const existing = await this.getRecordFromStore(notes, userId, normalizedPath);
+    if (
+      !existing ||
+      existing.deleted ||
+      existing.noteId !== expected.noteId ||
+      existing.currentRevisionId !== expected.revisionId ||
+      existing.content !== expected.rawContent
+    ) {
+      // Idempotent success when the create-only note is already fully gone.
+      if (!existing) {
+        const leftover = await idbRequest<VaultRevisionRecord[]>(
+          revisions.index("by_user_note").getAll([userId, expected.noteId]),
+        );
+        const headRow = await getNoteHeadRowFromStore(
+          noteHeads,
+          userId,
+          expected.noteId,
+        );
+        if (leftover.length === 0 && !headRow) {
+          await idbTransactionDone(tx);
+          return "expunged";
+        }
+      }
+      await idbTransactionDone(tx);
+      return "conflict";
+    }
+
+    notes.delete(vaultStorageKey(userId, normalizedPath));
+    noteHeads.delete(noteHeadRecordKey(userId, expected.noteId));
+    const history = await idbRequest<VaultRevisionRecord[]>(
+      revisions.index("by_user_note").getAll([userId, expected.noteId]),
+    );
+    for (const row of history) {
+      revisions.delete(row.key);
+    }
+    await idbTransactionDone(tx);
+    await this.searchIndex.remove(userId, normalizedPath);
+    return "expunged";
+  }
+
   async moveNoteCas(
     userId: string,
     fromPath: string,

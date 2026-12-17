@@ -11,8 +11,10 @@
  *
  * Before finalizing, verifies raw IndexedDB (ciphertext envelope + dest AAD).
  * Imports use atomic create-only writes. Rollback is identity/revision/content CAS —
- * never deletes or overwrites notes another writer has since modified. On failure:
- * restore destination notes / key / encryption-on flag only when safe; leave guest intact.
+ * never deletes or overwrites notes another writer has since modified. Unchanged
+ * create-only imports are expunged (head + revision history removed) so ciphertext
+ * tombstones cannot falsely retain the destination wrap. On failure: restore
+ * destination notes / key / encryption-on flag only when safe; leave guest intact.
  */
 
 import {
@@ -134,6 +136,19 @@ type RevisionPatchStorage = VaultStorage & {
     path: string,
     expectedRevisionId: string | null,
   ) => Promise<"deleted" | "conflict">;
+  /**
+   * Prefer for adoption rollback of create-only imports: removes head + history
+   * when the note is still exactly what adoption wrote (no tombstone ciphertext).
+   */
+  expungeUnchangedNote?: (
+    userId: string,
+    path: string,
+    expected: {
+      noteId: string;
+      revisionId: string;
+      rawContent: string;
+    },
+  ) => Promise<"expunged" | "conflict">;
   compareAndSetNoteContent?: (
     userId: string,
     path: string,
@@ -643,7 +658,21 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
     for (const imported of importedNotes) {
       try {
         let outcome: "deleted" | "conflict" = "conflict";
-        if (typeof underlying.deleteWithExpectedRevision === "function") {
+        if (typeof underlying.expungeUnchangedNote === "function") {
+          // Prefer hard removal of create-only import rows so rollback does not
+          // leave deleted markers + encrypted create/delete history that would
+          // falsely retain the destination wrap (P1-1).
+          const expunged = await underlying.expungeUnchangedNote(
+            input.clerkUserId,
+            imported.path,
+            {
+              noteId: imported.noteId,
+              revisionId: imported.revisionId,
+              rawContent: imported.rawContent,
+            },
+          );
+          outcome = expunged === "expunged" ? "deleted" : "conflict";
+        } else if (typeof underlying.deleteWithExpectedRevision === "function") {
           outcome = await underlying.deleteWithExpectedRevision(
             input.clerkUserId,
             imported.path,

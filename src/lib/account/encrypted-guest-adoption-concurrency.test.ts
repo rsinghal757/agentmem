@@ -701,4 +701,249 @@ describe("P0 encrypted guest adoption concurrency", () => {
     );
     expect(await gStorage.read(guestId, "from-guest.md")).toBe(SECRET);
   });
+
+  test("7. P1-1: encrypted→plaintext rollback after 2nd import fail does not keep guest key", async () => {
+    const guestId = "local-guest:p1-1-pt-dest";
+    const clerkId = "user_clerk_p1_1_pt_dest";
+    const guestPass = "guest-p1-1-pt-pass";
+    // Lexicographic: first import succeeds, second fails.
+    const KEEP = "a-keep.md";
+    const FAIL = "z-fail.md";
+    const BODY_A = "guest-p1-1-keep-body-plaintext-dest";
+    const BODY_B = "guest-p1-1-fail-body-plaintext-dest";
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const guestDriver = getAccountScopedStorageDriver(guestId)!;
+    const guestSession = new VaultKeySession(guestDriver);
+    resetVaultKeySessionForTests(guestSession);
+    await guestSession.enableEncryption({
+      passphrase: guestPass,
+      acknowledgedLockout: true,
+    });
+    const guestStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(guestSession),
+    );
+    await guestStorage.prepareEncryptionAtRest(guestId);
+    await guestStorage.write(guestId, KEEP, BODY_A);
+    await guestStorage.write(guestId, FAIL, BODY_B);
+    guestSession.lock();
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
+    expect(readWrappedVaultKey(clerkDriver)).toBeNull();
+    expect(readVaultEncryptionEnabled(clerkDriver)).toBe(false);
+
+    let importedKeep = false;
+    const failingStorage = new Proxy(inner, {
+      get(target, prop, receiver) {
+        if (prop === "writeCreateOnly") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === FAIL) {
+              expect(importedKeep).toBe(true);
+              throw new Error("forced_second_import_fail_p1_1_pt");
+            }
+            const outcome = await target.writeCreateOnly(userId, path, content);
+            if (outcome === "created" && userId === clerkId && path === KEEP) {
+              importedKeep = true;
+            }
+            return outcome;
+          };
+        }
+        if (prop === "write") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === FAIL) {
+              expect(importedKeep).toBe(true);
+              throw new Error("forced_second_import_fail_p1_1_pt");
+            }
+            await target.write(userId, path, content);
+            if (userId === clerkId && path === KEEP) {
+              importedKeep = true;
+            }
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function"
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+
+    let caught: unknown;
+    try {
+      await adoptEncryptedLocalGuestVaultOnSignIn({
+        guestUserId: guestId,
+        clerkUserId: clerkId,
+        consent: "adopt_encrypted",
+        guestPassphrase: guestPass,
+        storage: failingStorage as unknown as typeof inner,
+        baseStorage: ls,
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(EncryptedGuestAdoptionError);
+    const err = caught as EncryptedGuestAdoptionError;
+    expect(err.code).not.toBe("rollback_conflict");
+
+    expect(readWrappedVaultKey(clerkDriver)).toBeNull();
+    expect(readVaultEncryptionEnabled(clerkDriver)).toBe(false);
+    expect(await inner.read(clerkId, KEEP)).toBeNull();
+    expect(await inner.read(clerkId, FAIL)).toBeNull();
+
+    const destRevisions = await inner.listAllRevisionsForUser(clerkId);
+    for (const row of destRevisions) {
+      expect(isEncryptedNoteEnvelope(row.markdown)).toBe(false);
+    }
+    const destHeads = await inner.listNoteHeads(clerkId);
+    expect(destHeads).toEqual([]);
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const gDriver = getAccountScopedStorageDriver(guestId)!;
+    const gSession = new VaultKeySession(gDriver);
+    resetVaultKeySessionForTests(gSession);
+    await gSession.unlock(guestPass);
+    const gStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(gSession),
+    );
+    expect(await gStorage.read(guestId, KEEP)).toBe(BODY_A);
+    expect(await gStorage.read(guestId, FAIL)).toBe(BODY_B);
+  });
+
+  test("8. P1-1: encrypted→encrypted rollback after 2nd import fail restores pre-adoption state", async () => {
+    const guestId = "local-guest:p1-1-enc-dest";
+    const clerkId = "user_clerk_p1_1_enc_dest";
+    const guestPass = "guest-p1-1-enc-pass";
+    const destPass = "dest-p1-1-enc-pass";
+    const KEEP = "a-keep.md";
+    const FAIL = "z-fail.md";
+    const BODY_A = "guest-p1-1-keep-body-enc-dest";
+    const BODY_B = "guest-p1-1-fail-body-enc-dest";
+    const PREEXIST = "preexist-dest-only.md";
+    const PREEXIST_BODY = "destination-preexist-plaintext-body";
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
+    const clerkSession = new VaultKeySession(clerkDriver);
+    resetVaultKeySessionForTests(clerkSession);
+    await clerkSession.enableEncryption({
+      passphrase: destPass,
+      acknowledgedLockout: true,
+    });
+    const clerkStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(clerkSession),
+    );
+    await clerkStorage.prepareEncryptionAtRest(clerkId);
+    await clerkStorage.write(clerkId, PREEXIST, PREEXIST_BODY);
+    const priorWrap = readWrappedVaultKey(clerkDriver);
+    expect(priorWrap).not.toBeNull();
+    expect(readVaultEncryptionEnabled(clerkDriver)).toBe(true);
+    clerkSession.lock();
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const guestDriver = getAccountScopedStorageDriver(guestId)!;
+    const guestSession = new VaultKeySession(guestDriver);
+    resetVaultKeySessionForTests(guestSession);
+    await guestSession.enableEncryption({
+      passphrase: guestPass,
+      acknowledgedLockout: true,
+    });
+    const guestStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(guestSession),
+    );
+    await guestStorage.prepareEncryptionAtRest(guestId);
+    await guestStorage.write(guestId, KEEP, BODY_A);
+    await guestStorage.write(guestId, FAIL, BODY_B);
+    guestSession.lock();
+
+    let importedKeep = false;
+    const failingStorage = new Proxy(inner, {
+      get(target, prop, receiver) {
+        if (prop === "writeCreateOnly") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === FAIL) {
+              expect(importedKeep).toBe(true);
+              throw new Error("forced_second_import_fail_p1_1_enc");
+            }
+            const outcome = await target.writeCreateOnly(userId, path, content);
+            if (outcome === "created" && userId === clerkId && path === KEEP) {
+              importedKeep = true;
+            }
+            return outcome;
+          };
+        }
+        if (prop === "write") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === FAIL) {
+              expect(importedKeep).toBe(true);
+              throw new Error("forced_second_import_fail_p1_1_enc");
+            }
+            await target.write(userId, path, content);
+            if (userId === clerkId && path === KEEP) {
+              importedKeep = true;
+            }
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function"
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+
+    let caught: unknown;
+    try {
+      await adoptEncryptedLocalGuestVaultOnSignIn({
+        guestUserId: guestId,
+        clerkUserId: clerkId,
+        consent: "adopt_encrypted",
+        guestPassphrase: guestPass,
+        destinationPassphrase: destPass,
+        storage: failingStorage as unknown as typeof inner,
+        baseStorage: ls,
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(EncryptedGuestAdoptionError);
+    const err = caught as EncryptedGuestAdoptionError;
+    expect(err.code).not.toBe("rollback_conflict");
+
+    expect(readWrappedVaultKey(clerkDriver)).toEqual(priorWrap);
+    expect(readVaultEncryptionEnabled(clerkDriver)).toBe(true);
+    expect(await inner.read(clerkId, KEEP)).toBeNull();
+    expect(await inner.read(clerkId, FAIL)).toBeNull();
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const unlocked = new VaultKeySession(getAccountScopedStorageDriver(clerkId)!);
+    resetVaultKeySessionForTests(unlocked);
+    await unlocked.unlock(destPass);
+    const storage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(unlocked),
+    );
+    expect(await storage.read(clerkId, PREEXIST)).toBe(PREEXIST_BODY);
+    expect(await storage.read(clerkId, KEEP)).toBeNull();
+
+    const destRevisions = await inner.listAllRevisionsForUser(clerkId);
+    const importedPaths = new Set([KEEP, FAIL]);
+    for (const row of destRevisions) {
+      expect(importedPaths.has(row.path)).toBe(false);
+    }
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const gDriver = getAccountScopedStorageDriver(guestId)!;
+    const gSession = new VaultKeySession(gDriver);
+    resetVaultKeySessionForTests(gSession);
+    await gSession.unlock(guestPass);
+    const gStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(gSession),
+    );
+    expect(await gStorage.read(guestId, KEEP)).toBe(BODY_A);
+    expect(await gStorage.read(guestId, FAIL)).toBe(BODY_B);
+  });
 });
