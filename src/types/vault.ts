@@ -230,4 +230,20 @@ export interface RevisionCapableVaultStorage extends VaultStorage {
     path: string,
     expectedRevisionId: string | null,
   ): Promise<"deleted" | "conflict">;
+  /**
+   * Atomic remove of an unchanged create-only note: when the live head still
+   * matches noteId + revisionId + raw content, delete the path head, note-head
+   * row, and every revision row for that noteId in one transaction. Used by
+   * adoption rollback so ciphertext history is not left behind a tombstone.
+   * Returns "conflict" when another writer changed or deleted the note.
+   */
+  expungeUnchangedNote?(
+    userId: string,
+    path: string,
+    expected: {
+      noteId: string;
+      revisionId: string;
+      rawContent: string;
+    },
+  ): Promise<"expunged" | "conflict">;
 }
