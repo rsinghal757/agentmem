@@ -30,32 +30,41 @@ describe("sync coordinator relay publisher cache", () => {
       parentRevisionIds: [],
     });
 
+    const previousLocalStorage = globalThis.localStorage;
     const driver = new Map<string, string>();
     driver.set("0xmem.offline.vaultId", "vault-test-id");
     const ls = {
       getItem: (key: string) => driver.get(key) ?? null,
       setItem: (key: string, value: string) => void driver.set(key, value),
+      removeItem: (key: string) => void driver.delete(key),
     };
     Object.defineProperty(globalThis, "localStorage", { value: ls, configurable: true });
 
-    await onRevisionCommittedForSync({
-      userId,
-      revision,
-      signer,
-      settings: { version: 1, syncEnabled: true, relayUrls: ["ws://one"] },
-      outbox,
-      storage,
-      factory: indexedDB,
-    });
-    await onRevisionCommittedForSync({
-      userId,
-      revision: { ...revision, revisionId: randomUUID() },
-      signer,
-      settings: { version: 1, syncEnabled: true, relayUrls: ["ws://two"] },
-      outbox,
-      storage,
-      factory: indexedDB,
-    });
-    expect(true).toBe(true);
+    try {
+      await onRevisionCommittedForSync({
+        userId,
+        revision,
+        signer,
+        settings: { version: 1, syncEnabled: true, relayUrls: ["ws://one"] },
+        outbox,
+        storage,
+        factory: indexedDB,
+      });
+      await onRevisionCommittedForSync({
+        userId,
+        revision: { ...revision, revisionId: randomUUID() },
+        signer,
+        settings: { version: 1, syncEnabled: true, relayUrls: ["ws://two"] },
+        outbox,
+        storage,
+        factory: indexedDB,
+      });
+      expect(true).toBe(true);
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        value: previousLocalStorage,
+        configurable: true,
+      });
+    }
   });
 });

@@ -1,8 +1,12 @@
 # Active Context: Obsidian Memory Agent
 
+## Final correctness Task 3 — hosted V1→V2 production lifecycle (2026-12-16)
+
+- Branch `cursor/hosted-v1-v2-migration-lifecycle-870a` targeting `dev` (PR #106): wire resumable `upgradeV1EnvelopesToV2` into ordinary unlock lifecycle (`runUpgradeV1EnvelopesToV2AtRest`, `resumeV1V2MigrationIfNeeded`, `V1V2MigrationLifecycleHost` on WorkspaceShell + OfflineWorkspaceShell). Auto-detect leftover V1 heads+revisions (local + hosted CAS); idempotent across unlock/reload; skip on lock/pending rotation/account mismatch; never mark complete while V1 or integrity errors remain; schema marker `0xmem.vault.note-cipher-schema` flips only after data plane done and hosted policy confirmed. Recoverable runtime snapshot + Settings status/resume. Lifecycle acceptance: `v1-v2-migration-lifecycle.test.ts` (interrupt → destroy session → unlock → auto-resume). **Implemented (this PR) — not independently verified**; no main merge / deploy.
+
 ## Final correctness pass Task 1 — concurrency-safe guest adoption (2026-12-16)
 
-- Branch `cursor/concurrency-safe-guest-adoption-3ba7` targeting `dev` @ `66157e5` (PR #105): P0 concurrency-safe guest adoption across all 4 encryption combinations. Plaintext→plaintext `adoptLocalGuestVaultOnSignIn` requires `writeCreateOnly` (fail closed). Encrypted path: create-only imports; record identity only while plaintext still matches; incremental seal CAS rollback records; retain wrap + enable encryption when ciphertext survives. Regressions: `encrypted-guest-adoption-concurrency.test.ts` + `local-guest-adoption-concurrency.test.ts` (plaintext TOCTOU fails on `fbdf621`). Stay out of relay-revision-query and hosted V1→V2 migration. Do not mark independently verified.
+- **Implemented (merged to `dev` via [#105](https://github.com/rsinghal757/agentmem/pull/105) @ `dfac00d`) — not independently verified.** P0 concurrency-safe guest adoption across all 4 encryption combinations. Plaintext→plaintext `adoptLocalGuestVaultOnSignIn` requires `writeCreateOnly` (fail closed). Encrypted path: create-only imports; record identity only while plaintext still matches; incremental seal CAS rollback records; retain wrap + enable encryption when ciphertext survives. Regressions: `encrypted-guest-adoption-concurrency.test.ts` + `local-guest-adoption-concurrency.test.ts` (plaintext TOCTOU fails on `fbdf621`).
 
 ## Verification follow-up (A1/R1/A2/C1/P3) (2026-12-12)
 

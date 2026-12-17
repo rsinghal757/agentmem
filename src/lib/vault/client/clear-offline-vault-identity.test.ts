@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "crypto";
 import { indexedDB } from "fake-indexeddb";
+import {
+  resetAccountScopeForTests,
+  setAccountScopeStorageForTests,
+} from "@/lib/account/account-scope";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import {
   clearOfflineVaultIdentityOnSignOut,
@@ -15,17 +19,27 @@ import {
 
 describe("offline vault identity lifecycle", () => {
   const originalWindow = (globalThis as { window?: unknown }).window;
+  const originalLocalStorage = globalThis.localStorage;
   let storage: IndexedDbVaultStorage;
 
   beforeEach(async () => {
+    // clearAccountScope migrates via globalThis.localStorage; offline-vault-user
+    // reads window.localStorage. Install one full StorageDriver on both so suite
+    // order cannot leave a partial stub (getItem/setItem without removeItem).
     const store = new Map<string, string>();
-    (globalThis as { window?: unknown }).window = {
-      localStorage: {
-        getItem: (k: string) => store.get(k) ?? null,
-        setItem: (k: string, v: string) => void store.set(k, v),
-        removeItem: (k: string) => void store.delete(k),
-      },
+    const ls = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
     };
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: ls,
+    });
+    (globalThis as { window?: unknown }).window = { localStorage: ls };
+    setAccountScopeStorageForTests(null);
+    await resetAccountScopeForTests();
+
     storage = new IndexedDbVaultStorage(indexedDB, `offline-vault-${randomUUID()}`);
     await storage.clear();
     setClientVaultStorage(storage);
@@ -33,8 +47,14 @@ describe("offline vault identity lifecycle", () => {
     await storage.write("user_a", "local-only.md", "precious");
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     setClientVaultStorage(null);
+    setAccountScopeStorageForTests(null);
+    await resetAccountScopeForTests();
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: originalLocalStorage,
+    });
     (globalThis as { window?: unknown }).window = originalWindow;
   });
 
