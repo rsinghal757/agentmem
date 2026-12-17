@@ -158,8 +158,8 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 
 | Status | Detail |
 |--------|--------|
-| **Implemented (this PR)** | Wire `upgradeV1EnvelopesToV2` into the authenticated unlocked vault lifecycle: `runUpgradeV1EnvelopesToV2AtRest` + `resumeV1V2MigrationIfNeeded` / `V1V2MigrationLifecycleHost` auto-detect leftover V1 heads+revisions (local + hosted CAS), resume after unlock/reload, CAS guards against clobbering newer revisions, account/lock/epoch/rotation skips, client-side crypto only, recoverable runtime progress/error (never marks `complete` while V1 or integrity errors remain; schema flip deferred when hosted policy unconfirmed). Settings shows status + manual resume. Lifecycle acceptance: `v1-v2-migration-lifecycle.test.ts` (interrupt → destroy session → unlock → auto-resume → readable V2 bindings). |
-| **Outstanding** | Independent review / merge verification of this PR; browser E2E against live hosted Postgres ciphertext; no claim of independently verified production cutover. Parallel sibling tasks (guest adoption concurrency, relay completeness) are out of scope here. |
+| **Implemented (this PR)** — not independently verified | Wire `upgradeV1EnvelopesToV2` into the authenticated unlocked vault lifecycle: `runUpgradeV1EnvelopesToV2AtRest` + `resumeV1V2MigrationIfNeeded` / `V1V2MigrationLifecycleHost` auto-detect leftover V1 heads+revisions (local + hosted CAS), resume after unlock/reload, CAS guards against clobbering newer revisions, account/lock/epoch/rotation skips, client-side crypto only, recoverable runtime progress/error (never marks `complete` while V1 or integrity errors remain; schema flip deferred when hosted policy unconfirmed). Settings shows status + manual resume. Lifecycle acceptance: `v1-v2-migration-lifecycle.test.ts` (interrupt → destroy session → unlock → auto-resume → readable V2 bindings). |
+| **Outstanding** | Independent review / merge verification of this PR; browser E2E against live hosted Postgres ciphertext; no claim of independently verified production cutover. Task 1 (guest adoption) is merged to `dev` via #105 but also **not independently verified**. Relay completeness remains a parallel sibling. |
 
 ## Outstanding / remaining limitations (honest)
 
@@ -171,6 +171,7 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 - Hardening BYOK “Validate key” may fail against the real provider without live credentials; the gate asserts **no app HTTP 500s** and a handled UI validation **result** (not the button label)
 - Keyless hardening step 8 does **not** exercise a Clerk account A→B switch UI (that UI is absent without Clerk); it proves app-written IndexedDB durability + scope isolation across reload/lock instead. Multi-account switch durability remains covered by unit tests in `durable-chat-account-lifecycle.test.ts`
 - Hardening step 8 does not Send a chat turn (vault locked after offline cold-start refuses plaintext chat writes; no LLM stub); it proves the app-created `chat_threads` row via AgentDock “New conversation”
+- **Task 1:** implemented and merged to `dev` (#105) — **not independently verified**
 - **Task 3 outstanding:** independent verification of production hosted V1→V2 lifecycle (this PR implements + unit lifecycle acceptance only; not independently verified)
 
 ## Bugs fixed in Wave 3 verification cleanup
@@ -208,3 +209,11 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 4. Consent gate clear commits clerk remembered id before clear so subscribers do not re-bind the stale guest  
 5. Dual CAS missing-note path aborts the transaction (revision write rolled back)  
 6. Hardening E2E step 4/8 + roadmap honesty (including `local-guest:` trust boundary)
+
+## Final correctness pass (Dec 17 review) — Task 1
+
+| Task | Status | What | Verification |
+|------|--------|------|--------------|
+| **1** | **Implemented (merged to `dev` via [#105](https://github.com/rsinghal757/agentmem/pull/105))** — not independently verified | P0 concurrency-safe guest adoption: atomic `writeCreateOnly` imports for **all four** encryption combinations including plaintext→plaintext (`adoptLocalGuestVaultOnSignIn`); encrypted-path identity/revision/raw-content tracking + CAS rollback; incremental seal rollback records; retain wrap + enable encryption when surviving ciphertext depends on the installed key; surface `rollback_conflict`; preserve guest source | Unit: `encrypted-guest-adoption-concurrency.test.ts` (6 races); `local-guest-adoption-concurrency.test.ts` (plaintext TOCTOU fails on `fbdf621`); matrix + consent + onboarding suites still green |
+| **3** | See Task 3 section above | Hosted V1→V2 production lifecycle (this PR #106) — implemented, not independently verified | — |
+| **2+** | **Outstanding** | Relay completeness and any further Dec 17 review items — not claimed here | — |
