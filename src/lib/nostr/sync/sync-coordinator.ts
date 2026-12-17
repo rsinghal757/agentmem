@@ -29,9 +29,13 @@ import { decryptRevisionEvent } from "./inbox-ingest";
 import { readRevisionVaultTag } from "@/lib/nostr/relay/event-validator";
 import { ingestRevisionBatch } from "./inbox-batch";
 import { scheduleOutboxRetryAfterBackoff } from "./outbox-retry-scheduler";
-import { computeNextBackoffMs } from "./outbox-types";
 import { getSyncCursorStorage, resetSyncCursorStorageForTests } from "./sync-cursor-storage";
 import { resetRelaySyncRuntimeForTests } from "./sync-runtime-state";
+import { withOutboxFlushLock } from "./outbox-flush-lock";
+import {
+  earliestOutboxRetryAt,
+  refreshRelaySyncOutboxRuntime,
+} from "./outbox-runtime";
 
 type VaultIdDriver = {
   getItem: (key: string) => string | null;
@@ -175,6 +179,22 @@ export async function ensureSyncOutboxAncestors(input: {
   });
 }
 
+async function scheduleRetryForRemainingOutbox(input: {
+  userId: string;
+  storage: RevisionCapableVaultStorage;
+  outbox: SyncOutboxStorage;
+}): Promise<void> {
+  const now = Date.now();
+  const earliest = await earliestOutboxRetryAt(input.userId, input.outbox, now);
+  if (earliest == null) return;
+  const delayMs = Math.max(1_000, earliest - now);
+  scheduleOutboxRetryAfterBackoff({
+    userId: input.userId,
+    storage: input.storage,
+    delayMs,
+  });
+}
+
 export async function onRevisionCommittedForSync(input: {
   userId: string;
   revision: NoteRevision;
@@ -195,46 +215,51 @@ export async function onRevisionCommittedForSync(input: {
   });
   if (!vaultId) return;
 
-  if (input.storage) {
-    await enqueueMissingAncestorsForNote({
-      userId: input.userId,
-      noteId: input.revision.noteId,
-      storage: input.storage,
+  await withOutboxFlushLock(async () => {
+    await outbox.recoverAbandonedPublishingRows(input.userId);
+
+    if (input.storage) {
+      await enqueueMissingAncestorsForNote({
+        userId: input.userId,
+        noteId: input.revision.noteId,
+        storage: input.storage,
+        outbox,
+        vaultId,
+        relayUrls: input.settings.relayUrls,
+      });
+    }
+
+    await enqueueRevisionOutbox({
       outbox,
+      userId: input.userId,
       vaultId,
+      revisionId: input.revision.revisionId,
       relayUrls: input.settings.relayUrls,
     });
-  }
 
-  await enqueueRevisionOutbox({
-    outbox,
-    userId: input.userId,
-    vaultId,
-    revisionId: input.revision.revisionId,
-    relayUrls: input.settings.relayUrls,
-  });
+    const pubkey = await input.signer!.getPublicKey();
+    const publisher = await resolveRelayPublisher(input.settings.relayUrls, input.signer!);
 
-  const pubkey = await input.signer.getPublicKey();
-  const publisher = await resolveRelayPublisher(input.settings.relayUrls, input.signer);
-
-  const result = await flushOutboxEntry({
-    outbox,
-    publisher,
-    signer: input.signer,
-    authorPubkeyHex: pubkey,
-    settings: input.settings,
-    userId: input.userId,
-    revision: input.revision,
-    vaultId,
-  });
-
-  if (result.outcome === "failed" && input.storage && input.signer) {
-    scheduleOutboxRetryAfterBackoff({
+    await flushOutboxEntry({
+      outbox,
+      publisher,
+      signer: input.signer!,
+      authorPubkeyHex: pubkey,
+      settings: input.settings,
       userId: input.userId,
-      storage: input.storage,
-      delayMs: computeNextBackoffMs(1),
+      revision: input.revision,
+      vaultId,
     });
-  }
+
+    const pending = await refreshRelaySyncOutboxRuntime(input.userId, outbox);
+    if (pending > 0 && input.storage) {
+      await scheduleRetryForRemainingOutbox({
+        userId: input.userId,
+        storage: input.storage,
+        outbox,
+      });
+    }
+  });
 }
 
 export async function flushRelayOutboxNow(input: {
@@ -252,33 +277,37 @@ export async function flushRelayOutboxNow(input: {
     signer: input.signer,
   });
   if (!vaultId) return;
-  await ensureSyncOutboxAncestors({
-    userId: input.userId,
-    storage: input.storage,
-    settings: input.settings,
-    outbox,
-    signer: input.signer,
-  });
-  const pubkey = await input.signer.getPublicKey();
-  const publisher = await resolveRelayPublisher(input.settings.relayUrls, input.signer);
-  const results = await flushDueOutbox({
-    outbox,
-    publisher,
-    signer: input.signer,
-    authorPubkeyHex: pubkey,
-    settings: input.settings,
-    userId: input.userId,
-    vaultId,
-    loadRevision: (revisionId) => input.storage.getRevision(input.userId, revisionId),
-  });
-  const failed = results.find((entry) => entry.outcome === "failed");
-  if (failed && failed.outcome === "failed") {
-    scheduleOutboxRetryAfterBackoff({
+
+  await withOutboxFlushLock(async () => {
+    await outbox.recoverAbandonedPublishingRows(input.userId);
+    await ensureSyncOutboxAncestors({
       userId: input.userId,
       storage: input.storage,
-      delayMs: computeNextBackoffMs(1),
+      settings: input.settings,
+      outbox,
+      signer: input.signer,
     });
-  }
+    const pubkey = await input.signer.getPublicKey();
+    const publisher = await resolveRelayPublisher(input.settings.relayUrls, input.signer);
+    await flushDueOutbox({
+      outbox,
+      publisher,
+      signer: input.signer,
+      authorPubkeyHex: pubkey,
+      settings: input.settings,
+      userId: input.userId,
+      vaultId,
+      loadRevision: (revisionId) => input.storage.getRevision(input.userId, revisionId),
+    });
+    const pending = await refreshRelaySyncOutboxRuntime(input.userId, outbox);
+    if (pending > 0) {
+      await scheduleRetryForRemainingOutbox({
+        userId: input.userId,
+        storage: input.storage,
+        outbox,
+      });
+    }
+  });
 }
 
 export async function pullRevisionsFromRelays(input: {

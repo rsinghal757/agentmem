@@ -30,6 +30,7 @@ import {
   markRelaySyncOffline,
   patchRelaySyncRuntime,
 } from "./sync-runtime-state";
+import { countPendingOutboxEntriesForStorage } from "./outbox-runtime";
 import {
   isUnverifiedAmbiguousPull,
   isVerifiedCompletePull,
@@ -328,9 +329,13 @@ export async function countPendingOutboxEntries(
   userId: string,
   outbox?: SyncOutboxStorage,
 ): Promise<number> {
-  const rows = await (outbox ?? getSyncOutboxStorage()).listAllEntriesForUser(userId);
-  return rows.filter((row) => row.status !== "published").length;
+  return countPendingOutboxEntriesForStorage(
+    userId,
+    outbox ?? getSyncOutboxStorage(),
+  );
 }
+
+export { refreshRelaySyncOutboxRuntime } from "./outbox-runtime";
 
 export async function withRelaySyncCycleLock<T>(fn: () => Promise<T>): Promise<T> {
   if (typeof navigator !== "undefined" && navigator.locks?.request) {
