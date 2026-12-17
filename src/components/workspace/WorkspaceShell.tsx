@@ -14,6 +14,7 @@ import {
 import { VaultModeProvider } from "@/components/workspace/VaultModeProvider";
 import { RelaySyncLifecycleHost } from "@/components/workspace/RelaySyncLifecycleHost";
 import { V1V2MigrationLifecycleHost } from "@/components/workspace/V1V2MigrationLifecycleHost";
+import { V1V2MigrationE2EHooksHost } from "@/components/workspace/V1V2MigrationE2EHooksHost";
 import { OnboardingHost } from "@/components/onboarding/OnboardingHost";
 import { cn } from "@/lib/utils";
 import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
@@ -57,6 +58,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     {clerkEnabled ? <ClerkSessionRemember /> : <KeylessAccountScopeHost />}
     <OnboardingHost />
     <RelaySyncLifecycleHost />
+    <V1V2MigrationE2EHooksHost />
     <V1V2MigrationLifecycleHost />
     <ServiceWorkerRegister />
     <ServiceWorkerCacheLifecycle userId={offlineUserId} />

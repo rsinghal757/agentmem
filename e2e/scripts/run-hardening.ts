@@ -210,6 +210,9 @@ const prodEnv: Record<string, string | undefined> = {
   RAILWAY_ENVIRONMENT: "",
   RAILWAY_PUBLIC_DOMAIN: "",
   VERCEL_ENV: "",
+  // Hardening-only: enables inert window.__agentmemE2E interrupt/seed hooks for
+  // the hosted V1→V2 resume browser case. Must stay unset in real deployments.
+  NEXT_PUBLIC_E2E_HARDENING_V1V2: "1",
 };
 
 async function main() {
@@ -246,7 +249,9 @@ async function main() {
     ),
   );
 
-  console.log("[hardening] running Playwright production-hardening suite…");
+  console.log(
+    "[hardening] running Playwright production-hardening + hosted V1→V2 resume suite…",
+  );
   const pw = await run(
     "bunx",
     [
@@ -254,7 +259,6 @@ async function main() {
       "test",
       "-c",
       "e2e/playwright.hardening.config.ts",
-      "e2e/acceptance/production-hardening.e2e.ts",
     ],
     {
       ...prodEnv,
