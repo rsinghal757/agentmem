@@ -3,7 +3,7 @@
 **Date:** 2026-12-17  
 **Canonical 15-step scenario:** [`00-master-plan.md`](./00-master-plan.md) §8 “End-to-end MVP scenario” / checklist in [`09-product-requirements.md`](./09-product-requirements.md)
 
-## Status (as of `dev` @ `a50cefb`)
+## Status (as of `dev` @ `4f8c4f6`)
 
 All rows below are **Implemented (merged to `dev`) — not independently verified**. Independent verification is a separate reviewer pass later. No production deploy and no `main` merge from this wave.
 
@@ -27,10 +27,16 @@ All rows below are **Implemented (merged to `dev`) — not independently verifie
 | Corrupt-V1 integrity-error guards (no schema flip on integrity failure) | **Implemented (merged to `dev`) — not independently verified** | [#111](https://github.com/rsinghal757/agentmem/pull/111) `289b5ac` | `note-migration.ts`, `upgrade-v1-envelopes-at-rest.ts`, `v1-v2-migration-lifecycle.ts` — errors, `complete:false`, no schema flip |
 | Surface encrypted guest adoption failures in consent state/UI | **Implemented (merged to `dev`) — not independently verified** | [#110](https://github.com/rsinghal757/agentmem/pull/110) `771a603` | `rollback_conflict` + conflict list; guest passphrase unlocks retained encryption; failure persists across host-sync re-entry (no silent re-prompt) |
 | Adoption rollback expunges unchanged create-only imports | **Implemented (merged to `dev`) — not independently verified** | [#109](https://github.com/rsinghal757/agentmem/pull/109) `d88497e` | Head + single adoption revision expunged so encrypted→plaintext rollback does not retain guest key; archived orphan revisions or other-writer changes still yield conflict |
-| Playwright hosted V1→V2 interrupted resume in e2e-hardening | **Implemented (merged to `dev`) — not independently verified** | [#112](https://github.com/rsinghal757/agentmem/pull/112) `aec325d` | Postgres-seeded hosted V1 heads+history; interrupt after N CAS writes; new browser context; UI unlock; Settings complete; raw DB V2 bindings readable. Production wiring: hosted vault fetches attach accountless identity headers via `acceptanceFetch` (no-op without acceptance headers); lifecycle host re-reads encryption on lock-epoch |
+| Playwright hosted V1→V2 interrupted resume in e2e-hardening | **Implemented (merged to `dev`) — not independently verified** | [#112](https://github.com/rsinghal757/agentmem/pull/112) `aec325d` | Postgres-seeded hosted V1 heads+history; interrupt after N CAS writes; new browser context; UI unlock; Settings complete; raw DB V2 bindings readable. Production wiring: hosted vault fetches attach accountless identity headers via `acceptanceFetch` (see Limitations); lifecycle host re-reads encryption on lock-epoch |
 | Acceptance browser scenario: relays with `nip11MaxLimit: null` | **Implemented (merged to `dev`) — not independently verified** | [#113](https://github.com/rsinghal757/agentmem/pull/113) `a50cefb` | Asserts unverified/partial completeness UI + two-profile convergence |
+| Wave 3 docs consolidation (single Status + Limitations) | **Implemented (merged to `dev`) — not independently verified** | [#114](https://github.com/rsinghal757/agentmem/pull/114) `c49e05c` | `docs/roadmap/17-wave3-acceptance-and-roadmap.md` one Status table |
+| Deploy guard for `NEXT_PUBLIC_E2E_*` (opt-in never overrides deploy) | **Implemented (merged to `dev`) — not independently verified** | [#116](https://github.com/rsinghal757/agentmem/pull/116) `6447bd2` | `assert-e2e-hooks-allowed.ts` + `next.config.ts`; CI `AGENTMEM_ALLOW_E2E_HOOKS=1` for hardening bake |
+| Acceptance flake fixes (step-13 undo; step-8 syncNow outbox flush lock + abandoned publishing recovery) | **Implemented (merged to `dev`) — not independently verified** | [#115](https://github.com/rsinghal757/agentmem/pull/115) `e3293e6` | Undo completion signal; outbox flush lock; abandoned `publishing` recovery |
+| Outbox lock concurrency regression + abandoned-row recovery under real Web Lock | **Implemented (merged to `dev`) — not independently verified** | [#117](https://github.com/rsinghal757/agentmem/pull/117) `2ccd00f` | Outbox flush lock FIFO regression; recover abandoned rows only under a real Web Lock, else 2-minute lease |
+| Acceptance step-4 editor-state waits (mvp-15-step) | **Implemented (merged to `dev`) — not independently verified** | [#118](https://github.com/rsinghal757/agentmem/pull/118) `4f8c4f6` | Wait Edit enabled → Day 1 in editor → after Save wait view mode + persisted text; same readiness on steps 9/15 + `createNoteViaRail` |
+| Railway deploy markers shared by build guard + acceptance mode | **Implemented (merged to `dev`) — not independently verified** | this PR | `RAILWAY_ENVIRONMENT_NAME` / `RAILWAY_ENVIRONMENT_ID` / `RAILWAY_PROJECT_ID` / `RAILWAY_DEPLOYMENT_ID` (plus existing Railway markers) via `hasRailwayDeployMarker`; unit tests per var for both call sites |
 
-Squash-merged to `dev` on 2026-12-17 after `quality`, `e2e-hardening`, and `e2e-acceptance` passed (each PR): #108 → #105 → #106 → #107 → #111 → #110 → #109 → #112 → #113 (tip `a50cefb`).
+Squash-merged to `dev` on 2026-12-17 after `quality`, `e2e-hardening`, and `e2e-acceptance` passed (each PR): #108 → #105 → #106 → #107 → #111 → #110 → #109 → #112 → #113 → #114 → #116 → #115 → #117 → #118 (tip `4f8c4f6`).
 
 ### Wave 3 feature summary (non-status)
 
@@ -38,7 +44,7 @@ Squash-merged to `dev` on 2026-12-17 after `quality`, `e2e-hardening`, and `e2e-
 - Extended production-hardening Playwright suite (`bun run test:e2e:hardening`)
 - Keyless / local-guest path; acceptance mode uses dedicated `acceptance:` user ids (never Clerk `user_*`)
 - Acceptance identity + MockLanguageModelV3 inference stub (`src/lib/acceptance/`)
-- Production guards: acceptance mode hard-disabled when `RAILWAY_ENVIRONMENT` / `RAILWAY_PUBLIC_DOMAIN` / `VERCEL_ENV=production` / real `CLERK_SECRET_KEY` is present
+- Production guards: acceptance mode hard-disabled when any Railway deploy marker (`RAILWAY_ENVIRONMENT` / `RAILWAY_ENVIRONMENT_NAME` / `RAILWAY_ENVIRONMENT_ID` / `RAILWAY_PROJECT_ID` / `RAILWAY_DEPLOYMENT_ID` / `RAILWAY_PUBLIC_DOMAIN`) / `VERCEL_ENV=production` / real `CLERK_SECRET_KEY` is present
 - Sync lifecycle: manual Sync always runs a fresh force-full cycle after in-flight kicks; UI clears stale “Sync cycle completed.” (`data-testid="sync-cycle-status"`)
 - Agent edit audit awaits append on successful local mutations
 - FNV-1a content hash (browser-safe; no `Bun.hash` in client ZIP import)
@@ -61,8 +67,8 @@ Squash-merged to `dev` on 2026-12-17 after `quality`, `e2e-hardening`, and `e2e-
 - Hardening step 8 does not Send a chat turn (vault locked after offline cold-start refuses plaintext chat writes; no LLM stub); it proves the app-created `chat_threads` row via AgentDock “New conversation”
 - **NIP-01 completeness constraint (not a missing feature):** timestamp+`limit` pagination cannot cryptographically prove relay exhaustion under silent REQ caps; see [`nip01-timestamp-pagination-completeness.md`](./nip01-timestamp-pagination-completeness.md). NIP-11 `max_limit` remains an advertisement, not a guarantee. Soft `unverified_ambiguous` is the honest outcome when caps cannot be proven.
 - **#112 E2E limitations:** new browser context restores `storageState` (wrapped key persists; unlock is UI-only); test sets `agentmem:vault-persistence-mode=hosted` in localStorage because keyless UI blocks switching; interrupt uses gated hook (`NEXT_PUBLIC_E2E_HARDENING_V1V2=1`), not a mid-CAS page kill; historical revision plaintext checked via API decrypt, heads via UI
-- **#112 production behavior beyond the brief:** hosted vault fetches now go through `acceptanceFetch`, which attaches accountless identity headers only when acceptance headers are present (no-op otherwise); the V1→V2 lifecycle host also re-reads the encryption setting on lock-epoch. Separate from the gated E2E interrupt hooks.
-- **Deploy guard for `NEXT_PUBLIC_E2E_*`:** `next.config` refuses builds when any `NEXT_PUBLIC_E2E_*` is set in a deployment context (`RAILWAY_ENVIRONMENT` / `RAILWAY_PUBLIC_DOMAIN` / `VERCEL_ENV=production|preview`), and also refuses ordinary `next build` unless `AGENTMEM_ALLOW_E2E_HOOKS=1` (CI/test-only; never overrides deploy). Covers `#112`’s `NEXT_PUBLIC_E2E_HARDENING_V1V2` and any sibling prefix vars (e.g. `NEXT_PUBLIC_E2E_UNDO_DELAY_MS`)
+- **#112 production behavior beyond the brief / `acceptanceFetch`:** hosted vault fetches go through `acceptanceFetch` → `buildAcceptanceE2EHeaders`. In acceptance mode (`NEXT_PUBLIC_ACCEPTANCE_E2E=true`) it attaches `x-acceptance-user-id` when a user id is available. In ordinary production (no Clerk publishable key) it is **not** a no-op: when a `local-guest:…` id is available it attaches `x-agentmem-local-user-id`; with Clerk configured, or without a local-guest id, it attaches nothing and falls through to plain `fetch`. The V1→V2 lifecycle host also re-reads the encryption setting on lock-epoch. Separate from the gated E2E interrupt hooks.
+- **Deploy guard for `NEXT_PUBLIC_E2E_*`:** `next.config` refuses builds when any `NEXT_PUBLIC_E2E_*` is set in a deployment context (shared Railway markers including `RAILWAY_ENVIRONMENT_NAME` / `RAILWAY_ENVIRONMENT_ID` / `RAILWAY_PROJECT_ID` / `RAILWAY_DEPLOYMENT_ID`, plus `VERCEL_ENV=production|preview`), and also refuses ordinary `next build` unless `AGENTMEM_ALLOW_E2E_HOOKS=1` (CI/test-only; never overrides deploy). Covers `#112`’s `NEXT_PUBLIC_E2E_HARDENING_V1V2` and any sibling prefix vars (e.g. `NEXT_PUBLIC_E2E_UNDO_DELAY_MS`)
 
 ## Hardening Pass (Items 1–8) — reference
 
@@ -162,7 +168,7 @@ Historical local gates exercised during Wave 3 hardening (describe what was run 
 | `bun run build` | Pass | terminal output |
 | 15-step two-profile multi-relay E2E | 15 / 15 | `artifacts/mvp-15-step-acceptance.log.md` + clean process teardown |
 | Production + real SW + encrypted offline cold-start + raw IDB | 9 / 9 | `artifacts/production-hardening-acceptance.log.md` + clean process teardown |
-| GitHub Actions `quality` + `e2e-hardening` + `e2e-acceptance` | Wired; PRs #105–#113 squash-merged after these jobs passed | `.github/workflows/ci.yml` parallel jobs (no Clerk secrets) |
+| GitHub Actions `quality` + `e2e-hardening` + `e2e-acceptance` | Wired; PRs #105–#118 squash-merged after these jobs passed | `.github/workflows/ci.yml` parallel jobs (no Clerk secrets; no Railway deploy marker env vars) |
 
 ### 15-step E2E checklist
 
