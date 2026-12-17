@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "crypto";
 import { indexedDB } from "fake-indexeddb";
+import {
+  resetAccountScopeForTests,
+  setAccountScopeStorageForTests,
+} from "@/lib/account/account-scope";
 import { IndexedDbVaultStorage } from "@/lib/vault/indexeddb-storage";
 import {
   clearOfflineVaultIdentityOnSignOut,
@@ -10,21 +14,30 @@ import { setClientVaultStorage } from "./local-storage";
 import {
   readOfflineVaultUserId,
   rememberVaultUserId,
+  setOfflineVaultUserStorageForTests,
   shouldClearRememberedVaultUserOnExplicitSignOut,
 } from "./offline-vault-user";
+
+function memoryStorage() {
+  const store = new Map<string, string>();
+  return {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  };
+}
 
 describe("offline vault identity lifecycle", () => {
   const originalWindow = (globalThis as { window?: unknown }).window;
   let storage: IndexedDbVaultStorage;
+  let ls: ReturnType<typeof memoryStorage>;
 
   beforeEach(async () => {
-    const store = new Map<string, string>();
+    ls = memoryStorage();
+    setAccountScopeStorageForTests(ls);
+    setOfflineVaultUserStorageForTests(ls);
     (globalThis as { window?: unknown }).window = {
-      localStorage: {
-        getItem: (k: string) => store.get(k) ?? null,
-        setItem: (k: string, v: string) => void store.set(k, v),
-        removeItem: (k: string) => void store.delete(k),
-      },
+      localStorage: ls,
     };
     storage = new IndexedDbVaultStorage(indexedDB, `offline-vault-${randomUUID()}`);
     await storage.clear();
@@ -33,9 +46,12 @@ describe("offline vault identity lifecycle", () => {
     await storage.write("user_a", "local-only.md", "precious");
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     setClientVaultStorage(null);
     (globalThis as { window?: unknown }).window = originalWindow;
+    await resetAccountScopeForTests();
+    setAccountScopeStorageForTests(null);
+    setOfflineVaultUserStorageForTests(null);
   });
 
   function applyAuthState(explicitSignOutIntent: boolean) {
