@@ -145,6 +145,69 @@ describe("AccountScopeHost adoption failure surfacing", () => {
     expect(pending?.failure).toBeDefined();
   });
 
+  test("subscriber re-entry after retained destination binding keeps rollback_conflict visible", async () => {
+    const conflicts = [
+      {
+        kind: "encryption_binding_retained" as const,
+        reason: "surviving_ciphertext_depends_on_installed_key",
+      },
+    ];
+
+    beginEncryptedGuestAdoptionPrompt({
+      guestUserId: guestId,
+      clerkUserId: clerkId,
+      needsGuestPassphrase: true,
+      needsDestinationPassphrase: false,
+    });
+    resolveEncryptedGuestAdoptionConsent({
+      decision: "adopt_encrypted",
+      passphrase,
+    });
+
+    await syncAccountScopeFromAuth({
+      isLoaded: true,
+      isSignedIn: true,
+      userId: clerkId,
+      getInnerStorage: () => inner,
+      getClientStorage: () => inner,
+      adoptEncryptedLocalGuestVaultOnSignIn: async () => {
+        throw new EncryptedGuestAdoptionError(
+          "rollback_conflict",
+          "adoption_rollback_incomplete",
+          { rollbackConflicts: conflicts },
+        );
+      },
+    });
+
+    // Simulate rollback retaining the guest-installed destination wrap/key.
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
+    const clerkSession = new VaultKeySession(clerkDriver);
+    resetVaultKeySessionForTests(clerkSession);
+    await clerkSession.enableEncryption({
+      passphrase,
+      acknowledgedLockout: true,
+    });
+    clerkSession.lock();
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    rememberVaultUserId(guestId);
+    resetVaultKeySessionForTests(null);
+
+    // Consent emit queues another AccountScopeHost pass.
+    await syncAccountScopeFromAuth({
+      isLoaded: true,
+      isSignedIn: true,
+      userId: clerkId,
+      getInnerStorage: () => inner,
+      getClientStorage: () => inner,
+    });
+
+    const pending = getPendingEncryptedGuestAdoption();
+    expect(pending?.failure?.code).toBe("rollback_conflict");
+    expect(pending?.failure?.rollbackConflicts).toEqual(conflicts);
+    expect(getActiveAccountUserId()).toBe(guestId);
+  });
+
   test("non-conflict adoption errors publish their code (not swallowed)", async () => {
     beginEncryptedGuestAdoptionPrompt({
       guestUserId: guestId,

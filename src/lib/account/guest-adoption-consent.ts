@@ -72,6 +72,27 @@ export function beginEncryptedGuestAdoptionPrompt(input: {
   if (
     pending?.guestUserId === input.guestUserId &&
     pending?.clerkUserId === input.clerkUserId &&
+    pending.failure
+  ) {
+    // Host-sync re-entry after rollback may discover a retained destination
+    // binding (needsDestinationPassphrase flips). Keep the published failure
+    // so the conflict UI is not replaced by a generic re-prompt.
+    if (
+      pending.needsGuestPassphrase !== needsGuestPassphrase ||
+      pending.needsDestinationPassphrase !== needsDestinationPassphrase
+    ) {
+      pending = {
+        ...pending,
+        needsGuestPassphrase,
+        needsDestinationPassphrase,
+      };
+      emit();
+    }
+    return;
+  }
+  if (
+    pending?.guestUserId === input.guestUserId &&
+    pending?.clerkUserId === input.clerkUserId &&
     pending.needsGuestPassphrase === needsGuestPassphrase &&
     pending.needsDestinationPassphrase === needsDestinationPassphrase &&
     pending.failure == null &&

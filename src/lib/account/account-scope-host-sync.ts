@@ -115,6 +115,8 @@ export async function syncAccountScopeFromAuth(
           adoptionNeeds.needsDestinationPassphrase
       ) {
         if (cancelled()) return null;
+        // beginEncryptedGuestAdoptionPrompt preserves an already-published
+        // failure for this guest/clerk pair even when encryption needs change.
         beginEncryptedGuestAdoptionPrompt({
           guestUserId: remembered,
           clerkUserId: userId,
