@@ -4,20 +4,24 @@ export type AcceptanceRelayPair = {
   relayA: MockNostrRelay;
   relayB: MockNostrRelay;
   urls: string[];
+  /** Relays that omit NIP-11 limitation.max_limit (browser soft-ambiguity coverage). */
+  noNip11LimitUrls: string[];
   stop: () => void;
   /** All EVENT payloads observed (for plaintext leak assertions). */
   capturedPayloads: string[];
 };
 
 /**
- * Start two concurrent in-process NIP-01 relays for multi-relay fanout /
+ * Start concurrent in-process NIP-01 relays for multi-relay fanout /
  * drop / sync acceptance coverage.
  */
 export function startAcceptanceRelays(): AcceptanceRelayPair {
   // Uncapped acceptance relays advertise NIP-11 headroom so ordinary sync can
-  // reach verified_complete; silent-cap tests inject nip11MaxLimit: null.
+  // reach verified_complete; a separate pair omits max_limit for soft-ambiguity UI.
   const relayA = new MockNostrRelay({ nip11MaxLimit: 500 });
   const relayB = new MockNostrRelay({ nip11MaxLimit: 500 });
+  const noNip11RelayA = new MockNostrRelay({ nip11MaxLimit: null });
+  const noNip11RelayB = new MockNostrRelay({ nip11MaxLimit: null });
   const capturedPayloads: string[] = [];
 
   const wrapCapture = (relay: MockNostrRelay) => {
@@ -30,18 +34,25 @@ export function startAcceptanceRelays(): AcceptanceRelayPair {
   };
   wrapCapture(relayA);
   wrapCapture(relayB);
+  wrapCapture(noNip11RelayA);
+  wrapCapture(noNip11RelayB);
 
   const urlA = relayA.start();
   const urlB = relayB.start();
+  const noNip11UrlA = noNip11RelayA.start();
+  const noNip11UrlB = noNip11RelayB.start();
 
   return {
     relayA,
     relayB,
     urls: [urlA, urlB],
+    noNip11LimitUrls: [noNip11UrlA, noNip11UrlB],
     capturedPayloads,
     stop: () => {
       relayA.stop();
       relayB.stop();
+      noNip11RelayA.stop();
+      noNip11RelayB.stop();
     },
   };
 }
