@@ -14,30 +14,38 @@ import { setClientVaultStorage } from "./local-storage";
 import {
   readOfflineVaultUserId,
   rememberVaultUserId,
+  setOfflineVaultUserStorageForTests,
   shouldClearRememberedVaultUserOnExplicitSignOut,
 } from "./offline-vault-user";
+
+function memoryStorage() {
+  const store = new Map<string, string>();
+  return {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  };
+}
 
 describe("offline vault identity lifecycle", () => {
   const originalWindow = (globalThis as { window?: unknown }).window;
   const originalLocalStorage = globalThis.localStorage;
   let storage: IndexedDbVaultStorage;
+  let ls: ReturnType<typeof memoryStorage>;
 
   beforeEach(async () => {
-    // clearAccountScope migrates via globalThis.localStorage; offline-vault-user
-    // reads window.localStorage. Install one full StorageDriver on both so suite
-    // order cannot leave a partial stub (getItem/setItem without removeItem).
-    const store = new Map<string, string>();
-    const ls = {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => void store.set(k, v),
-      removeItem: (k: string) => void store.delete(k),
-    };
+    // clearAccountScope migrates via account-scope storage; offline-vault-user
+    // reads the test override or window.localStorage. Install one full driver
+    // so suite order cannot leave a partial stub without removeItem.
+    ls = memoryStorage();
+    setAccountScopeStorageForTests(ls);
+    setOfflineVaultUserStorageForTests(ls);
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
+      writable: true,
       value: ls,
     });
     (globalThis as { window?: unknown }).window = { localStorage: ls };
-    setAccountScopeStorageForTests(null);
     await resetAccountScopeForTests();
 
     storage = new IndexedDbVaultStorage(indexedDB, `offline-vault-${randomUUID()}`);
@@ -49,10 +57,12 @@ describe("offline vault identity lifecycle", () => {
 
   afterEach(async () => {
     setClientVaultStorage(null);
-    setAccountScopeStorageForTests(null);
     await resetAccountScopeForTests();
+    setAccountScopeStorageForTests(null);
+    setOfflineVaultUserStorageForTests(null);
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
+      writable: true,
       value: originalLocalStorage,
     });
     (globalThis as { window?: unknown }).window = originalWindow;

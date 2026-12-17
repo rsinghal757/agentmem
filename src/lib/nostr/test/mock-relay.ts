@@ -108,6 +108,16 @@ export class MockNostrRelay {
           return undefined;
         }
         const accept = req.headers.get("accept") ?? "";
+        // Browser clients look up NIP-11 over HTTP; allow CORS so Completeness
+        // headroom is available during acceptance / multi-device Playwright runs.
+        const corsHeaders: Record<string, string> = {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "GET, OPTIONS",
+          "Access-Control-Allow-Headers": "Accept",
+        };
+        if (req.method === "OPTIONS") {
+          return new Response(null, { status: 204, headers: corsHeaders });
+        }
         if (accept.includes("application/nostr+json")) {
           const info: {
             name: string;
@@ -121,10 +131,16 @@ export class MockNostrRelay {
             info.limitation = { max_limit: Math.floor(relay.nip11MaxLimit) };
           }
           return Response.json(info, {
-            headers: { "Content-Type": "application/nostr+json" },
+            headers: {
+              "Content-Type": "application/nostr+json",
+              ...corsHeaders,
+            },
           });
         }
-        return new Response("mock nostr relay", { status: 200 });
+        return new Response("mock nostr relay", {
+          status: 200,
+          headers: corsHeaders,
+        });
       },
       websocket: {
         open(ws) {

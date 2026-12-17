@@ -159,6 +159,23 @@ describe("RelaySyncStatusPanel visibility", () => {
     expect(badge?.textContent).toContain("2");
   });
 
+  test("surfaces soft-ambiguous relay completeness in sync status", async () => {
+    patchRelaySyncRuntime({ completenessAmbiguous: true, lastSyncedAt: null });
+    const settings: RelaySettingsV1 = {
+      version: 1,
+      syncEnabled: true,
+      relayUrls: ["ws://127.0.0.1:9"],
+    };
+    await act(async () => {
+      root.render(createElement(RelaySyncStatusPanel, { settings }));
+    });
+    const badge = dom.document.querySelector(
+      '[data-testid="relay-completeness-ambiguous"]',
+    );
+    expect(badge?.textContent).toMatch(/soft-ambiguous/i);
+    expect(panelInDom()?.textContent).toMatch(/Partial sync/i);
+  });
+
   test("standalone panel reacts to writeLocalRelaySettings in same tab", async () => {
     await act(async () => {
       root.render(createElement(RelaySyncStatusPanel));

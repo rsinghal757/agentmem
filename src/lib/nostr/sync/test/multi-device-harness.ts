@@ -125,11 +125,18 @@ export function startMultiDeviceHarness(options?: {
   requireAuth?: boolean;
   secondRelay?: boolean;
 }): MultiDeviceHarness {
-  const relay = new MockNostrRelay();
+  // Advertise NIP-11 max_limit so ordinary single-event / distinct-timestamp
+  // pulls can prove headroom (verified_complete). Silent-cap ambiguity tests
+  // that need unknown limits set nip11MaxLimit: null explicitly.
+  const relay = new MockNostrRelay({ nip11MaxLimit: 500 });
   relay.start();
-  const relayB = options?.secondRelay ? new MockNostrRelay() : undefined;
+  const relayB = options?.secondRelay
+    ? new MockNostrRelay({ nip11MaxLimit: 500 })
+    : undefined;
   relayB?.start();
-  const relayAuth = options?.requireAuth ? new MockNostrRelay({ requireAuth: true }) : undefined;
+  const relayAuth = options?.requireAuth
+    ? new MockNostrRelay({ requireAuth: true, nip11MaxLimit: 500 })
+    : undefined;
   relayAuth?.start();
 
   return {

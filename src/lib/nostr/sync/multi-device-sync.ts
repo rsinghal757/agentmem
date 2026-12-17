@@ -390,7 +390,11 @@ export async function runRelaySyncCycle(input: {
     };
   }
 
-  patchRelaySyncRuntime({ phase: "syncing", lastError: null });
+  patchRelaySyncRuntime({
+    phase: "syncing",
+    lastError: null,
+    completenessAmbiguous: false,
+  });
 
   try {
     const outbox = input.outbox ?? getSyncOutboxStorage();
@@ -478,9 +482,11 @@ export async function runRelaySyncCycle(input: {
       // Soft silent-cap ambiguity: events were applied, watermarks were NOT
       // advanced, reconciliation stays eligible. Do NOT treat as a fatal sync
       // error — ordinary uncapped same-second convergence must keep working.
+      // Surface ambiguity in sync status so UI does not claim a full sync.
       patchRelaySyncRuntime({
         phase: pendingOutboxCount > 0 ? "syncing" : "idle",
         lastError: null,
+        completenessAmbiguous: true,
         pendingOutboxCount,
         archivedBranchCount: divergence.archivedBranchCount,
         affectedNoteIds: divergence.affectedNoteIds,
@@ -493,6 +499,7 @@ export async function runRelaySyncCycle(input: {
       patchRelaySyncRuntime({
         phase: "error",
         lastError: `Incomplete relay sync: ${detail}`,
+        completenessAmbiguous: false,
         pendingOutboxCount,
         archivedBranchCount: divergence.archivedBranchCount,
         affectedNoteIds: divergence.affectedNoteIds,
@@ -502,6 +509,7 @@ export async function runRelaySyncCycle(input: {
         phase: pendingOutboxCount > 0 ? "syncing" : "idle",
         lastSyncedAt: Date.now(),
         lastError: null,
+        completenessAmbiguous: false,
         pendingOutboxCount,
         archivedBranchCount: divergence.archivedBranchCount,
         affectedNoteIds: divergence.affectedNoteIds,

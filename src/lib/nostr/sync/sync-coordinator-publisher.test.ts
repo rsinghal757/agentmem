@@ -12,8 +12,15 @@ import {
 import { createTestSyncOutboxStorage } from "./outbox-storage";
 
 describe("sync coordinator relay publisher cache", () => {
+  const previousLocalStorage = globalThis.localStorage;
+
   afterEach(() => {
     resetSyncCoordinatorForTests();
+    Object.defineProperty(globalThis, "localStorage", {
+      value: previousLocalStorage,
+      configurable: true,
+      writable: true,
+    });
   });
 
   test("recreates publisher when relay list changes", async () => {
@@ -38,7 +45,11 @@ describe("sync coordinator relay publisher cache", () => {
       setItem: (key: string, value: string) => void driver.set(key, value),
       removeItem: (key: string) => void driver.delete(key),
     };
-    Object.defineProperty(globalThis, "localStorage", { value: ls, configurable: true });
+    Object.defineProperty(globalThis, "localStorage", {
+      value: ls,
+      configurable: true,
+      writable: true,
+    });
 
     try {
       await onRevisionCommittedForSync({
@@ -64,6 +75,7 @@ describe("sync coordinator relay publisher cache", () => {
       Object.defineProperty(globalThis, "localStorage", {
         value: previousLocalStorage,
         configurable: true,
+        writable: true,
       });
     }
   });

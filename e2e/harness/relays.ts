@@ -14,8 +14,10 @@ export type AcceptanceRelayPair = {
  * drop / sync acceptance coverage.
  */
 export function startAcceptanceRelays(): AcceptanceRelayPair {
-  const relayA = new MockNostrRelay();
-  const relayB = new MockNostrRelay();
+  // Uncapped acceptance relays advertise NIP-11 headroom so ordinary sync can
+  // reach verified_complete; silent-cap tests inject nip11MaxLimit: null.
+  const relayA = new MockNostrRelay({ nip11MaxLimit: 500 });
+  const relayB = new MockNostrRelay({ nip11MaxLimit: 500 });
   const capturedPayloads: string[] = [];
 
   const wrapCapture = (relay: MockNostrRelay) => {
