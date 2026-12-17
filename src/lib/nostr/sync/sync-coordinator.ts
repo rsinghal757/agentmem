@@ -215,8 +215,12 @@ export async function onRevisionCommittedForSync(input: {
   });
   if (!vaultId) return;
 
-  await withOutboxFlushLock(async () => {
-    await outbox.recoverAbandonedPublishingRows(input.userId);
+  await withOutboxFlushLock(async ({ heldRealLock }) => {
+    // Only safe under a real Web Lock: otherwise another concurrent flush may
+    // still be publishing this row and immediate recovery would duplicate it.
+    if (heldRealLock) {
+      await outbox.recoverAbandonedPublishingRows(input.userId);
+    }
 
     if (input.storage) {
       await enqueueMissingAncestorsForNote({
@@ -278,8 +282,12 @@ export async function flushRelayOutboxNow(input: {
   });
   if (!vaultId) return;
 
-  await withOutboxFlushLock(async () => {
-    await outbox.recoverAbandonedPublishingRows(input.userId);
+  await withOutboxFlushLock(async ({ heldRealLock }) => {
+    // Only safe under a real Web Lock: otherwise another concurrent flush may
+    // still be publishing this row and immediate recovery would duplicate it.
+    if (heldRealLock) {
+      await outbox.recoverAbandonedPublishingRows(input.userId);
+    }
     await ensureSyncOutboxAncestors({
       userId: input.userId,
       storage: input.storage,

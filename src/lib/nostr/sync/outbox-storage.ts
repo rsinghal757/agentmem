@@ -147,9 +147,11 @@ export class SyncOutboxStorage {
   }
 
   /**
-   * Under the outbox flush lock, any leftover `publishing` row is abandoned —
-   * no other flush holds the critical section. Reset immediately so Sync now
-   * cannot sit behind the 2-minute lease while the UI shows outbox=1.
+   * Under a *real* outbox flush Web Lock, any leftover `publishing` row is
+   * abandoned — no other flush holds the critical section. Reset immediately
+   * so Sync now cannot sit behind the 2-minute lease while the UI shows
+   * outbox=1. Callers must skip this when `navigator.locks` is unavailable
+   * (lock is a no-op) and rely on the 2-minute lease recovery instead.
    */
   async recoverAbandonedPublishingRows(
     userId: string,
