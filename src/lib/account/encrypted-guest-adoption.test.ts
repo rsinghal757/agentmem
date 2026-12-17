@@ -246,19 +246,30 @@ describe("consent-based encrypted guest adoption", () => {
     expect(readWrappedVaultKey(clerkDriverBefore)).toBeNull();
     expect(readVaultEncryptionEnabled(clerkDriverBefore)).toBe(false);
 
-    const failingStorage = {
-      read: (userId: string, path: string) => inner.read(userId, path),
-      write: async (userId: string, path: string, content: string) => {
-        if (userId === clerkId) {
-          throw new Error("forced_destination_write_fail");
+    const failingStorage = new Proxy(inner, {
+      get(target, prop, receiver) {
+        if (prop === "writeCreateOnly") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId) {
+              throw new Error("forced_destination_write_fail");
+            }
+            return target.writeCreateOnly(userId, path, content);
+          };
         }
-        return inner.write(userId, path, content);
+        if (prop === "write") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId) {
+              throw new Error("forced_destination_write_fail");
+            }
+            return target.write(userId, path, content);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function"
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
       },
-      delete: (userId: string, path: string) => inner.delete(userId, path),
-      list: (userId: string, prefix?: string, recursive?: boolean) =>
-        inner.list(userId, prefix ?? "", recursive ?? true),
-      exists: (userId: string, path: string) => inner.exists(userId, path),
-    };
+    });
 
     await expect(
       adoptEncryptedLocalGuestVaultOnSignIn({

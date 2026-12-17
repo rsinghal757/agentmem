@@ -1,8 +1,12 @@
 # Active Context: Obsidian Memory Agent
 
+## Final correctness pass Task 1 — concurrency-safe guest adoption (2026-12-16)
+
+- Merged to `dev` at `dfac00dbfa51b9bebc1f7618194c35ac2a24feed` (PR #105): P0 concurrency-safe guest adoption across all 4 encryption combinations. Plaintext→plaintext `adoptLocalGuestVaultOnSignIn` requires `writeCreateOnly` (fail closed). Encrypted path: create-only imports; record identity only while plaintext still matches; incremental seal CAS rollback records; retain wrap + enable encryption when ciphertext survives. Regressions: `encrypted-guest-adoption-concurrency.test.ts` + `local-guest-adoption-concurrency.test.ts` (plaintext TOCTOU fails on `fbdf621`). Implemented on `dev`; not independently verified.
+
 ## Final correctness Task 2 — false relay completeness (2026-12-16)
 
-- Branch `cursor/relay-false-completeness-7c8e` targeting `dev` @ `66157e5`: P1 fix so silent REQ caps of 1, below-pageSize, and pageSize(=200) never yield `verified_complete`; empty-below-boundary is not exhaustion proof; soft `unverified_ambiguous` freezes watermarks, keeps partial data + reconciliation, surfaces `completenessAmbiguous` in sync status. Docs: `nip01-timestamp-pagination-completeness.md`. Stay out of guest-adoption + hosted V1→V2. Not independently verified.
+- Branch `cursor/relay-false-completeness-7c8e` targeting `dev`: P1 fix so silent REQ caps of 1, below-pageSize, and pageSize(=200) never yield `verified_complete`; empty-below-boundary is not exhaustion proof; soft `unverified_ambiguous` freezes watermarks, keeps partial data + reconciliation, surfaces `completenessAmbiguous` in sync status. Docs: `nip01-timestamp-pagination-completeness.md`. Stay out of guest-adoption + hosted V1→V2. Implemented; not independently verified.
 
 ## Verification follow-up (A1/R1/A2/C1/P3) (2026-12-12)
 

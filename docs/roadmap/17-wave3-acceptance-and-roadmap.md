@@ -172,7 +172,7 @@ bun run test:e2e:hardening    # 9/9 + clean teardown
 |------|--------|------|-------|
 | **P1 prevent false relay completeness** | **Implemented** (agent suite + regressions; **not** independently verified) | Never certify `verified_complete` when same-timestamp silent caps of 1 / below-pageSize / pageSize(=200) remain unproven; empty-below-boundary must not prove exhaustion; soft `unverified_ambiguous` keeps watermarks frozen, data usable, reconciliation eligible; sync status surfaces ambiguity | Primary: `relay-revision-query.ts`; docs: `nip01-timestamp-pagination-completeness.md`; regressions: `relay-silent-cap-ambiguity.test.ts`, `relay-revision-query-hard-cap.e2e.test.ts`, `RelaySyncStatusPanel.test.tsx` |
 
-Parallel final-correctness tasks (guest adoption concurrency; hosted V1→V2 migration lifecycle) are **out of scope** for this PR and remain outstanding here.
+Guest-adoption concurrency (Task 1) is **implemented and merged to `dev`** (PR #105) and is **not** independently verified. Hosted V1→V2 migration lifecycle remains outstanding and out of scope for this PR.
 
 ## Bugs fixed in Wave 3 verification cleanup
 
@@ -209,3 +209,11 @@ Parallel final-correctness tasks (guest adoption concurrency; hosted V1→V2 mig
 4. Consent gate clear commits clerk remembered id before clear so subscribers do not re-bind the stale guest  
 5. Dual CAS missing-note path aborts the transaction (revision write rolled back)  
 6. Hardening E2E step 4/8 + roadmap honesty (including `local-guest:` trust boundary)
+
+## Final correctness pass (Dec 17 review) — Task 1
+
+| Task | Status | What | Verification |
+|------|--------|------|--------------|
+| **1** | **Implemented (merged to `dev`)** — not independently verified | P0 concurrency-safe guest adoption: atomic `writeCreateOnly` imports for **all four** encryption combinations including plaintext→plaintext (`adoptLocalGuestVaultOnSignIn`); encrypted-path identity/revision/raw-content tracking + CAS rollback; incremental seal rollback records; retain wrap + enable encryption when surviving ciphertext depends on the installed key; surface `rollback_conflict`; preserve guest source | Unit: `encrypted-guest-adoption-concurrency.test.ts` (6 races); `local-guest-adoption-concurrency.test.ts` (plaintext TOCTOU fails on `fbdf621`); matrix + consent + onboarding suites still green |
+| **2** | **Implemented** (this PR; **not** independently verified) | P1 prevent false relay completeness under silent REQ caps | See Task 2 section above |
+| **3+** | **Outstanding** | Hosted V1→V2 migration lifecycle and any further Dec 17 review items — not claimed here | — |
