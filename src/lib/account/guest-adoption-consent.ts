@@ -3,13 +3,26 @@
  * when either side requires encryption unlock. Never proceeds silently.
  */
 
+import type {
+  AdoptionRollbackConflict,
+  EncryptedGuestAdoptionErrorCode,
+} from "@/lib/account/encrypted-guest-adoption";
+
 export type EncryptedGuestAdoptionDecision = "adopt_encrypted" | "skip";
+
+export type EncryptedGuestAdoptionFailure = {
+  code: EncryptedGuestAdoptionErrorCode | "adoption_failed";
+  message: string;
+  rollbackConflicts: AdoptionRollbackConflict[];
+};
 
 export type PendingEncryptedGuestAdoption = {
   guestUserId: string;
   clerkUserId: string;
   needsGuestPassphrase: boolean;
   needsDestinationPassphrase: boolean;
+  /** Set when adopt attempt failed; absent on a clean consent prompt. */
+  failure?: EncryptedGuestAdoptionFailure;
 };
 
 let pending: PendingEncryptedGuestAdoption | null = null;
@@ -59,8 +72,30 @@ export function beginEncryptedGuestAdoptionPrompt(input: {
   if (
     pending?.guestUserId === input.guestUserId &&
     pending?.clerkUserId === input.clerkUserId &&
+    pending.failure
+  ) {
+    // Host-sync re-entry after rollback may discover a retained destination
+    // binding (needsDestinationPassphrase flips). Keep the published failure
+    // so the conflict UI is not replaced by a generic re-prompt.
+    if (
+      pending.needsGuestPassphrase !== needsGuestPassphrase ||
+      pending.needsDestinationPassphrase !== needsDestinationPassphrase
+    ) {
+      pending = {
+        ...pending,
+        needsGuestPassphrase,
+        needsDestinationPassphrase,
+      };
+      emit();
+    }
+    return;
+  }
+  if (
+    pending?.guestUserId === input.guestUserId &&
+    pending?.clerkUserId === input.clerkUserId &&
     pending.needsGuestPassphrase === needsGuestPassphrase &&
     pending.needsDestinationPassphrase === needsDestinationPassphrase &&
+    pending.failure == null &&
     decision == null
   ) {
     return;
@@ -70,6 +105,36 @@ export function beginEncryptedGuestAdoptionPrompt(input: {
     clerkUserId: input.clerkUserId,
     needsGuestPassphrase,
     needsDestinationPassphrase,
+  };
+  decision = null;
+  adoptPassphrase = null;
+  adoptDestinationPassphrase = null;
+  emit();
+}
+
+/**
+ * Publish an adopt attempt failure into pending state so the UI can show the
+ * code / rollback conflicts instead of a silent generic re-prompt.
+ */
+export function reportEncryptedGuestAdoptionFailure(input: {
+  guestUserId: string;
+  clerkUserId: string;
+  needsGuestPassphrase?: boolean;
+  needsDestinationPassphrase?: boolean;
+  code: EncryptedGuestAdoptionErrorCode | "adoption_failed";
+  message: string;
+  rollbackConflicts?: AdoptionRollbackConflict[];
+}): void {
+  pending = {
+    guestUserId: input.guestUserId,
+    clerkUserId: input.clerkUserId,
+    needsGuestPassphrase: input.needsGuestPassphrase ?? true,
+    needsDestinationPassphrase: input.needsDestinationPassphrase ?? false,
+    failure: {
+      code: input.code,
+      message: input.message,
+      rollbackConflicts: input.rollbackConflicts ?? [],
+    },
   };
   decision = null;
   adoptPassphrase = null;
@@ -97,6 +162,11 @@ export function resolveEncryptedGuestAdoptionConsent(input: {
   } else {
     adoptPassphrase = null;
     adoptDestinationPassphrase = null;
+  }
+  // Clear prior failure so a retry is not stuck showing the old conflict.
+  if (pending.failure) {
+    const { failure: _failure, ...rest } = pending;
+    pending = rest;
   }
   decision = input.decision;
   emit();
