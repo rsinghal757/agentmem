@@ -33,6 +33,7 @@ import {
 } from "@/lib/crypto/vault-key-storage";
 import { setBeforePlaintextHeadSealCasHookForTests } from "@/lib/crypto/note-migration";
 import { resetEncryptedGuestAdoptionGateForTests } from "@/lib/account/guest-adoption-consent";
+import { createNoteRevision } from "@/lib/vault/note-revision-engine";
 
 function memoryStorage() {
   const map = new Map<string, string>();
@@ -945,5 +946,104 @@ describe("P0 encrypted guest adoption concurrency", () => {
     );
     expect(await gStorage.read(guestId, KEEP)).toBe(BODY_A);
     expect(await gStorage.read(guestId, FAIL)).toBe(BODY_B);
+  });
+
+  test("9. archived orphan revision on an imported note is a rollback conflict", async () => {
+    const guestId = "local-guest:p1-1-orphan";
+    const clerkId = "user_clerk_p1_1_orphan";
+    const guestPass = "guest-p1-1-orphan-pass";
+    const KEEP = "a-keep.md";
+    const FAIL = "z-fail.md";
+    const BODY_A = "guest-p1-1-keep-body-orphan";
+    const BODY_B = "guest-p1-1-fail-body-orphan";
+    const ORPHAN = "remote-orphan-archived-during-adoption";
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const guestDriver = getAccountScopedStorageDriver(guestId)!;
+    const guestSession = new VaultKeySession(guestDriver);
+    resetVaultKeySessionForTests(guestSession);
+    await guestSession.enableEncryption({
+      passphrase: guestPass,
+      acknowledgedLockout: true,
+    });
+    const guestStorage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(guestSession),
+    );
+    await guestStorage.prepareEncryptionAtRest(guestId);
+    await guestStorage.write(guestId, KEEP, BODY_A);
+    await guestStorage.write(guestId, FAIL, BODY_B);
+    guestSession.lock();
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
+
+    let importedKeep = false;
+    let importedNoteId: string | null = null;
+    const failingStorage = new Proxy(inner, {
+      get(target, prop, receiver) {
+        if (prop === "writeCreateOnly") {
+          return async (userId: string, path: string, content: string) => {
+            if (userId === clerkId && path === FAIL) {
+              expect(importedKeep).toBe(true);
+              const head = await target.getNoteHead(clerkId, KEEP);
+              expect(head).not.toBeNull();
+              importedNoteId = head!.noteId;
+              await target.storeOrphanRevision(
+                clerkId,
+                createNoteRevision({
+                  noteId: head!.noteId,
+                  path: KEEP,
+                  markdown: ORPHAN,
+                  operation: "update",
+                  parentRevisionIds: [head!.currentRevisionId!],
+                }),
+              );
+              throw new Error("forced_second_import_fail_orphan");
+            }
+            const outcome = await target.writeCreateOnly(userId, path, content);
+            if (outcome === "created" && userId === clerkId && path === KEEP) {
+              importedKeep = true;
+            }
+            return outcome;
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function"
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+
+    let caught: unknown;
+    try {
+      await adoptEncryptedLocalGuestVaultOnSignIn({
+        guestUserId: guestId,
+        clerkUserId: clerkId,
+        consent: "adopt_encrypted",
+        guestPassphrase: guestPass,
+        storage: failingStorage as unknown as typeof inner,
+        baseStorage: ls,
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(EncryptedGuestAdoptionError);
+    const err = caught as EncryptedGuestAdoptionError;
+    expect(err.code).toBe("rollback_conflict");
+    expect(
+      err.rollbackConflicts.some((c) => c.kind === "imported_note_delete"),
+    ).toBe(true);
+    expect(
+      err.rollbackConflicts.some((c) => c.kind === "encryption_binding_retained"),
+    ).toBe(true);
+
+    expect(importedNoteId).not.toBeNull();
+    expect(await inner.read(clerkId, KEEP)).not.toBeNull();
+    expect(isEncryptedNoteEnvelope((await inner.read(clerkId, KEEP))!)).toBe(true);
+    const history = await inner.listRevisions(clerkId, importedNoteId!);
+    expect(history.some((row) => row.markdown === ORPHAN)).toBe(true);
+    expect(readWrappedVaultKey(clerkDriver)).not.toBeNull();
+    expect(readVaultEncryptionEnabled(clerkDriver)).toBe(true);
   });
 });

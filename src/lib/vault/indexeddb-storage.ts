@@ -901,14 +901,24 @@ export class IndexedDbVaultStorage implements RevisionCapableVaultStorage {
       return "conflict";
     }
 
-    notes.delete(vaultStorageKey(userId, normalizedPath));
-    noteHeads.delete(noteHeadRecordKey(userId, expected.noteId));
     const history = await idbRequest<VaultRevisionRecord[]>(
       revisions.index("by_user_note").getAll([userId, expected.noteId]),
     );
-    for (const row of history) {
-      revisions.delete(row.key);
+    // Sync can archive a remote branch with storeOrphanRevision without
+    // advancing the live head. Refuse to delete that other writer's history.
+    if (
+      history.length !== 1 ||
+      history[0].revisionId !== expected.revisionId ||
+      history[0].noteId !== expected.noteId ||
+      history[0].markdown !== expected.rawContent
+    ) {
+      await idbTransactionDone(tx);
+      return "conflict";
     }
+
+    notes.delete(vaultStorageKey(userId, normalizedPath));
+    noteHeads.delete(noteHeadRecordKey(userId, expected.noteId));
+    revisions.delete(history[0].key);
     await idbTransactionDone(tx);
     await this.searchIndex.remove(userId, normalizedPath);
     return "expunged";

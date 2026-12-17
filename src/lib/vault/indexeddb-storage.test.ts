@@ -105,4 +105,52 @@ describe("IndexedDbVaultStorage metadata", () => {
     expect(rows.map((r) => r.path).sort()).toEqual(["a.md", "b.md"]);
     expect(rows.every((r) => typeof r.updatedAt === "number")).toBe(true);
   });
+
+  test("expungeUnchangedNote removes head and history when still exactly as written", async () => {
+    const userId = `idb-expunge-${randomUUID()}`;
+    await storage.writeCreateOnly(userId, "solo.md", "adoption-body");
+    const head = await storage.getNoteHead(userId, "solo.md");
+    const raw = await storage.read(userId, "solo.md");
+    expect(head).not.toBeNull();
+    expect(raw).toBe("adoption-body");
+
+    const outcome = await storage.expungeUnchangedNote(userId, "solo.md", {
+      noteId: head!.noteId,
+      revisionId: head!.currentRevisionId!,
+      rawContent: raw!,
+    });
+    expect(outcome).toBe("expunged");
+    expect(await storage.read(userId, "solo.md")).toBeNull();
+    expect(await storage.getNoteHeadById(userId, head!.noteId)).toBeNull();
+    expect(await storage.listRevisions(userId, head!.noteId)).toEqual([]);
+  });
+
+  test("expungeUnchangedNote conflicts when an archived orphan revision shares the noteId", async () => {
+    const userId = `idb-expunge-orphan-${randomUUID()}`;
+    await storage.writeCreateOnly(userId, "solo.md", "adoption-body");
+    const head = await storage.getNoteHead(userId, "solo.md");
+    const raw = await storage.read(userId, "solo.md");
+    const { createNoteRevision } = await import("./note-revision-engine");
+    const orphan = createNoteRevision({
+      noteId: head!.noteId,
+      path: "solo.md",
+      markdown: "remote-orphan-branch",
+      operation: "update",
+      parentRevisionIds: [head!.currentRevisionId!],
+    });
+    await storage.storeOrphanRevision(userId, orphan);
+
+    const outcome = await storage.expungeUnchangedNote(userId, "solo.md", {
+      noteId: head!.noteId,
+      revisionId: head!.currentRevisionId!,
+      rawContent: raw!,
+    });
+    expect(outcome).toBe("conflict");
+    expect(await storage.read(userId, "solo.md")).toBe("adoption-body");
+    const history = await storage.listRevisions(userId, head!.noteId);
+    expect(history.some((row) => row.revisionId === orphan.revisionId)).toBe(true);
+    expect(history.some((row) => row.revisionId === head!.currentRevisionId)).toBe(
+      true,
+    );
+  });
 });

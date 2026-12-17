@@ -529,9 +529,22 @@ export class InMemoryVaultStorage implements RevisionCapableVaultStorage {
         return "conflict";
       }
 
+      const idKey = noteIdentityKey(userId, expected.noteId);
+      const history = this.revisionsByNote.get(idKey) ?? [];
+      // Sync can archive a remote branch with storeOrphanRevision without
+      // advancing the live head. Refuse to delete that other writer's history.
+      if (
+        history.length !== 1 ||
+        history[0].revisionId !== expected.revisionId ||
+        history[0].noteId !== expected.noteId ||
+        history[0].markdown !== expected.rawContent
+      ) {
+        return "conflict";
+      }
+
       this.notesByPath.delete(vaultStorageKey(userId, normalizedPath));
-      this.notesById.delete(noteIdentityKey(userId, expected.noteId));
-      this.revisionsByNote.delete(noteIdentityKey(userId, expected.noteId));
+      this.notesById.delete(idKey);
+      this.revisionsByNote.delete(idKey);
       await this.searchIndex.remove(userId, normalizedPath);
       return "expunged";
     });
