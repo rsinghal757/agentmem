@@ -10,7 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        # ECR Public mirror: Docker Hub anonymous pulls were failing on runners
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: agentmem
           POSTGRES_PASSWORD: agentmem
@@ -46,7 +47,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: agentmem
           POSTGRES_PASSWORD: agentmem
@@ -81,7 +82,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: agentmem
           POSTGRES_PASSWORD: agentmem
