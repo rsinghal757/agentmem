@@ -61,6 +61,7 @@ async function createNoteViaRail(page: Page, path: string, body: string) {
   await page.waitForURL(/\/vault\//, { timeout: 15_000 });
   const edit = page.getByRole("button", { name: /^Edit$/ });
   await expect(edit).toBeVisible({ timeout: 15_000 });
+  await expect(edit).toBeEnabled();
   await edit.click();
   const editor = page.locator('[contenteditable="true"][data-placeholder="Start writing…"]');
   await expect(editor).toBeVisible({ timeout: 15_000 });
@@ -68,7 +69,7 @@ async function createNoteViaRail(page: Page, path: string, body: string) {
   await page.keyboard.press("Control+A");
   await page.keyboard.type(body, { delay: 5 });
   await page.getByRole("button", { name: /^Save$/ }).click();
-  await expect(page.getByRole("button", { name: /^Edit$/ })).toBeVisible({ timeout: 15_000 });
+  await expect(edit).toBeVisible({ timeout: 15_000 });
 }
 
 async function openSettings(page: Page) {
@@ -195,14 +196,28 @@ test("Wave 3 MVP 15-step two-profile multi-relay acceptance", async ({
       await expect(pageA.getByText(/Day 1|Offline editable/i).first()).toBeVisible({
         timeout: 15_000,
       });
+      // Wait for view-mode Edit control before entering the editor — clicking
+      // while the note shell is still mounting drops the edit session.
       const edit = pageA.getByRole("button", { name: /^Edit$/ });
-      if (await edit.isVisible().catch(() => false)) {
-        await edit.click();
-      }
-      const editor = pageA.locator('[contenteditable="true"]').first();
+      await expect(edit).toBeVisible({ timeout: 15_000 });
+      await expect(edit).toBeEnabled();
+      await edit.click();
+      // Edit mode: contenteditable mounts empty, then NoteDocument's effect fills
+      // visualHtml. Typing before "Day 1" is present races that fill and loses input.
+      const editor = pageA.locator(
+        '[contenteditable="true"][data-placeholder="Start writing…"]',
+      );
+      await expect(editor).toBeVisible({ timeout: 15_000 });
+      await expect(editor).toContainText(/Day 1/);
       await editor.click();
       await pageA.keyboard.type("\nEdited offline on Profile A.\n");
       await pageA.getByRole("button", { name: /^Save$/ }).click();
+      // Save is async (writeFile + refresh). Wait for view mode + persisted text
+      // before any navigation or further offline/online transitions.
+      await expect(edit).toBeVisible({ timeout: 15_000 });
+      await expect(pageA.getByText(/Edited offline on Profile A/i)).toBeVisible({
+        timeout: 15_000,
+      });
       await pageA.goto("/vault/journal/day-1.md");
       await expect(pageA.getByText(/Edited offline on Profile A/i)).toBeVisible();
     });
@@ -336,16 +351,20 @@ test("Wave 3 MVP 15-step two-profile multi-relay acceptance", async ({
       ) {
         await context.setOffline(false);
         await page.goto(`/vault/${path}`);
-        await expect(page.getByRole("button", { name: /^Edit$/ })).toBeVisible({
+        const editBtn = page.getByRole("button", { name: /^Edit$/ });
+        await expect(editBtn).toBeVisible({
           timeout: 20_000,
         });
+        await expect(editBtn).toBeEnabled();
         // Offline before Edit so relay pull cannot advance head mid-save.
         await context.setOffline(true);
-        await page.getByRole("button", { name: /^Edit$/ }).click();
+        await editBtn.click();
         const editor = page.locator(
           '[contenteditable="true"][data-placeholder="Start writing…"]',
         );
         await expect(editor).toBeVisible({ timeout: 20_000 });
+        // Wait for prior body (or any note text) so we don't replace an empty mount.
+        await expect(editor).not.toBeEmpty();
         await editor.click();
         await editor.evaluate((el, text) => {
           el.innerHTML = `<p>${text}</p>`;
@@ -353,7 +372,7 @@ test("Wave 3 MVP 15-step two-profile multi-relay acceptance", async ({
         }, body);
         await page.getByRole("button", { name: /^Save$/ }).click();
         await expect(page.getByText(/vault_revision_conflict/i)).toHaveCount(0);
-        await expect(page.getByRole("button", { name: /^Edit$/ })).toBeVisible({
+        await expect(editBtn).toBeVisible({
           timeout: 20_000,
         });
         await expect(page.getByText(body).first()).toBeVisible({ timeout: 10_000 });
@@ -596,18 +615,23 @@ test("Wave 3 MVP 15-step two-profile multi-relay acceptance", async ({
         await contextA!.setOffline(true);
 
         // Offline edit still works against IndexedDB without further navigations.
-        await pageA.getByRole("button", { name: /^Edit$/ }).click();
+        // Same Edit readiness wait as step 4 (this step already waited post-Save).
+        const editOffline = pageA.getByRole("button", { name: /^Edit$/ });
+        await expect(editOffline).toBeVisible({ timeout: 15_000 });
+        await expect(editOffline).toBeEnabled();
+        await editOffline.click();
         const editor = pageA.locator(
           '[contenteditable="true"][data-placeholder="Start writing…"]',
         );
         await expect(editor).toBeVisible({ timeout: 15_000 });
+        await expect(editor).toContainText(/Smoke|quantum/i);
         await editor.click();
         await editor.evaluate((el) => {
           el.innerHTML = `<p>Offline edit while AI and network are disabled.</p>`;
           el.dispatchEvent(new Event("input", { bubbles: true }));
         });
         await pageA.getByRole("button", { name: /^Save$/ }).click();
-        await expect(pageA.getByRole("button", { name: /^Edit$/ })).toBeVisible({
+        await expect(editOffline).toBeVisible({
           timeout: 20_000,
         });
         await expect(
