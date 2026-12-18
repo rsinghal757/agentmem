@@ -72,7 +72,11 @@ function installSettingsAuthTestMocks() {
     getHostedRelaySettings: (userId: string) => relays.getSettings(userId),
     upsertHostedRelaySettings: (
       userId: string,
-      settings: Parameters<MemoryNostrRelaySettingsStorage["upsert"]>[1],
+      settings: {
+        version: 1;
+        syncEnabled: boolean;
+        relayUrls: string[];
+      },
     ) => relays.upsert(userId, settings),
   }));
   // Chat route tests stub registry as `{}`; restore a minimal usable registry.
