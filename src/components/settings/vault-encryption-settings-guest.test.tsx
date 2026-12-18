@@ -121,14 +121,16 @@ let VaultEncryptionSettings: typeof import("./VaultEncryptionSettings").VaultEnc
 let getVaultKeySession: typeof import("@/lib/crypto/vault-session").getVaultKeySession;
 let setPrepareLocalVaultEncryptionAtRestForTests: typeof import("./VaultEncryptionSettings").setPrepareLocalVaultEncryptionAtRestForTests;
 let getLastVaultEncryptionEnablePromiseForTests: typeof import("./VaultEncryptionSettings").getLastVaultEncryptionEnablePromiseForTests;
+let getLastVaultUnlockPromiseForTests: typeof import("@/components/vault/VaultUnlockPanel").getLastVaultUnlockPromiseForTests;
 
 beforeAll(async () => {
   process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_item3_guest_enc";
-  const [reactDom, react, settings, session] = await Promise.all([
+  const [reactDom, react, settings, session, unlockPanel] = await Promise.all([
     import("react-dom/client"),
     import("react"),
     import("./VaultEncryptionSettings"),
     import("@/lib/crypto/vault-session"),
+    import("@/components/vault/VaultUnlockPanel"),
   ]);
   createRoot = reactDom.createRoot;
   act = react.act;
@@ -137,6 +139,8 @@ beforeAll(async () => {
     settings.setPrepareLocalVaultEncryptionAtRestForTests;
   getLastVaultEncryptionEnablePromiseForTests =
     settings.getLastVaultEncryptionEnablePromiseForTests;
+  getLastVaultUnlockPromiseForTests =
+    unlockPanel.getLastVaultUnlockPromiseForTests;
   getVaultKeySession = session.getVaultKeySession;
 });
 
@@ -332,12 +336,17 @@ describe("VaultEncryptionSettings: Clerk configured + signed out guest", () => {
     );
     expect(unlockInput).toBeTruthy();
     expect(unlockBtn).toBeTruthy();
+    // Commit passphrase before click — same-act set+click can unlock with "".
     await act(async () => {
       setNativeInputValue(unlockInput, PASSPHRASE);
-      unlockBtn.click();
     });
-    await flushEffects();
-    await flushEffects();
+    // Await the Unlock handler's promise (not a retry-until-pass poll).
+    await act(async () => {
+      unlockBtn.click();
+      const unlockPromise = getLastVaultUnlockPromiseForTests();
+      expect(unlockPromise, "unlock click must start handleUnlock").toBeTruthy();
+      await unlockPromise!;
+    });
     expect(getVaultKeySession().isUnlocked()).toBe(true);
 
     // Disable via the existing session API (no UI disable path on `dev` —
