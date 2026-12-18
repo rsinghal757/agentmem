@@ -4,6 +4,9 @@
  * before any hosted vault / settings / inference storage access.
  *
  * These assertions must FAIL on ea943ca (and on fef1dec before this fix).
+ *
+ * Mocks are re-installed each test so suite-wide mock.module pollution cannot
+ * weaken the gate or break the local-guest happy path.
  */
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { ACCOUNTLESS_USER_HEADER } from "@/lib/identity/accountless-shared";
@@ -15,83 +18,98 @@ const guestId = `${LOCAL_GUEST_USER_ID_PREFIX}chat-hosted-probe`;
 let headerStore = new Headers();
 const storageTouches: string[] = [];
 
-mock.module("next/headers", () => ({
-  headers: async () => headerStore,
-}));
+async function resolveTestUserId(): Promise<string | null> {
+  const { ensureAcceptanceE2EBootstrapped } = await import(
+    "@/lib/acceptance/bootstrap"
+  );
+  const { getIdentityProvider } = await import("@/lib/identity/identity");
+  ensureAcceptanceE2EBootstrapped();
+  return getIdentityProvider().resolveUserId();
+}
 
-mock.module("@/lib/vault/storage", () => ({
-  getVaultStorage: () => {
-    storageTouches.push("getVaultStorage");
-    throw new Error("hosted_vault_must_not_be_touched");
-  },
-  getPolicyVaultStorage: () => {
-    storageTouches.push("getPolicyVaultStorage");
-    throw new Error("hosted_vault_must_not_be_touched");
-  },
-}));
+async function resolveHostedTestUserId(): Promise<string | null> {
+  const userId = await resolveTestUserId();
+  if (!userId) return null;
+  if (userId.startsWith(LOCAL_GUEST_USER_ID_PREFIX)) return null;
+  return userId;
+}
 
-mock.module("@/lib/inference/resolve", () => ({
-  InferenceResolveError: class InferenceResolveError extends Error {
-    code = "UNAVAILABLE";
-    providerId?: string;
-    inferenceMode?: string;
-  },
-  resolveInferenceForUser: async () => {
-    storageTouches.push("resolveInferenceForUser");
-    return {
-      providerId: "test",
-      modelId: "test-model",
-      inferenceMode: "hosted" as const,
-    };
-  },
-}));
+function installChatTestMocks() {
+  mock.module("next/headers", () => ({
+    headers: async () => headerStore,
+  }));
+  mock.module("@/lib/auth", () => ({
+    requireUserId: resolveTestUserId,
+    requireHostedUserId: resolveHostedTestUserId,
+  }));
+  mock.module("@/lib/vault/storage", () => ({
+    getVaultStorage: () => {
+      storageTouches.push("getVaultStorage");
+      throw new Error("hosted_vault_must_not_be_touched");
+    },
+    getPolicyVaultStorage: () => {
+      storageTouches.push("getPolicyVaultStorage");
+      throw new Error("hosted_vault_must_not_be_touched");
+    },
+  }));
+  mock.module("@/lib/inference/resolve", () => ({
+    InferenceResolveError: class InferenceResolveError extends Error {
+      code = "UNAVAILABLE";
+      providerId?: string;
+      inferenceMode?: string;
+    },
+    resolveInferenceForUser: async () => {
+      storageTouches.push("resolveInferenceForUser");
+      return {
+        providerId: "test",
+        modelId: "test-model",
+        inferenceMode: "hosted" as const,
+      };
+    },
+  }));
+  mock.module("@/lib/inference/registry", () => ({
+    getInferenceRegistry: () => ({}),
+  }));
+  mock.module("@/lib/inference/preferences/storage", () => ({
+    getInferencePreferencesStorage: () => {
+      storageTouches.push("getInferencePreferencesStorage");
+      return {};
+    },
+  }));
+  mock.module("@/lib/agent/resolve-agent-settings", () => ({
+    resolveAgentSettingsForChat: async () => {
+      storageTouches.push("resolveAgentSettingsForChat");
+      return { policy: {}, contextDisclosure: {} };
+    },
+  }));
+  mock.module("@/lib/agent/permissions/database-storage", () => ({
+    getAgentSettingsStorage: () => {
+      storageTouches.push("getAgentSettingsStorage");
+      return {};
+    },
+    getAuthoritativeAgentSettings: async () => {
+      storageTouches.push("getAuthoritativeAgentSettings");
+      return { policy: {}, contextDisclosure: {} };
+    },
+  }));
+  mock.module("@/lib/agent/context-disclosure", () => ({
+    resolveCoreContextForAgent: () => ({ text: "" }),
+  }));
+  mock.module("@/lib/agent/agent", () => ({
+    createAgent: () => {
+      storageTouches.push("createAgent");
+      return {};
+    },
+  }));
+  mock.module("ai", () => ({
+    createAgentUIStreamResponse: async () => {
+      storageTouches.push("createAgentUIStreamResponse");
+      return new Response("ok", { status: 200 });
+    },
+  }));
+}
 
-mock.module("@/lib/inference/registry", () => ({
-  getInferenceRegistry: () => ({}),
-}));
-
-mock.module("@/lib/inference/preferences/storage", () => ({
-  getInferencePreferencesStorage: () => {
-    storageTouches.push("getInferencePreferencesStorage");
-    return {};
-  },
-}));
-
-mock.module("@/lib/agent/resolve-agent-settings", () => ({
-  resolveAgentSettingsForChat: async () => {
-    storageTouches.push("resolveAgentSettingsForChat");
-    return { policy: {}, contextDisclosure: {} };
-  },
-}));
-
-mock.module("@/lib/agent/permissions/database-storage", () => ({
-  getAgentSettingsStorage: () => {
-    storageTouches.push("getAgentSettingsStorage");
-    return {};
-  },
-  getAuthoritativeAgentSettings: async () => {
-    storageTouches.push("getAuthoritativeAgentSettings");
-    return { policy: {}, contextDisclosure: {} };
-  },
-}));
-
-mock.module("@/lib/agent/context-disclosure", () => ({
-  resolveCoreContextForAgent: () => ({ text: "" }),
-}));
-
-mock.module("@/lib/agent/agent", () => ({
-  createAgent: () => {
-    storageTouches.push("createAgent");
-    return {};
-  },
-}));
-
-mock.module("ai", () => ({
-  createAgentUIStreamResponse: async () => {
-    storageTouches.push("createAgentUIStreamResponse");
-    return new Response("ok", { status: 200 });
-  },
-}));
+installChatTestMocks();
 
 const { POST } = await import("./route");
 
@@ -141,9 +159,7 @@ describe("POST /api/chat: guest hosted vaultMode rejected", () => {
     headerStore = new Headers();
     headerStore.set(ACCOUNTLESS_USER_HEADER, guestId);
     storageTouches.length = 0;
-    mock.module("next/headers", () => ({
-      headers: async () => headerStore,
-    }));
+    installChatTestMocks();
   });
 
   afterEach(() => {
@@ -171,7 +187,6 @@ describe("POST /api/chat: guest hosted vaultMode rejected", () => {
     expect([401, 403]).toContain(response.status);
     const body = (await response.json()) as { error?: string };
     expect(body.error).toBeTruthy();
-    // No inference/settings/agent/vault side effects for a rejected guest hosted call.
     expect(storageTouches).toEqual([]);
   });
 

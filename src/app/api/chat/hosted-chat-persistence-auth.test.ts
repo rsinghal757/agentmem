@@ -4,6 +4,9 @@
  * call these routes.
  *
  * These assertions must FAIL on ea943ca (and on fef1dec before this fix).
+ *
+ * Auth is re-mocked each test so suite-wide `mock.module("@/lib/auth")` from
+ * other route tests cannot weaken the hosted gate.
  */
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { ACCOUNTLESS_USER_HEADER } from "@/lib/identity/accountless-shared";
@@ -16,8 +19,39 @@ const guestId = `${LOCAL_GUEST_USER_ID_PREFIX}chat-persist-probe`;
 let headerStore = new Headers();
 const chatStorageTouches: string[] = [];
 
+async function resolveTestUserId(): Promise<string | null> {
+  const { ensureAcceptanceE2EBootstrapped } = await import(
+    "@/lib/acceptance/bootstrap"
+  );
+  const { getIdentityProvider } = await import("@/lib/identity/identity");
+  ensureAcceptanceE2EBootstrapped();
+  return getIdentityProvider().resolveUserId();
+}
+
+async function resolveHostedTestUserId(): Promise<string | null> {
+  const userId = await resolveTestUserId();
+  if (!userId) return null;
+  if (userId.startsWith(LOCAL_GUEST_USER_ID_PREFIX)) return null;
+  return userId;
+}
+
+function installAuthAndHeaderMocks() {
+  mock.module("next/headers", () => ({
+    headers: async () => headerStore,
+  }));
+  mock.module("@/lib/auth", () => ({
+    requireUserId: resolveTestUserId,
+    requireHostedUserId: resolveHostedTestUserId,
+  }));
+}
+
 mock.module("next/headers", () => ({
   headers: async () => headerStore,
+}));
+
+mock.module("@/lib/auth", () => ({
+  requireUserId: resolveTestUserId,
+  requireHostedUserId: resolveHostedTestUserId,
 }));
 
 mock.module("@/lib/chat/storage", () => ({
@@ -68,9 +102,7 @@ describe("hosted chat persistence auth: reject guest-ID-only", () => {
     delete process.env.ACCEPTANCE_E2E;
     headerStore = new Headers();
     chatStorageTouches.length = 0;
-    mock.module("next/headers", () => ({
-      headers: async () => headerStore,
-    }));
+    installAuthAndHeaderMocks();
   });
 
   afterEach(() => {
