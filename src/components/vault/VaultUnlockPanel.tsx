@@ -14,6 +14,14 @@ export type VaultUnlockPanelProps = {
   className?: string;
 };
 
+/** In-flight unlock work — set synchronously on Unlock click so tests can await it. */
+let lastUnlockPromise: Promise<void> | null = null;
+
+/** Test seam: await the Unlock handler instead of polling session/UI state. */
+export function getLastVaultUnlockPromiseForTests(): Promise<void> | null {
+  return lastUnlockPromise;
+}
+
 /**
  * Passphrase unlock for the in-memory vault key session (Web Crypto unwrap only; no network).
  */
@@ -28,17 +36,22 @@ export function VaultUnlockPanel({
   const [error, setError] = useState<string | null>(null);
 
   async function handleUnlock() {
-    setBusy(true);
-    setError(null);
-    try {
-      await session.unlock(passphrase);
-      setPassphrase("");
-      onUnlocked?.();
-    } catch {
-      setError("Incorrect passphrase.");
-    } finally {
-      setBusy(false);
-    }
+    const work = (async () => {
+      setBusy(true);
+      setError(null);
+      try {
+        await session.unlock(passphrase);
+        setPassphrase("");
+        onUnlocked?.();
+      } catch {
+        setError("Incorrect passphrase.");
+      } finally {
+        setBusy(false);
+      }
+    })();
+    // Assign before any await so click handlers can observe the promise sync.
+    lastUnlockPromise = work;
+    await work;
   }
 
   const title =

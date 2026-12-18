@@ -3,7 +3,7 @@
 **Date:** 2026-12-17  
 **Canonical 15-step scenario:** [`00-master-plan.md`](./00-master-plan.md) §8 “End-to-end MVP scenario” / checklist in [`09-product-requirements.md`](./09-product-requirements.md)
 
-## Status (as of `dev` @ `d6902fc`)
+## Status (as of `dev` @ `d83d088`)
 
 All rows below are **Implemented (merged to `dev`) — not independently verified**. Independent verification is a separate reviewer pass later. No production deploy and no `main` merge from this wave.
 
@@ -40,9 +40,10 @@ All rows below are **Implemented (merged to `dev`) — not independently verifie
 | Adoption rollback retain-key exits reseal remaining plaintext (or report `plaintext_reseal_failed`) | **Implemented (merged to `dev`) — not independently verified** | [#122](https://github.com/rsinghal757/agentmem/pull/122) `fbd0fe7` | Partial seal + concurrent ciphertext on sibling note; full head/revision scan on both retain-key exits; Test 10 asserts no plaintext-restore fallthrough; `encrypted-guest-adoption-concurrency.test.ts` |
 | Gate settings + Nostr identity for guests (client-only settings) | **Implemented (merged to `dev`) — not independently verified** | [#123](https://github.com/rsinghal757/agentmem/pull/123) `d6902fc` | `requireHostedUserId` on `/api/settings/inference`, `/api/settings/agent-permissions`, every `/api/identity/nostr/*`; guests persist prefs/consents/permissions/relays on-device; guest Nostr↔Clerk linking disabled in UI |
 | **Item 1** — Zero plaintext before successful encrypted adoption (incl. retry after `plaintext_reseal_failed`) | **Implemented (merged to `dev`) — not independently verified** | [#124](https://github.com/rsinghal757/agentmem/pull/124) | Success-path scan of all heads + `listAllRevisionsForUser`; CAS-reseal residual plaintext under dest key; refuse success if any remain. Tests 15–18 in `encrypted-guest-adoption-concurrency.test.ts` (failing-before on `d6902fc`: (b)/(c); (a)+final-sweep already green) |
-| Item 2 — BYOK guest adoption (rewrap under destination identity) | **Implemented (merged to `dev`) — not independently verified** | this PR | Guest BYOK unwrap + rewrap under Clerk AAD during adoption; rollback clears half-rewrapped destination slot; `byok-guest-adoption.test.ts` |
+| Item 2 — BYOK guest adoption (rewrap under destination identity) | **Implemented (merged to `dev`) — not independently verified** | [#125](https://github.com/rsinghal757/agentmem/pull/125) `d83d088` | Guest BYOK unwrap + rewrap under Clerk AAD during adoption; rollback clears half-rewrapped destination slot; `byok-guest-adoption.test.ts` |
+| Item 3 — Signed-out guest encryption settings + sign-in gates for hosted AI | **Implemented (merged to `dev`) — not independently verified** | this PR | Clerk+signed-out resolves `local-guest:` for encryption settings; zero hosted-policy calls; enable/disable/unlock local; sign-in gate for hosted vault / hosted inference without BYOK / hosted import (and 401 chat fallback) |
 
-Squash-merged to `dev` on 2026-12-17/18 after `quality`, `e2e-hardening`, and `e2e-acceptance` passed (each PR): #108 → #105 → #106 → #107 → #111 → #110 → #109 → #112 → #113 → #114 → #116 → #115 → #117 → #118 → #119 `ea943ca` → #120 `d485031` → #121 `cee5ae0` → #122 `fbd0fe7` → #123 `d6902fc`.
+Squash-merged to `dev` on 2026-12-17/18 after `quality`, `e2e-hardening`, and `e2e-acceptance` passed (each PR): #108 → #105 → #106 → #107 → #111 → #110 → #109 → #112 → #113 → #114 → #116 → #115 → #117 → #118 → #119 `ea943ca` → #120 `d485031` → #121 `cee5ae0` → #122 `fbd0fe7` → #123 `d6902fc` → #124 `bcea84f` → #125 `d83d088`.
 
 ### Wave 3 feature summary (non-status)
 

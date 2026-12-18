@@ -2,6 +2,11 @@ import {
   inferenceGateFromStatusPayload,
   type InferenceGatePayload,
 } from "./chat-consent";
+import {
+  shouldGateHostedInferenceForSignIn,
+  shouldMapStatus401ToSignInGate,
+  signInRequiredInferenceGate,
+} from "./sign-in-required-gate";
 import type { InferenceCredentialMode } from "@/types/inference-credentials";
 
 export const INFERENCE_CONSENT_CHANGED_EVENT =
@@ -95,6 +100,10 @@ export type FetchInferenceConsentOptions = {
   byokConfigured?: boolean;
   providerId?: string;
   modelId?: string;
+  /** Active account id (local-guest or Clerk). Used for sign-in gating. */
+  userId?: string | null;
+  /** Strict Clerk signed-in flag when available. */
+  isSignedIn?: boolean;
 };
 
 export async function fetchInferenceConsentState(
@@ -103,6 +112,21 @@ export async function fetchInferenceConsentState(
   options?: FetchInferenceConsentOptions,
 ): Promise<InferenceConsentState> {
   try {
+    if (
+      shouldGateHostedInferenceForSignIn({
+        userId: options?.userId,
+        isSignedIn: options?.isSignedIn,
+        inferenceMode: options?.inferenceMode ?? "hosted",
+        byokConfigured: options?.byokConfigured,
+      })
+    ) {
+      return {
+        status: "blocked",
+        inferenceMode: "hosted",
+        gate: signInRequiredInferenceGate("hosted_inference"),
+      };
+    }
+
     const params = new URLSearchParams({ vaultMode });
     if (options?.inferenceMode) {
       params.set("inferenceMode", options.inferenceMode);
@@ -118,6 +142,23 @@ export async function fetchInferenceConsentState(
     }
     const response = await fetchImpl(`/api/inference/status?${params}`);
     if (!response.ok) {
+      // Clerk-configured signed-out sessions get a clear sign-in gate instead of
+      // a raw 401. Keyless local-guest 401s stay unavailable (auth is different).
+      if (
+        response.status === 401 &&
+        shouldMapStatus401ToSignInGate({
+          userId: options?.userId,
+          isSignedIn: options?.isSignedIn,
+        })
+      ) {
+        return {
+          status: "blocked",
+          inferenceMode: options?.inferenceMode === "byok" ? "byok" : "hosted",
+          gate: signInRequiredInferenceGate(
+            options?.inferenceMode === "byok" ? "hosted_chat" : "hosted_inference",
+          ),
+        };
+      }
       return createUnavailableInferenceConsentState();
     }
     const data = (await response.json()) as {
