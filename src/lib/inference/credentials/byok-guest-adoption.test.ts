@@ -362,4 +362,121 @@ describe("BYOK guest → signed-in adoption (option A rewrap)", () => {
       }),
     ).toBe(API_KEY);
   });
+
+  test("encrypted adoption with unreadable guest BYOK does not configure destination", async () => {
+    setPbkdf2IterationsOverrideForTests(1_000);
+    const guestId = "local-guest:byok-enc-corrupt";
+    const clerkId = "user_clerk_byok_enc_corrupt";
+    const passphrase = "byok-enc-corrupt-pw";
+    const inner = createTestIndexedDbVaultStorage(indexedDB);
+    await inner.clear();
+
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const guestDriver = getAccountScopedStorageDriver(guestId)!;
+    const guestSession = new VaultKeySession(guestDriver);
+    resetVaultKeySessionForTests(guestSession);
+    await guestSession.enableEncryption({
+      passphrase,
+      acknowledgedLockout: true,
+    });
+    const storage = new EncryptedVaultStorage(
+      inner,
+      buildVaultCryptoAccess(guestSession),
+    );
+    await storage.prepareEncryptionAtRest(guestId);
+    await storage.write(guestId, "keep/secret.md", "secret-body");
+
+    // Parseable record that cannot unwrap under the guest AAD — rewrap must
+    // skip, and migrateNonVaultIsolatedKeys must not byte-copy BYOK.
+    guestDriver.setItem(
+      BYOK_CREDENTIALS_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        providerKind: "openai",
+        providerId: "openai",
+        modelId: "gpt-4o-mini",
+        keyHint: "dead",
+        wrapMode: "device",
+        ivB64: "dGVzdGl2MTIzNDU2Nzg=",
+        ctB64: "Y29ycnVwdC1ieW9rLWNpcZW1lcmQ=",
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+    expect(hasByokCredentialsConfigured(guestDriver)).toBe(true);
+    expect(await readByokApiKey(guestDriver, { userId: guestId })).toBeNull();
+    guestSession.lock();
+
+    const result = await adoptEncryptedLocalGuestVaultOnSignIn({
+      guestUserId: guestId,
+      clerkUserId: clerkId,
+      consent: "adopt_encrypted",
+      guestPassphrase: passphrase,
+      storage: inner,
+      baseStorage: ls,
+    });
+    expect(result.notesImported).toBe(1);
+    expect(result.keysMigrated).not.toContain(BYOK_CREDENTIALS_STORAGE_KEY);
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
+    expect(hasByokCredentialsConfigured(clerkDriver)).toBe(false);
+    expect(
+      ls.getItem(scopedStorageKey(BYOK_CREDENTIALS_STORAGE_KEY, clerkId)),
+    ).toBeNull();
+  });
+
+  test("rollback leaves destination BYOK alone when bytes changed after rewrap", async () => {
+    const guestId = "local-guest:byok-rb-changed";
+    const clerkId = "user_clerk_byok_rb_changed";
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const guestDriver = getAccountScopedStorageDriver(guestId)!;
+    await saveByokCredentials(
+      guestDriver,
+      {
+        providerKind: "openai",
+        providerId: "openai",
+        modelId: "gpt-4o-mini",
+        apiKey: API_KEY,
+      },
+      { userId: guestId },
+    );
+
+    const rewrap = await rewrapByokCredentialsForAdoption({
+      guestUserId: guestId,
+      clerkUserId: clerkId,
+      base: ls,
+    });
+    expect(rewrap.status).toBe("rewrapped");
+    if (rewrap.status !== "rewrapped") {
+      throw new Error("expected rewrap");
+    }
+
+    const destKey = scopedStorageKey(BYOK_CREDENTIALS_STORAGE_KEY, clerkId);
+    const concurrentRaw = JSON.stringify({
+      version: 1,
+      providerKind: "openai",
+      providerId: "openai",
+      modelId: "gpt-4o-mini",
+      keyHint: "zzzz",
+      wrapMode: "device",
+      ivB64: "Y29uY3VycmVudGl2",
+      ctB64: "Y29uY3VycmVudGN0",
+      updatedAt: new Date().toISOString(),
+    });
+    ls.setItem(destKey, concurrentRaw);
+
+    const rolled = rollbackRewrappedByokCredentialsIfUnchanged({
+      clerkUserId: clerkId,
+      base: ls,
+      writtenRaw: rewrap.writtenRaw,
+    });
+    expect(rolled).toBe(false);
+    expect(ls.getItem(destKey)).toBe(concurrentRaw);
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
+    expect(hasByokCredentialsConfigured(clerkDriver)).toBe(true);
+    expect(readByokCredentialRecord(clerkDriver)?.keyHint).toBe("zzzz");
+    expect(await readByokApiKey(guestDriver, { userId: guestId })).toBe(API_KEY);
+  });
 });
