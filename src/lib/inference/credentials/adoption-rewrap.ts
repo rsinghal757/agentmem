@@ -72,7 +72,6 @@ async function prepareRewrappedByokRecord(input: {
     providerId: guestRecord.providerId,
     modelId: guestRecord.modelId,
     baseUrl: guestRecord.baseUrl,
-    apiKey,
   });
   if (!configCheck.ok) {
     return { status: "unreadable_skipped" };
