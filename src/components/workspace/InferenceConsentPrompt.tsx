@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import { SignInButton } from "@/lib/clerk/clerk-sign-in-button";
+import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
 import type { InferenceGatePayload } from "@/lib/inference/chat-consent";
 import { isSignInRequiredInferenceGate } from "@/lib/inference/sign-in-required-gate";
 
@@ -15,13 +18,28 @@ export function InferenceConsentPrompt({ gate }: { gate: InferenceGatePayload })
         {signInRequired ? "Sign in required" : "Consent required"}
       </p>
       <p className="mt-1">{gate.message}</p>
-      <Link
-        href={gate.settingsUrl}
-        className="mt-2 inline-block font-medium text-[var(--brand-deep)] underline-offset-2 hover:underline"
-        data-testid={signInRequired ? "sign-in-required-cta" : undefined}
-      >
-        {signInRequired ? "Sign in" : "Open inference settings"}
-      </Link>
+      {signInRequired ? (
+        // Gate only appears when Clerk is configured; match TopBar's SignInButton.
+        isClerkPublishableKeyConfigured() ? (
+          <SignInButton>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-2"
+              data-testid="sign-in-required-cta"
+            >
+              Sign in
+            </Button>
+          </SignInButton>
+        ) : null
+      ) : (
+        <Link
+          href={gate.settingsUrl}
+          className="mt-2 inline-block font-medium text-[var(--brand-deep)] underline-offset-2 hover:underline"
+        >
+          Open inference settings
+        </Link>
+      )}
     </div>
   );
 }
