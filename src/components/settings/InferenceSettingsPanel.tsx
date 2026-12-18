@@ -301,13 +301,12 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
     setError(null);
     setSuccess(null);
     try {
-      if (showConsentCheckbox && !consentChecked) {
-        throw new Error(
-          "You must confirm that note and chat context may be sent to this provider.",
-        );
-      }
-
       if (isAccountlessLocalGuestUserId(userId)) {
+        if (showConsentCheckbox && !consentChecked) {
+          throw new Error(
+            "You must confirm that note and chat context may be sent to this provider.",
+          );
+        }
         if (showConsentCheckbox && consentChecked) {
           recordClientProviderConsent(providerId, userId);
         }
@@ -326,6 +325,7 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
         return;
       }
 
+      // Authenticated / acceptance path unchanged: server enforces CONSENT_REQUIRED.
       const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
       const res = await acceptanceFetch(
         "/api/settings/inference",
@@ -624,10 +624,10 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
               className="mt-1"
               checked={inferenceMode === "hosted"}
               onChange={() => {
+                // UI-only until Save — avoid flipping live chat consent to hosted
+                // while the selected provider may still be a BYOK-only id.
                 setInferenceMode("hosted");
-                setClientInferenceMode("hosted", userId);
                 setSuccess(null);
-                notifyInferenceConsentChanged(userId);
               }}
             />
             <span>

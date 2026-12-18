@@ -2,12 +2,12 @@
 
 ## Gate guest settings / Nostr (2026-12-18)
 
-- In flight on `cursor/gate-guest-settings-nostr-546d` (from `dev` @ `cee5ae0`): `requireHostedUserId` on `/api/settings/inference`, `/api/settings/agent-permissions`, and every `/api/identity/nostr/*`. Guests persist inference prefs/consents, agent permissions, and relay settings on-device; client never calls those endpoints in guest mode. Guest Nostr↔Clerk linking disabled in UI (needs hosted identity). BYOK secrets stay client-only. Did not touch `encrypted-guest-adoption.ts`.
+- In flight on `cursor/gate-guest-settings-nostr-546d` (rebased onto `dev` @ `fbd0fe7` / #122): `requireHostedUserId` on `/api/settings/inference`, `/api/settings/agent-permissions`, and every `/api/identity/nostr/*`. Guests persist inference prefs/consents, agent permissions, and relay settings on-device; client never calls those endpoints in guest mode. Guest Nostr↔Clerk linking disabled in UI (needs hosted identity). BYOK secrets stay client-only. Did not touch `encrypted-guest-adoption.ts`.
 
-## Wave 3 consolidated status (2026-12-17)
+## Wave 3 consolidated status (2026-12-18)
 
 - Docs consolidation: `docs/roadmap/17-wave3-acceptance-and-roadmap.md` holds **one** Status table and **one** Limitations list. Status phrase everywhere: **Implemented (merged to `dev`) — not independently verified**. No production deploy / no `main` merge (`main` @ `5ad0f11`).
-- Squash-merged to `dev` on 2026-12-17 (after `quality` + `e2e-hardening` + `e2e-acceptance`): #108 → … → #118 `4f8c4f6` → #119 `ea943ca` (Railway deploy markers) → #120 `d485031` (adoption rollback key-retain: no plaintext at rest) → #121 `cee5ae0` (hosted vault/chat auth; guests local-first).
+- Squash-merged to `dev`: #108 → … → #120 `d485031` → #121 `cee5ae0` (hosted vault/chat auth) → #122 `fbd0fe7` (retain-key rollback reseal). Guest settings/nostr gate is this PR.
 - Earlier Wave 3 hardening also merged to `dev`: #94–#104 (acceptance E2E, cleanup, Items 1–8, focused follow-ups 1–5, raw IDB + CI browser jobs).
 - **#116 deploy guard (merged `6447bd2`):** `next.config` refuses any `NEXT_PUBLIC_E2E_*` in deploy contexts and requires `AGENTMEM_ALLOW_E2E_HOOKS=1` for non-deploy CI/test bakes.
 

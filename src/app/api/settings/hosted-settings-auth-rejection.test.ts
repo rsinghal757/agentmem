@@ -34,31 +34,76 @@ async function resolveHostedTestUserId(): Promise<string | null> {
   return userId;
 }
 
-mock.module("next/headers", () => ({
-  headers: async () => headerStore,
-}));
-
-mock.module("@/lib/auth", () => ({
-  requireUserId: resolveTestUserId,
-  requireHostedUserId: resolveHostedTestUserId,
-}));
-
-const { setInferencePreferencesStorage } = await import(
-  "@/lib/inference/preferences/storage"
-);
 const { InMemoryInferencePreferencesStorage } = await import(
   "@/lib/inference/preferences/memory-storage"
-);
-const { setAgentSettingsStorage } = await import(
-  "@/lib/agent/permissions/database-storage"
 );
 const { InMemoryAgentSettingsStorage } = await import(
   "@/lib/agent/permissions/memory-storage"
 );
-const {
-  setNostrRelaySettingsStorage,
-  MemoryNostrRelaySettingsStorage,
-} = await import("@/lib/identity/nostr-relay-settings-service");
+const { MemoryNostrRelaySettingsStorage } = await import(
+  "@/lib/identity/nostr-relay-settings-service"
+);
+
+/** Reinstall storage + auth mocks so suite-wide mock.module pollution cannot break this file. */
+function installSettingsAuthTestMocks() {
+  const prefs = new InMemoryInferencePreferencesStorage();
+  const agents = new InMemoryAgentSettingsStorage();
+  const relays = new MemoryNostrRelaySettingsStorage();
+
+  mock.module("next/headers", () => ({
+    headers: async () => headerStore,
+  }));
+  mock.module("@/lib/auth", () => ({
+    requireUserId: resolveTestUserId,
+    requireHostedUserId: resolveHostedTestUserId,
+  }));
+  mock.module("@/lib/inference/preferences/storage", () => ({
+    getInferencePreferencesStorage: () => prefs,
+    setInferencePreferencesStorage: () => {},
+  }));
+  mock.module("@/lib/agent/permissions/database-storage", () => ({
+    getAgentSettingsStorage: () => agents,
+    setAgentSettingsStorage: () => {},
+  }));
+  mock.module("@/lib/identity/nostr-relay-settings-service", () => ({
+    MemoryNostrRelaySettingsStorage,
+    getNostrRelaySettingsStorage: () => relays,
+    setNostrRelaySettingsStorage: () => {},
+    getHostedRelaySettings: (userId: string) => relays.getSettings(userId),
+    upsertHostedRelaySettings: (
+      userId: string,
+      settings: Parameters<MemoryNostrRelaySettingsStorage["upsert"]>[1],
+    ) => relays.upsert(userId, settings),
+  }));
+  // Chat route tests stub registry as `{}`; restore a minimal usable registry.
+  mock.module("@/lib/inference/registry", () => ({
+    getInferenceRegistry: () => ({
+      getDefaultProviderId: () => "openrouter",
+      listProviders: () => [],
+      listAvailableProviders: () => [],
+      getProvider: (providerId?: string) => ({
+        id: providerId ?? "openrouter",
+        displayName: providerId ?? "openrouter",
+        privacyClass: "remote-standard" as const,
+        capabilities: { tools: true, streaming: true },
+        isAvailable: () => true,
+        getDefaultModelId: () => "test-model",
+        listModels: async () => [],
+        getProviderPrivacy: () => ({
+          noteContentLeavesDevice: true,
+          retention: "unknown" as const,
+          transportSummary: "test",
+        }),
+        createLanguageModel: (): never => {
+          throw new Error("n/a");
+        },
+      }),
+    }),
+    setInferenceRegistry: () => {},
+  }));
+}
+
+installSettingsAuthTestMocks();
 
 const settingsInference = await import("./inference/route");
 const settingsPerms = await import("./agent-permissions/route");
@@ -204,29 +249,17 @@ describe("hosted settings/nostr auth: reject unauthenticated + guest + spoofed",
   beforeEach(() => {
     resetAcceptanceE2EBootstrapForTests();
     setIdentityProvider(null);
-    setInferencePreferencesStorage(new InMemoryInferencePreferencesStorage());
-    setAgentSettingsStorage(new InMemoryAgentSettingsStorage());
-    setNostrRelaySettingsStorage(new MemoryNostrRelaySettingsStorage());
     delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
     delete process.env.CLERK_SECRET_KEY;
     delete process.env.ACCEPTANCE_E2E;
     delete process.env.RAILWAY_ENVIRONMENT_NAME;
     headerStore = new Headers();
-    mock.module("@/lib/auth", () => ({
-      requireUserId: resolveTestUserId,
-      requireHostedUserId: resolveHostedTestUserId,
-    }));
-    mock.module("next/headers", () => ({
-      headers: async () => headerStore,
-    }));
+    installSettingsAuthTestMocks();
   });
 
   afterEach(() => {
     resetAcceptanceE2EBootstrapForTests();
     setIdentityProvider(null);
-    setInferencePreferencesStorage(null);
-    setAgentSettingsStorage(null);
-    setNostrRelaySettingsStorage(null);
     if (previousPublishable === undefined) {
       delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
     } else {
