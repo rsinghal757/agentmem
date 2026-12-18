@@ -34,6 +34,26 @@ import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured
 import { isAcceptanceE2EClientEnabled } from "@/lib/acceptance/acceptance-mode";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
 
+type PrepareAtRestFn = (userId: string) => Promise<void>;
+
+/** Production default; tests replace via setPrepareLocalVaultEncryptionAtRestForTests. */
+let prepareAtRestForSettings: PrepareAtRestFn = prepareLocalVaultEncryptionAtRest;
+
+/** In-flight enable work — set synchronously when Enable is clicked so tests can await it. */
+let lastEnablePromise: Promise<void> | null = null;
+
+/** Test seam: spy on prepare-at-rest without bun `mock.module` ordering. */
+export function setPrepareLocalVaultEncryptionAtRestForTests(
+  impl: PrepareAtRestFn | null,
+): void {
+  prepareAtRestForSettings = impl ?? prepareLocalVaultEncryptionAtRest;
+}
+
+/** Test seam: await the Enable handler instead of polling UI/session state. */
+export function getLastVaultEncryptionEnablePromiseForTests(): Promise<void> | null {
+  return lastEnablePromise;
+}
+
 /** Prefer Clerk session id, then active account scope, then remembered offline id. */
 export function resolveVaultEncryptionSettingsUserId(
   clerkUserId: string | null | undefined,
@@ -194,44 +214,49 @@ function VaultEncryptionSettingsInner({
   }
 
   async function handleEnable() {
-    setError(null);
-    setServerSyncError(null);
-    if (passphrase.length < 10) {
-      setError("Use at least 10 characters for the vault passphrase.");
-      return;
-    }
-    if (passphrase !== confirmPassphrase) {
-      setError("Passphrases do not match.");
-      return;
-    }
-    if (!ackLockout) {
-      setError("Acknowledge that losing the passphrase loses encrypted notes.");
-      return;
-    }
-    setBusy(true);
-    try {
-      await session.enableEncryption({ passphrase, acknowledgedLockout: true });
-      if (user?.id) {
-        await prepareLocalVaultEncryptionAtRest(user.id);
+    const work = (async () => {
+      setError(null);
+      setServerSyncError(null);
+      if (passphrase.length < 10) {
+        setError("Use at least 10 characters for the vault passphrase.");
+        return;
       }
-      if (!skipHostedPolicy) {
-        const sync = await syncHostedEncryptionPolicy(true);
-        if (!sync.ok) {
-          setServerSyncError(sync.message);
-          setError("Local encryption is on, but the hosted policy was not synced.");
-          refresh();
-          return;
+      if (passphrase !== confirmPassphrase) {
+        setError("Passphrases do not match.");
+        return;
+      }
+      if (!ackLockout) {
+        setError("Acknowledge that losing the passphrase loses encrypted notes.");
+        return;
+      }
+      setBusy(true);
+      try {
+        await session.enableEncryption({ passphrase, acknowledgedLockout: true });
+        if (user?.id) {
+          await prepareAtRestForSettings(user.id);
         }
-        setServerFlag(sync.state);
+        if (!skipHostedPolicy) {
+          const sync = await syncHostedEncryptionPolicy(true);
+          if (!sync.ok) {
+            setServerSyncError(sync.message);
+            setError("Local encryption is on, but the hosted policy was not synced.");
+            refresh();
+            return;
+          }
+          setServerFlag(sync.state);
+        }
+        setPassphrase("");
+        setConfirmPassphrase("");
+        refresh();
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "Enable failed");
+      } finally {
+        setBusy(false);
       }
-      setPassphrase("");
-      setConfirmPassphrase("");
-      refresh();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Enable failed");
-    } finally {
-      setBusy(false);
-    }
+    })();
+    // Assign before any await so click handlers can observe the promise sync.
+    lastEnablePromise = work;
+    await work;
   }
 
   function handleLock() {

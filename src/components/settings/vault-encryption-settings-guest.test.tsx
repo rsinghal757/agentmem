@@ -68,6 +68,7 @@ if (!globalThis.crypto?.subtle) {
 }
 
 const hostedPolicyCalls: string[] = [];
+const prepareAtRestCalls: string[] = [];
 
 const fetchMock = mock(
   async (
@@ -98,10 +99,6 @@ mock.module("@/lib/clerk/use-clerk-auth", () => ({
   }),
 }));
 
-// Do not mock prepareLocalVaultEncryptionAtRest: other suites may already have
-// bound the real module (bun mock.module does not rewire), which made CI flake
-// on prepareAtRestCalls. Local enable is proven via session state below.
-
 mock.module("@/lib/acceptance/acceptance-fetch", () => ({
   acceptanceFetch: (
     input: RequestInfo | URL,
@@ -122,6 +119,8 @@ let createRoot: ReactDomClient["createRoot"];
 let act: ReactModule["act"];
 let VaultEncryptionSettings: typeof import("./VaultEncryptionSettings").VaultEncryptionSettings;
 let getVaultKeySession: typeof import("@/lib/crypto/vault-session").getVaultKeySession;
+let setPrepareLocalVaultEncryptionAtRestForTests: typeof import("./VaultEncryptionSettings").setPrepareLocalVaultEncryptionAtRestForTests;
+let getLastVaultEncryptionEnablePromiseForTests: typeof import("./VaultEncryptionSettings").getLastVaultEncryptionEnablePromiseForTests;
 
 beforeAll(async () => {
   process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_item3_guest_enc";
@@ -134,6 +133,10 @@ beforeAll(async () => {
   createRoot = reactDom.createRoot;
   act = react.act;
   VaultEncryptionSettings = settings.VaultEncryptionSettings;
+  setPrepareLocalVaultEncryptionAtRestForTests =
+    settings.setPrepareLocalVaultEncryptionAtRestForTests;
+  getLastVaultEncryptionEnablePromiseForTests =
+    settings.getLastVaultEncryptionEnablePromiseForTests;
   getVaultKeySession = session.getVaultKeySession;
 });
 
@@ -154,6 +157,7 @@ afterAll(async () => {
   } else {
     delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
   }
+  setPrepareLocalVaultEncryptionAtRestForTests(null);
   await resetAccountScopeForTests();
   setAccountScopeStorageForTests(null);
   setOfflineVaultUserStorageForTests(null);
@@ -199,18 +203,6 @@ async function flushEffects() {
   });
 }
 
-async function waitUntil(
-  predicate: () => boolean,
-  label: string,
-  attempts = 40,
-): Promise<void> {
-  for (let i = 0; i < attempts; i += 1) {
-    if (predicate()) return;
-    await flushEffects();
-  }
-  throw new Error(`timed out waiting for ${label}`);
-}
-
 describe("VaultEncryptionSettings: Clerk configured + signed out guest", () => {
   let mountTarget: ReturnType<typeof dom.document.createElement>;
   let root: ReturnType<ReactDomClient["createRoot"]>;
@@ -219,7 +211,12 @@ describe("VaultEncryptionSettings: Clerk configured + signed out guest", () => {
   beforeEach(async () => {
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_item3_guest_enc";
     hostedPolicyCalls.length = 0;
+    prepareAtRestCalls.length = 0;
     fetchMock.mockClear();
+    // Local seam — immune to bun mock.module ordering across suites.
+    setPrepareLocalVaultEncryptionAtRestForTests(async (userId) => {
+      prepareAtRestCalls.push(userId);
+    });
     ls = memoryStorage();
     setAccountScopeStorageForTests(ls);
     setOfflineVaultUserStorageForTests(ls);
@@ -244,8 +241,11 @@ describe("VaultEncryptionSettings: Clerk configured + signed out guest", () => {
   });
 
   afterEach(async () => {
-    act(() => root.unmount());
+    await act(async () => {
+      root.unmount();
+    });
     mountTarget.remove();
+    setPrepareLocalVaultEncryptionAtRestForTests(null);
     resetVaultKeySessionForTests(null);
     await resetAccountScopeForTests();
     setAccountScopeStorageForTests(null);
@@ -288,33 +288,30 @@ describe("VaultEncryptionSettings: Clerk configured + signed out guest", () => {
       setNativeInputValue(inputs[1]!, PASSPHRASE);
     });
 
+    // Await the Enable handler's promise (not a retry-until-pass poll).
     await act(async () => {
       enableBtn.click();
+      const enablePromise = getLastVaultEncryptionEnablePromiseForTests();
+      expect(enablePromise, "enable click must start handleEnable").toBeTruthy();
+      await enablePromise!;
     });
-    await waitUntil(
-      () => getVaultKeySession().isEncryptionEnabled() && getVaultKeySession().isUnlocked(),
-      "local encryption enable + unlock",
-    );
-    await waitUntil(
-      () =>
-        Boolean(
-          mountTarget.querySelector('[data-testid="lock-vault-session"]'),
-        ),
-      "lock session control after enable",
-    );
 
     expect(
       hostedPolicyCalls,
       `hosted policy calls after enable: ${hostedPolicyCalls.join(", ")}`,
     ).toEqual([]);
+    // Strict GUEST_ID proof — same as the old prepareAtRestCalls assertion;
+    // fails on d6902fc when signed-out bridge left userId null (never called).
+    expect(prepareAtRestCalls).toEqual([GUEST_ID]);
     expect(getVaultKeySession().isEncryptionEnabled()).toBe(true);
     expect(getVaultKeySession().isUnlocked()).toBe(true);
     expect(mountTarget.textContent).not.toMatch(/Hosted policy not synced/i);
-    expect(mountTarget.textContent).not.toMatch(/Enable failed/i);
 
     // Lock + unlock locally (no hosted policy).
     const lockBtn = asButton(
-      mountTarget.querySelector('[data-testid="lock-vault-session"]'),
+      Array.from(mountTarget.querySelectorAll("button")).find(
+        (el) => el.getAttribute("data-testid") === "lock-vault-session",
+      ),
     );
     expect(lockBtn).toBeTruthy();
     await act(async () => {
