@@ -1,10 +1,10 @@
 # Active Context: Obsidian Memory Agent
 
-## Wave 3 consolidated status (2026-12-17)
+## Wave 3 consolidated status (2026-12-18)
 
-- Docs consolidation: `docs/roadmap/17-wave3-acceptance-and-roadmap.md` holds **one** Status table (as of `dev` @ `d485031`) and **one** Limitations list. Status phrase everywhere: **Implemented (merged to `dev`) — not independently verified**. No production deploy / no `main` merge (`main` @ `5ad0f11`).
-- Squash-merged to `dev` on 2026-12-17 (after `quality` + `e2e-hardening` + `e2e-acceptance`): #108 → … → #118 `4f8c4f6` → #119 `ea943ca` (Railway deploy markers) → #120 `d485031` (adoption rollback key-retain: no plaintext at rest).
-- In flight: hosted storage auth-only — `requireHostedUserId` on every `/api/vault/*` + chat history/threads; `/api/chat` rejects guest+`vaultMode:hosted`; #112 hardening phase uses gated acceptance identity; guests stay local-first IndexedDB; settings/nostr guest server rows left open (see roadmap Limitations).
+- Docs consolidation: `docs/roadmap/17-wave3-acceptance-and-roadmap.md` holds **one** Status table (as of `dev` @ `cee5ae0`) and **one** Limitations list. Status phrase everywhere: **Implemented (merged to `dev`) — not independently verified**. No production deploy / no `main` merge (`main` @ `5ad0f11`).
+- Squash-merged to `dev` on 2026-12-17 (after `quality` + `e2e-hardening` + `e2e-acceptance`): #108 → … → #118 `4f8c4f6` → #119 `ea943ca` (Railway deploy markers) → #120 `d485031` (adoption rollback key-retain: no plaintext at rest) → #121 `cee5ae0` (hosted storage auth-only).
+- In flight: #120 follow-up — both retain-key rollback exits scan all heads/revisions and CAS-reseal remaining plaintext (or emit `plaintext_reseal_failed`); Test 10 asserts no plaintext-restore fallthrough when surviving ciphertext exists. Settings/nostr guest server rows still open (separate PR).
 - Earlier Wave 3 hardening also merged to `dev`: #94–#104 (acceptance E2E, cleanup, Items 1–8, focused follow-ups 1–5, raw IDB + CI browser jobs).
 - **#116 deploy guard (merged `6447bd2`):** `next.config` refuses any `NEXT_PUBLIC_E2E_*` in deploy contexts and requires `AGENTMEM_ALLOW_E2E_HOOKS=1` for non-deploy CI/test bakes.
 
