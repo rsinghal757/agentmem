@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/card";
 import { useVaultMode } from "@/components/workspace/VaultModeProvider";
 import { notifyInferenceConsentChanged } from "@/lib/inference/inference-consent-state";
+import { resolveHostedProviderIdForModeSwitch } from "@/lib/inference/hosted-provider-selection";
 import { pickListedModelId } from "@/lib/inference/model-selection";
 import {
   clearClientByokCredentials,
@@ -624,10 +625,22 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
               className="mt-1"
               checked={inferenceMode === "hosted"}
               onChange={() => {
-                // UI-only until Save — avoid flipping live chat consent to hosted
-                // while the selected provider may still be a BYOK-only id.
+                // UI-only until Save — avoid flipping live chat mode to hosted
+                // while Save is still pending. But do not keep a BYOK-only /
+                // unavailable provider id selected: Hosted Save of that id
+                // fails (PROVIDER_UNAVAILABLE) and leaves client mode on byok,
+                // so chat keeps sending BYOK headers to the real provider.
                 setInferenceMode("hosted");
                 setSuccess(null);
+                if (catalogue) {
+                  const nextId = resolveHostedProviderIdForModeSwitch({
+                    currentProviderId: providerId,
+                    catalogue,
+                  });
+                  if (nextId !== providerId) {
+                    onProviderChange(nextId);
+                  }
+                }
               }}
             />
             <span>

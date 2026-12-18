@@ -471,31 +471,44 @@ test("Wave 3 MVP 15-step two-profile multi-relay acceptance", async ({
 
       // Switch back to Hosted so later agent steps use the acceptance MockLanguageModelV3
       // stub (BYOK/Chutes credentials remain saved for the persistence assertion above).
+      // Must select an *available* hosted provider (acceptance) and await a successful
+      // Save before chat — saving unavailable `chutes` leaves client mode on byok and
+      // chat hits llm.chutes.ai (401) instead of the stub (413991d / run 50249230599).
       const hosted = pageA.getByRole("radio", { name: /Hosted/i });
       await expect(hosted).toBeVisible({ timeout: 10_000 });
       await hosted.check();
-      const saveHosted = pageA.getByRole("button", { name: /^Save$/i }).first();
-      if (await saveHosted.isVisible().catch(() => false)) {
-        await saveHosted.click();
-      }
       const providerSelectAfter = pageA.locator("select").first();
-      if (await providerSelectAfter.isVisible().catch(() => false)) {
-        const values = await providerSelectAfter.locator("option").evaluateAll((opts) =>
-          opts.map((o) => ({
-            value: (o as HTMLOptionElement).value,
-            text: o.textContent ?? "",
-          })),
-        );
-        const acceptance = values.find(
-          (v) => /acceptance/i.test(v.text) || v.value === "acceptance",
-        );
-        if (acceptance) {
-          await providerSelectAfter.selectOption(acceptance.value);
-          if (await saveHosted.isVisible().catch(() => false)) {
-            await saveHosted.click().catch(() => undefined);
-          }
-        }
-      }
+      await expect(providerSelectAfter).toBeVisible({ timeout: 10_000 });
+      const values = await providerSelectAfter.locator("option").evaluateAll((opts) =>
+        opts.map((o) => ({
+          value: (o as HTMLOptionElement).value,
+          text: o.textContent ?? "",
+          disabled: (o as HTMLOptionElement).disabled,
+        })),
+      );
+      const acceptance = values.find(
+        (v) =>
+          !v.disabled &&
+          (/acceptance/i.test(v.text) || v.value === "acceptance"),
+      );
+      expect(
+        acceptance,
+        `expected an available acceptance hosted option; got ${JSON.stringify(values)}`,
+      ).toBeTruthy();
+      await providerSelectAfter.selectOption(acceptance!.value);
+      await expect(providerSelectAfter).toHaveValue(acceptance!.value);
+      const saveHosted = pageA.getByRole("button", { name: /^Save$/i }).first();
+      await expect(saveHosted).toBeVisible({ timeout: 10_000 });
+      await expect(saveHosted).toBeEnabled({ timeout: 10_000 });
+      await saveHosted.click();
+      await expect(
+        pageA
+          .getByText(/Hosted inference settings saved|Inference settings saved on this device/i)
+          .first(),
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(pageA.getByText(/PROVIDER_UNAVAILABLE|not configured on this server/i)).toHaveCount(
+        0,
+      );
     });
 
     await log.run(11, "Ask the agent a question about selected knowledge", async () => {
