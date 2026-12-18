@@ -2,7 +2,7 @@
 
 ## Item 3 — Signed-out guest encryption settings (2026-12-18)
 
-- Branch `cursor/guest-encryption-settings-6686` (merged onto `dev` @ `d83d088` / #125): Clerk-configured signed-out guests resolve `local-guest:` for `VaultEncryptionSettings`, skip all `/api/vault/encryption` hosted-policy calls, and keep enable/disable/unlock local. Sign-in gates for hosted vault (already), hosted inference without BYOK, hosted vault import, and 401 chat/status fallback. No e2e step — harnesses clear Clerk keys. Did not touch `main`.
+- Branch `cursor/guest-encryption-settings-6686` (merged onto `dev` @ `d83d088` / #125): Clerk-configured signed-out guests resolve `local-guest:` for `VaultEncryptionSettings`, skip all `/api/vault/encryption` hosted-policy calls, and keep enable/unlock local (disable via session API only; no Disable UI). Sign-in gates use Clerk `SignInButton`. Guest enable proves `GUEST_ID` via `setPrepareLocalVaultEncryptionAtRestForTests` seam (not `mock.module`); awaits enable + unlock promises (no retry-until-pass polls). No e2e step — harnesses clear Clerk keys. Did not touch `main`.
 
 ## Item 2 — BYOK guest adoption rewrap (2026-12-18)
 
