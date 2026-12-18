@@ -2,16 +2,20 @@
 
 ## Item 3 — Signed-out guest encryption settings (2026-12-18)
 
-- Branch `cursor/guest-encryption-settings-6686` from `dev` @ `d6902fc` (#123): Clerk-configured signed-out guests resolve `local-guest:` for `VaultEncryptionSettings`, skip all `/api/vault/encryption` hosted-policy calls, and keep enable/disable/unlock local. Sign-in gates for hosted vault (already), hosted inference without BYOK, hosted vault import, and 401 chat/status fallback. No e2e step — harnesses clear Clerk keys. Did not touch `main`.
+- Branch `cursor/guest-encryption-settings-6686` (rebased/merged onto `dev` @ `bcea84f` / #124): Clerk-configured signed-out guests resolve `local-guest:` for `VaultEncryptionSettings`, skip all `/api/vault/encryption` hosted-policy calls, and keep enable/disable/unlock local. Sign-in gates for hosted vault (already), hosted inference without BYOK, hosted vault import, and 401 chat/status fallback. No e2e step — harnesses clear Clerk keys. Did not touch `main`.
 
-## Gate guest settings / Nostr (2026-12-18)
+## Item 1 — zero plaintext before successful encrypted adoption (2026-12-18)
 
-- Merged to `dev` via #123 @ `d6902fc`: `requireHostedUserId` on `/api/settings/inference`, `/api/settings/agent-permissions`, and every `/api/identity/nostr/*`. Guests persist inference prefs/consents, agent permissions, and relay settings on-device; client never calls those endpoints in guest mode. Guest hosted provider/model reaches `/api/chat` via selection-hint headers. Guest Nostr↔Clerk linking disabled in UI. BYOK secrets stay client-only.
+- **Implemented (via [#124](https://github.com/rsinghal757/agentmem/pull/124), branched from `dev` @ `d6902fc` / #123) — not independently verified.** Before declaring encrypted adoption success, scan all destination heads + `listAllRevisionsForUser` and CAS-reseal residual plaintext under the dest key (covers retry after `plaintext_reseal_failed`). Fail if anything remains unsealed. Regressions: tests 15–18 in `encrypted-guest-adoption-concurrency.test.ts`.
+
+## Gate guest settings / Nostr (merged to `dev`)
+
+- **Implemented (merged to `dev` via [#123](https://github.com/rsinghal757/agentmem/pull/123) @ `d6902fc`) — not independently verified.** `requireHostedUserId` on `/api/settings/inference`, `/api/settings/agent-permissions`, and every `/api/identity/nostr/*`. Guests persist inference prefs/consents, agent permissions, and relay settings on-device; client never calls those endpoints in guest mode. Guest hosted provider/model reaches `/api/chat` via selection-hint headers (`x-agentmem-hosted-provider-id` / `x-agentmem-hosted-model-id`) validated in `resolveInferenceForUser` (stored prefs still win for authenticated users; consent not bypassed). Guest Nostr↔Clerk linking disabled in UI. BYOK secrets stay client-only.
 
 ## Wave 3 consolidated status (2026-12-18)
 
-- Docs consolidation: `docs/roadmap/17-wave3-acceptance-and-roadmap.md` holds **one** Status table and **one** Limitations list. Status phrase everywhere: **Implemented (merged to `dev`) — not independently verified**. No production deploy / no `main` merge (`main` @ `5ad0f11`).
-- Squash-merged to `dev`: #108 → … → #120 `d485031` → #121 `cee5ae0` (hosted vault/chat auth) → #122 `fbd0fe7` (retain-key rollback reseal). Guest settings/nostr gate is this PR.
+- Docs consolidation: `docs/roadmap/17-wave3-acceptance-and-roadmap.md` holds **one** Status table and **one** Limitations list. Status phrase everywhere: **Implemented (merged to `dev`) — not independently verified**. No production deploy / no `main` merge (`main` @ `5ad0f11`). As of `dev` @ `bcea84f`.
+- Squash-merged to `dev`: #108 → … → #120 `d485031` → #121 `cee5ae0` (hosted vault/chat auth) → #122 `fbd0fe7` (retain-key rollback reseal) → #123 `d6902fc` (guest settings/Nostr gate) → #124 `bcea84f` (Item 1 plaintext sweep). Item 3 (signed-out guest encryption settings) is this PR.
 - Earlier Wave 3 hardening also merged to `dev`: #94–#104 (acceptance E2E, cleanup, Items 1–8, focused follow-ups 1–5, raw IDB + CI browser jobs).
 - **#116 deploy guard (merged `6447bd2`):** `next.config` refuses any `NEXT_PUBLIC_E2E_*` in deploy contexts and requires `AGENTMEM_ALLOW_E2E_HOOKS=1` for non-deploy CI/test bakes.
 
