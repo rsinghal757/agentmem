@@ -4,7 +4,8 @@
 
 - Docs consolidation: `docs/roadmap/17-wave3-acceptance-and-roadmap.md` holds **one** Status table (as of `dev` @ `4f8c4f6`) and **one** Limitations list. Status phrase everywhere: **Implemented (merged to `dev`) — not independently verified**. No production deploy / no `main` merge (`main` @ `5ad0f11`).
 - Squash-merged to `dev` on 2026-12-17 (after `quality` + `e2e-hardening` + `e2e-acceptance`): #108 `84486b8` → #105 `dfac00d` → #106 `cb657cc` → #107 `bdd6440` → #111 `289b5ac` → #110 `771a603` → #109 `d88497e` → #112 `aec325d` → #113 `a50cefb` → #114 `c49e05c` (docs consolidation) → #116 `6447bd2` (`NEXT_PUBLIC_E2E_*` deploy guard) → #115 `e3293e6` (acceptance flake fixes) → #117 `2ccd00f` (outbox lock concurrency) → #118 `4f8c4f6` (step-4 editor-state waits).
-- In flight: Railway deploy markers PR — shared `hasRailwayDeployMarker` for build guard + acceptance mode (`RAILWAY_ENVIRONMENT_NAME` / `RAILWAY_ENVIRONMENT_ID` / `RAILWAY_PROJECT_ID` / `RAILWAY_DEPLOYMENT_ID`); roadmap as-of tip + rows for #114–#118 + this PR; corrected `acceptanceFetch` note (accountless production sends `x-agentmem-local-user-id`).
+- Railway deploy markers merged at `ea943ca` (`hasRailwayDeployMarker` for build guard + acceptance mode).
+- In flight: adoption rollback plaintext-at-rest fix — when rollback retains the destination key, sealed heads/revisions are left encrypted (never restored to plaintext while encryption stays enabled); regression test 10 in `encrypted-guest-adoption-concurrency.test.ts`.
 - Earlier Wave 3 hardening also merged to `dev`: #94–#104 (acceptance E2E, cleanup, Items 1–8, focused follow-ups 1–5, raw IDB + CI browser jobs).
 - **#116 deploy guard (merged `6447bd2`):** `next.config` refuses any `NEXT_PUBLIC_E2E_*` in deploy contexts and requires `AGENTMEM_ALLOW_E2E_HOOKS=1` for non-deploy CI/test bakes.
 
