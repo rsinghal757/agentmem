@@ -1,10 +1,10 @@
-import { isAccountlessLocalGuestUserId } from "@/lib/account/local-guest-identity";
 import {
   inferenceGateFromStatusPayload,
   type InferenceGatePayload,
 } from "./chat-consent";
 import {
   shouldGateHostedInferenceForSignIn,
+  shouldMapStatus401ToSignInGate,
   signInRequiredInferenceGate,
 } from "./sign-in-required-gate";
 import type { InferenceCredentialMode } from "@/types/inference-credentials";
@@ -142,11 +142,14 @@ export async function fetchInferenceConsentState(
     }
     const response = await fetchImpl(`/api/inference/status?${params}`);
     if (!response.ok) {
-      // Guests / signed-out sessions get a clear sign-in gate instead of a raw 401.
+      // Clerk-configured signed-out sessions get a clear sign-in gate instead of
+      // a raw 401. Keyless local-guest 401s stay unavailable (auth is different).
       if (
         response.status === 401 &&
-        (isAccountlessLocalGuestUserId(options?.userId) ||
-          options?.isSignedIn === false)
+        shouldMapStatus401ToSignInGate({
+          userId: options?.userId,
+          isSignedIn: options?.isSignedIn,
+        })
       ) {
         return {
           status: "blocked",

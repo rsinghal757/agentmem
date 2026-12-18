@@ -1,4 +1,3 @@
-import { isAccountlessLocalGuestUserId } from "@/lib/account/local-guest-identity";
 import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
 import type { InferenceCredentialMode } from "@/types/inference-credentials";
 import type { InferenceGatePayload } from "./chat-consent";
@@ -46,9 +45,12 @@ export function isSignInRequiredInferenceGate(
 }
 
 /**
- * Hosted platform inference (no BYOK) cannot authorize for signed-out guests
- * when Clerk is configured — show a sign-in gate instead of probing /api/chat
- * or /api/inference/status (those return 401).
+ * Hosted platform inference (no BYOK) cannot authorize when Clerk is configured
+ * and the user is signed out — show a sign-in gate instead of probing /api/chat
+ * or /api/inference/status (those return 401 without a Clerk session).
+ *
+ * Keyless / accountless builds must NOT gate: `AccountlessIdentityProvider`
+ * accepts `local-guest:` headers and hosted inference still works (#123 hint).
  */
 export function shouldGateHostedInferenceForSignIn(input: {
   userId?: string | null;
@@ -65,13 +67,24 @@ export function shouldGateHostedInferenceForSignIn(input: {
   if (input.isSignedIn === true) {
     return false;
   }
-  // Clerk publishable present + not signed in, or explicit local-guest identity.
-  if (isAccountlessLocalGuestUserId(input.userId)) {
-    return true;
+  // Only when Clerk publishable key is present (signed-out already handled above).
+  // A bare local-guest id must never gate in keyless mode.
+  return isClerkPublishableKeyConfigured();
+}
+
+/**
+ * Map /api/inference/status 401 to a sign-in gate only when Clerk is configured.
+ * In keyless mode a 401 means something else is wrong (keep unavailable).
+ */
+export function shouldMapStatus401ToSignInGate(input: {
+  userId?: string | null;
+  isSignedIn?: boolean;
+}): boolean {
+  if (!isClerkPublishableKeyConfigured()) {
+    return false;
   }
-  // isSignedIn is false | undefined here (signed-in already returned above).
-  if (isClerkPublishableKeyConfigured()) {
-    return true;
+  if (input.isSignedIn === true) {
+    return false;
   }
-  return false;
+  return true;
 }
