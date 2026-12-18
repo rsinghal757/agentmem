@@ -102,7 +102,8 @@ export type AdoptionRollbackConflict = {
     | "imported_note_delete"
     | "sealed_head_restore"
     | "sealed_revision_restore"
-    | "encryption_binding_retained";
+    | "encryption_binding_retained"
+    | "plaintext_reseal_failed";
   path?: string;
   noteId?: string;
   revisionId?: string;
@@ -251,6 +252,25 @@ export function setBeforeAdoptionRollbackPlaintextRestoreHookForTests(
   hook: ((ctx: { clerkUserId: string }) => void | Promise<void>) | null,
 ): void {
   beforeAdoptionRollbackPlaintextRestoreHookForTests = hook;
+}
+
+let beforeAdoptionRollbackResealHookForTests:
+  | ((ctx: { clerkUserId: string; session: VaultKeySession }) => void | Promise<void>)
+  | null = null;
+
+/**
+ * Test-only: runs on the retain-after-restore path immediately before resealing
+ * plaintext snapshots that were just restored under the retained key.
+ */
+export function setBeforeAdoptionRollbackResealHookForTests(
+  hook:
+    | ((ctx: {
+        clerkUserId: string;
+        session: VaultKeySession;
+      }) => void | Promise<void>)
+    | null,
+): void {
+  beforeAdoptionRollbackResealHookForTests = hook;
 }
 
 export type EncryptedGuestAdoptionErrorCode =
@@ -928,13 +948,14 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
     });
 
     if (mustRetainAfterRestore) {
-      await resealRestoredPlaintextUnderRetainedKey({
+      const resealConflicts = await resealRestoredPlaintextUnderRetainedKey({
         underlying,
         clerkUserId: input.clerkUserId,
         session: clerkSession,
         restoredHeads,
         restoredRevisions,
       });
+      conflicts.push(...resealConflicts);
       try {
         if (!readVaultEncryptionEnabled(clerkDriver)) {
           writeVaultEncryptionEnabled(clerkDriver, true);
@@ -1345,7 +1366,8 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
 /**
  * After a disable-path plaintext restore is aborted because surviving ciphertext
  * still needs the key, re-seal every snapshot we just restored so encryption-on
- * storage never holds plaintext at rest.
+ * storage never holds plaintext at rest. Every head/revision that is not
+ * successfully re-encrypted yields an explicit `plaintext_reseal_failed` conflict.
  */
 async function resealRestoredPlaintextUnderRetainedKey(input: {
   underlying: RevisionPatchStorage;
@@ -1353,13 +1375,37 @@ async function resealRestoredPlaintextUnderRetainedKey(input: {
   session: VaultKeySession;
   restoredHeads: SealedHeadRecord[];
   restoredRevisions: SealedRevisionRecord[];
-}): Promise<void> {
+}): Promise<AdoptionRollbackConflict[]> {
+  const conflicts: AdoptionRollbackConflict[] = [];
+
+  if (beforeAdoptionRollbackResealHookForTests) {
+    await beforeAdoptionRollbackResealHookForTests({
+      clerkUserId: input.clerkUserId,
+      session: input.session,
+    });
+  }
+
   const unlocked = input.session.getUnlocked();
   if (!unlocked) {
     // Prefer keeping the wrap (caller already decided retain) over clearing it
-    // when we cannot reseal — undecryptable ciphertext is worse than plaintext
-    // that remains unlockable after a later unlock+migration.
-    return;
+    // when we cannot reseal — but surface every unrestored plaintext snapshot.
+    for (const head of input.restoredHeads) {
+      conflicts.push({
+        kind: "plaintext_reseal_failed",
+        path: head.path,
+        noteId: head.noteId ?? undefined,
+        revisionId: head.revisionId ?? undefined,
+        reason: "session_locked",
+      });
+    }
+    for (const revision of input.restoredRevisions) {
+      conflicts.push({
+        kind: "plaintext_reseal_failed",
+        revisionId: revision.revisionId,
+        reason: "session_locked",
+      });
+    }
+    return conflicts;
   }
 
   for (const head of input.restoredHeads) {
@@ -1369,8 +1415,32 @@ async function resealRestoredPlaintextUnderRetainedKey(input: {
         input.clerkUserId,
         head.path,
       );
-      if (raw == null || isEncryptedNoteEnvelope(raw)) continue;
-      if (raw !== head.priorRaw) continue;
+      if (raw == null) {
+        conflicts.push({
+          kind: "plaintext_reseal_failed",
+          path: head.path,
+          noteId: head.noteId ?? undefined,
+          revisionId: head.revisionId ?? undefined,
+          reason: "concurrent_change_missing",
+        });
+        continue;
+      }
+      if (raw !== head.priorRaw) {
+        conflicts.push({
+          kind: "plaintext_reseal_failed",
+          path: head.path,
+          noteId: head.noteId ?? undefined,
+          revisionId: head.revisionId ?? undefined,
+          reason: isEncryptedNoteEnvelope(raw)
+            ? "concurrent_change_ciphertext"
+            : "concurrent_change_plaintext",
+        });
+        continue;
+      }
+      if (isEncryptedNoteEnvelope(raw)) {
+        // Unexpected: priorRaw should be plaintext; treat as already sealed.
+        continue;
+      }
       const envelope = await encryptNoteContent({
         vaultKey: unlocked.vaultKey,
         keyId: unlocked.keyId,
@@ -1380,29 +1450,70 @@ async function resealRestoredPlaintextUnderRetainedKey(input: {
         noteId: head.noteId ?? undefined,
         revisionId: head.revisionId ?? undefined,
       });
-      await compareAndSetRawVaultBlob(
+      const outcome = await compareAndSetRawVaultBlob(
         input.underlying,
         input.clerkUserId,
         head.path,
         head.priorRaw,
         envelope,
       );
+      if (outcome !== "written") {
+        conflicts.push({
+          kind: "plaintext_reseal_failed",
+          path: head.path,
+          noteId: head.noteId ?? undefined,
+          revisionId: head.revisionId ?? undefined,
+          reason: "reseal_cas_conflict",
+        });
+      }
     } catch {
-      // Best-effort reseal; wrap retention still applies.
+      conflicts.push({
+        kind: "plaintext_reseal_failed",
+        path: head.path,
+        noteId: head.noteId ?? undefined,
+        revisionId: head.revisionId ?? undefined,
+        reason: "reseal_failed",
+      });
     }
   }
 
   for (const revision of input.restoredRevisions) {
     try {
-      if (typeof input.underlying.getRevision !== "function") continue;
+      if (typeof input.underlying.getRevision !== "function") {
+        conflicts.push({
+          kind: "plaintext_reseal_failed",
+          revisionId: revision.revisionId,
+          reason: "reseal_failed",
+        });
+        continue;
+      }
       const row = await input.underlying.getRevision(
         input.clerkUserId,
         revision.revisionId,
       );
-      if (row?.markdown == null || isEncryptedNoteEnvelope(row.markdown)) {
+      if (row?.markdown == null) {
+        conflicts.push({
+          kind: "plaintext_reseal_failed",
+          revisionId: revision.revisionId,
+          reason: "concurrent_change_missing",
+        });
         continue;
       }
-      if (row.markdown !== revision.priorMarkdown) continue;
+      if (row.markdown !== revision.priorMarkdown) {
+        conflicts.push({
+          kind: "plaintext_reseal_failed",
+          path: row.path,
+          noteId: row.noteId,
+          revisionId: revision.revisionId,
+          reason: isEncryptedNoteEnvelope(row.markdown)
+            ? "concurrent_change_ciphertext"
+            : "concurrent_change_plaintext",
+        });
+        continue;
+      }
+      if (isEncryptedNoteEnvelope(row.markdown)) {
+        continue;
+      }
       const envelope = await encryptNoteContent({
         vaultKey: unlocked.vaultKey,
         keyId: unlocked.keyId,
@@ -1412,17 +1523,32 @@ async function resealRestoredPlaintextUnderRetainedKey(input: {
         noteId: row.noteId,
         revisionId: revision.revisionId,
       });
-      await compareAndSetRawRevisionMarkdown(
+      const outcome = await compareAndSetRawRevisionMarkdown(
         input.underlying,
         input.clerkUserId,
         revision.revisionId,
         revision.priorMarkdown,
         envelope,
       );
+      if (outcome !== "written") {
+        conflicts.push({
+          kind: "plaintext_reseal_failed",
+          path: row.path,
+          noteId: row.noteId,
+          revisionId: revision.revisionId,
+          reason: "reseal_cas_conflict",
+        });
+      }
     } catch {
-      // Best-effort reseal; wrap retention still applies.
+      conflicts.push({
+        kind: "plaintext_reseal_failed",
+        revisionId: revision.revisionId,
+        reason: "reseal_failed",
+      });
     }
   }
+
+  return conflicts;
 }
 
 async function destinationStillDependsOnInstalledKey(input: {
