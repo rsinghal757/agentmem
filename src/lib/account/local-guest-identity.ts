@@ -50,6 +50,19 @@ export function isLocalGuestUserId(userId: string | null | undefined): boolean {
   );
 }
 
+/**
+ * True only for forgeable accountless `local-guest:…` ids (not `acceptance:`).
+ * Hosted settings / nostr APIs must not be called for these clients; use
+ * on-device storage instead.
+ */
+export function isAccountlessLocalGuestUserId(
+  userId: string | null | undefined,
+): boolean {
+  return (
+    typeof userId === "string" && userId.startsWith(LOCAL_GUEST_USER_ID_PREFIX)
+  );
+}
+
 export function createLocalGuestUserId(): string {
   const id =
     typeof globalThis.crypto?.randomUUID === "function"

@@ -5,6 +5,7 @@ import type { AgentSettings } from "@/types/agent-permissions";
 import { readClientAgentSettings } from "@/lib/agent/permissions/client-storage";
 import { DEFAULT_AGENT_SETTINGS } from "@/lib/agent/permissions/defaults";
 import { AGENT_SETTINGS_CHANGED_EVENT } from "@/lib/agent/permissions/agent-settings-events";
+import { isAccountlessLocalGuestUserId } from "@/lib/account/local-guest-identity";
 import { useEffect } from "react";
 
 export function agentSettingsSwrKey(userId: string | null): string | null {
@@ -13,6 +14,10 @@ export function agentSettingsSwrKey(userId: string | null): string | null {
 
 async function loadAgentSettings(userId: string): Promise<AgentSettings> {
   const local = readClientAgentSettings(userId);
+  // Guests never call hosted settings APIs — on-device storage is authoritative.
+  if (isAccountlessLocalGuestUserId(userId)) {
+    return local;
+  }
   try {
     const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
     const res = await acceptanceFetch(
@@ -47,6 +52,9 @@ export function useAgentSettings(userId: string | null) {
       void mutate(
         async () => {
           const local = readClientAgentSettings(userId);
+          if (isAccountlessLocalGuestUserId(userId)) {
+            return local;
+          }
           try {
             const { acceptanceFetch } = await import(
               "@/lib/acceptance/acceptance-fetch"

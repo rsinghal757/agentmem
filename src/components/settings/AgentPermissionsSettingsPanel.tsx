@@ -13,6 +13,7 @@ import {
 } from "@/lib/agent/permissions/client-storage";
 import { notifyAgentSettingsChanged } from "@/lib/agent/permissions/agent-settings-events";
 import { agentSettingsSwrKey } from "@/hooks/useAgentSettings";
+import { isAccountlessLocalGuestUserId } from "@/lib/account/local-guest-identity";
 import { mutate } from "swr";
 import { useVaultMode } from "@/components/workspace/VaultModeProvider";
 import { Button } from "@/components/ui/button";
@@ -43,7 +44,10 @@ export function AgentPermissionsSettingsPanel() {
   const [exclusionDraft, setExclusionDraft] = useState("");
 
   const load = useCallback(async () => {
-    if (userId && vaultMode === "local") {
+    if (
+      userId &&
+      (vaultMode === "local" || isAccountlessLocalGuestUserId(userId))
+    ) {
       setSettings(readClientAgentSettings(userId));
       return;
     }
@@ -63,9 +67,12 @@ export function AgentPermissionsSettingsPanel() {
     setSettings(next);
     setStatus("saving");
     try {
-      if (userId && vaultMode === "local") {
+      if (
+        userId &&
+        (vaultMode === "local" || isAccountlessLocalGuestUserId(userId))
+      ) {
         // Local / guest settings are authoritative on-device — do not round-trip
-        // a hosted PATCH that 500s when Clerk keys are absent.
+        // a hosted PATCH (guests are rejected by requireHostedUserId).
         writeClientAgentSettings(userId, next);
         notifyAgentSettingsChanged(userId);
         void mutate(agentSettingsSwrKey(userId));

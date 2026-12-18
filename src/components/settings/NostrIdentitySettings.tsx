@@ -11,6 +11,7 @@ import {
   resolveAccountLocalStorageDriver,
 } from "@/lib/account/resolve-account-storage";
 import { getActiveAccountUserId } from "@/lib/account/account-scope";
+import { isAccountlessLocalGuestUserId } from "@/lib/account/local-guest-identity";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
 import { Nip07NostrSigner } from "@/lib/nostr/signers/nip07-signer";
 import { LocalKeyNostrSigner } from "@/lib/nostr/signers/local-key-signer";
@@ -71,7 +72,19 @@ export function NostrIdentitySettings() {
     setHasPersistedLocalKey(LocalKeyNostrSigner.hasPersistedKey(driver));
   }, [accountStorageDriver]);
 
+  const isGuest = isAccountlessLocalGuestUserId(
+    getActiveAccountUserId() ?? readOfflineVaultUserId(),
+  );
+
   const refreshLinkStatus = useCallback(async () => {
+    // Linking npub to a Clerk account requires hosted identity APIs.
+    // Guests stay local-first — never call status/challenge/link/disconnect.
+    if (isAccountlessLocalGuestUserId(
+      getActiveAccountUserId() ?? readOfflineVaultUserId(),
+    )) {
+      setLinkStatus({ linked: false });
+      return;
+    }
     const response = await fetch("/api/identity/nostr/status");
     if (!response.ok) return;
     const data = (await response.json()) as LinkStatus;
@@ -444,6 +457,14 @@ export function NostrIdentitySettings() {
   }
 
   async function linkToClerkAccount() {
+    if (isAccountlessLocalGuestUserId(
+      getActiveAccountUserId() ?? readOfflineVaultUserId(),
+    )) {
+      setError(
+        "Sign in with a hosted account to link your npub. Guest mode keeps Nostr keys on this device only.",
+      );
+      return;
+    }
     if (!activeSigner) {
       setError("Connect a signer first");
       return;
@@ -484,6 +505,14 @@ export function NostrIdentitySettings() {
   }
 
   async function unlinkClerkAccount() {
+    if (isAccountlessLocalGuestUserId(
+      getActiveAccountUserId() ?? readOfflineVaultUserId(),
+    )) {
+      setError(
+        "Sign in with a hosted account to manage npub linking. Guest mode keeps Nostr keys on this device only.",
+      );
+      return;
+    }
     setError(null);
     setBusy("unlink");
     try {
@@ -767,7 +796,15 @@ export function NostrIdentitySettings() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          {linkStatus.linked ? (
+          {isGuest ? (
+            <p
+              className="text-[13px] text-[var(--text-muted)]"
+              data-testid="nostr-link-guest-disabled"
+            >
+              Sign in with a hosted Clerk account to link your npub. Guest mode keeps Nostr keys on
+              this device only — account linking is not available without hosted auth.
+            </p>
+          ) : linkStatus.linked ? (
             <p className="text-[13px] text-[var(--text-muted)]">
               Linked npub:{" "}
               <span className="font-mono text-[12px]">
@@ -777,27 +814,29 @@ export function NostrIdentitySettings() {
           ) : (
             <p className="text-[13px] text-[var(--text-muted)]">No npub linked to this Clerk user.</p>
           )}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy != null || !activeSigner}
-              onClick={() => void linkToClerkAccount()}
-            >
-              {busy === "link" ? "Signing…" : "Sign link challenge"}
-            </Button>
-            {linkStatus.linked ? (
+          {!isGuest ? (
+            <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
                 size="sm"
-                variant="ghost"
-                disabled={busy != null}
-                onClick={() => void unlinkClerkAccount()}
+                disabled={busy != null || !activeSigner}
+                onClick={() => void linkToClerkAccount()}
               >
-                Unlink npub
+                {busy === "link" ? "Signing…" : "Sign link challenge"}
               </Button>
-            ) : null}
-          </div>
+              {linkStatus.linked ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy != null}
+                  onClick={() => void unlinkClerkAccount()}
+                >
+                  Unlink npub
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
         </CardContent>
       </Card>
     </div>

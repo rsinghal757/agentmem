@@ -66,6 +66,12 @@ export type ResolveInferenceOptions = {
    * Never auto-minted server-side — only applied when the client supplies them.
    */
   explicitProviderConsents?: Record<string, string> | null;
+  /**
+   * Client on-device hosted provider/model selection (e.g. local-guest prefs).
+   * Used only when stored server preferences are absent; validated against the
+   * registry (unknown provider/model ignored). Does not bypass consent.
+   */
+  hostedSelectionHint?: { providerId?: string; modelId?: string } | null;
 };
 
 function isRegistryProvider(
@@ -202,7 +208,24 @@ export async function resolveInferenceForUser(
     };
   }
 
-  const providerId = stored?.providerId ?? registry.getDefaultProviderId();
+  const hint = options?.hostedSelectionHint ?? null;
+  const hintProviderId =
+    typeof hint?.providerId === "string" && hint.providerId.length > 0
+      ? hint.providerId
+      : undefined;
+  const hintModelId =
+    typeof hint?.modelId === "string" && hint.modelId.length > 0
+      ? hint.modelId
+      : undefined;
+
+  let providerId = stored?.providerId;
+  if (!providerId && hintProviderId && isRegistryProvider(registry, hintProviderId)) {
+    providerId = hintProviderId;
+  }
+  if (!providerId) {
+    providerId = registry.getDefaultProviderId();
+  }
+
   const provider = registry.getProvider(providerId);
 
   if (!provider.isAvailable()) {
@@ -226,10 +249,40 @@ export async function resolveInferenceForUser(
     "hosted",
   );
 
-  const modelId =
+  const modelId = await resolveHostedModelId(
+    provider,
     stored?.modelId && stored.modelId.length > 0
       ? stored.modelId
-      : provider.getDefaultModelId();
+      : !stored?.providerId
+        ? hintModelId
+        : undefined,
+  );
 
   return { providerId: provider.id, modelId, inferenceMode: "hosted" };
+}
+
+/**
+ * Prefer a non-empty candidate when it is the provider default or appears in
+ * listModels. Unknown models are ignored (fall back to the provider default).
+ * Empty catalogues cannot be validated — accept the candidate.
+ */
+async function resolveHostedModelId(
+  provider: InferenceProvider,
+  candidate: string | undefined,
+): Promise<string> {
+  const fallback = provider.getDefaultModelId();
+  if (!candidate || candidate.length === 0) {
+    return fallback;
+  }
+  if (candidate === fallback) {
+    return candidate;
+  }
+  const models = await provider.listModels();
+  if (models.length === 0) {
+    return candidate;
+  }
+  if (models.some((model) => model.id === candidate)) {
+    return candidate;
+  }
+  return fallback;
 }

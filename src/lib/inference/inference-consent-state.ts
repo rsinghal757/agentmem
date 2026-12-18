@@ -94,6 +94,7 @@ export type FetchInferenceConsentOptions = {
   inferenceMode?: InferenceCredentialMode;
   byokConfigured?: boolean;
   providerId?: string;
+  modelId?: string;
 };
 
 export async function fetchInferenceConsentState(
@@ -111,6 +112,9 @@ export async function fetchInferenceConsentState(
     }
     if (options?.providerId) {
       params.set("providerId", options.providerId);
+    }
+    if (options?.modelId) {
+      params.set("modelId", options.modelId);
     }
     const response = await fetchImpl(`/api/inference/status?${params}`);
     if (!response.ok) {

@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import type { Event } from "nostr-tools";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 import { completeNostrLink } from "@/lib/identity/nostr-link-service";
 
 export async function POST(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }

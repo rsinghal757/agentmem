@@ -26,6 +26,7 @@ import { validateChatRequestRouting } from "@/lib/agent/agent-chat-routing";
 import {
   parseByokPassThroughHeaders,
   parseExplicitProviderConsentHeaders,
+  parseHostedSelectionHintHeaders,
   parseInferenceModeHeader,
   redactByokSecretsFromValue,
 } from "@/lib/inference/credentials/headers";
@@ -109,6 +110,10 @@ export async function POST(request: Request) {
     headerMode === "byok" || byokCredentials != null ? "byok" : "hosted";
   const explicitProviderConsents =
     parseExplicitProviderConsentHeaders(request.headers);
+  const hostedSelectionHint =
+    inferenceMode === "hosted"
+      ? parseHostedSelectionHintHeaders(request.headers)
+      : null;
 
   const parsedPriorSteps = resolveEffectivePriorAgentSteps(
     messages,
@@ -141,6 +146,7 @@ export async function POST(request: Request) {
         byokConfigured: byokCredentials != null,
         byokCredentials,
         explicitProviderConsents,
+        hostedSelectionHint,
       },
     );
 

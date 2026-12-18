@@ -17,7 +17,9 @@ import type {
 import {
   buildByokPassThroughHeaders,
   buildExplicitProviderConsentHeaders,
+  buildHostedSelectionHintHeaders,
 } from "./headers";
+import { readClientInferencePreferences } from "@/lib/inference/preferences/client-storage";
 import {
   clearByokCredentials,
   getByokCredentialStatus,
@@ -134,28 +136,55 @@ export function clearClientByokCredentials(userId?: string | null): void {
   clearByokCredentialSession();
 }
 
-/** Headers for `/api/chat` when BYOK mode is active. */
+/**
+ * Headers for `/api/chat` (and status probes): inference mode, BYOK pass-through
+ * when active, hosted selection hint from on-device prefs, and explicit consents.
+ */
 export async function buildClientByokChatHeaders(
   userId?: string | null,
 ): Promise<Record<string, string>> {
   const mode = getClientInferenceMode(userId);
-  if (mode !== "byok") {
-    return { "x-agentmem-inference-mode": "hosted" };
+  if (mode === "byok") {
+    const credentials = await loadClientByokCredentials(userId);
+    if (!credentials) {
+      return {
+        "x-agentmem-inference-mode": "byok",
+      };
+    }
+    const headers = buildByokPassThroughHeaders(credentials);
+    const providerId = resolveByokProviderId(credentials);
+    const consentedAt = getClientProviderConsents(userId)[providerId];
+    if (consentedAt) {
+      Object.assign(
+        headers,
+        buildExplicitProviderConsentHeaders(providerId, consentedAt),
+      );
+    }
+    return headers;
   }
-  const credentials = await loadClientByokCredentials(userId);
-  if (!credentials) {
-    return {
-      "x-agentmem-inference-mode": "byok",
-    };
-  }
-  const headers = buildByokPassThroughHeaders(credentials);
-  const providerId = resolveByokProviderId(credentials);
-  const consentedAt = getClientProviderConsents(userId)[providerId];
-  if (consentedAt) {
+
+  const headers: Record<string, string> = {
+    "x-agentmem-inference-mode": "hosted",
+  };
+  const prefs = readClientInferencePreferences(userId);
+  const providerId = prefs?.providerId;
+  if (prefs?.providerId && prefs.modelId) {
     Object.assign(
       headers,
-      buildExplicitProviderConsentHeaders(providerId, consentedAt),
+      buildHostedSelectionHintHeaders({
+        providerId: prefs.providerId,
+        modelId: prefs.modelId,
+      }),
     );
+  }
+  if (providerId) {
+    const consentedAt = getClientProviderConsents(userId)[providerId];
+    if (consentedAt) {
+      Object.assign(
+        headers,
+        buildExplicitProviderConsentHeaders(providerId, consentedAt),
+      );
+    }
   }
   return headers;
 }
