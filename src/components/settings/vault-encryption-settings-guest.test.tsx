@@ -1,7 +1,7 @@
 /**
  * Item 3: With Clerk configured and the user signed out, encryption settings
  * must resolve the real local-guest identity, make ZERO hosted-policy calls,
- * and keep enable / disable / unlock working on-device.
+ * and keep enable / unlock working on-device (disable via session API only).
  *
  * These assertions must FAIL on d6902fc where VaultEncryptionSettingsClerkBridge
  * passes `user?.id ?? null` and still calls /api/vault/encryption because
