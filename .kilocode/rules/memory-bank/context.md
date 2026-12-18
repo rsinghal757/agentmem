@@ -2,7 +2,11 @@
 
 ## Item 3 — Signed-out guest encryption settings (2026-12-18)
 
-- Branch `cursor/guest-encryption-settings-6686` (rebased/merged onto `dev` @ `bcea84f` / #124): Clerk-configured signed-out guests resolve `local-guest:` for `VaultEncryptionSettings`, skip all `/api/vault/encryption` hosted-policy calls, and keep enable/disable/unlock local. Sign-in gates for hosted vault (already), hosted inference without BYOK, hosted vault import, and 401 chat/status fallback. No e2e step — harnesses clear Clerk keys. Did not touch `main`.
+- Branch `cursor/guest-encryption-settings-6686` (merged onto `dev` @ `d83d088` / #125): Clerk-configured signed-out guests resolve `local-guest:` for `VaultEncryptionSettings`, skip all `/api/vault/encryption` hosted-policy calls, and keep enable/disable/unlock local. Sign-in gates for hosted vault (already), hosted inference without BYOK, hosted vault import, and 401 chat/status fallback. No e2e step — harnesses clear Clerk keys. Did not touch `main`.
+
+## Item 2 — BYOK guest adoption rewrap (2026-12-18)
+
+- **Implemented (merged to `dev` via [#125](https://github.com/rsinghal757/agentmem/pull/125) @ `d83d088`) — not independently verified.** Option A unwraps guest BYOK and rewraps under Clerk `userId` AAD during plaintext + encrypted adoption; unreadable credentials are not copied; encrypted-adoption rollback removes an unchanged destination BYOK write. Regressions: `byok-guest-adoption.test.ts`. BYOK secrets stay client-only.
 
 ## Item 1 — zero plaintext before successful encrypted adoption (2026-12-18)
 
@@ -14,8 +18,8 @@
 
 ## Wave 3 consolidated status (2026-12-18)
 
-- Docs consolidation: `docs/roadmap/17-wave3-acceptance-and-roadmap.md` holds **one** Status table and **one** Limitations list. Status phrase everywhere: **Implemented (merged to `dev`) — not independently verified**. No production deploy / no `main` merge (`main` @ `5ad0f11`). As of `dev` @ `bcea84f`.
-- Squash-merged to `dev`: #108 → … → #120 `d485031` → #121 `cee5ae0` (hosted vault/chat auth) → #122 `fbd0fe7` (retain-key rollback reseal) → #123 `d6902fc` (guest settings/Nostr gate) → #124 `bcea84f` (Item 1 plaintext sweep). Item 3 (signed-out guest encryption settings) is this PR.
+- Docs consolidation: `docs/roadmap/17-wave3-acceptance-and-roadmap.md` holds **one** Status table and **one** Limitations list. Status phrase everywhere: **Implemented (merged to `dev`) — not independently verified**. No production deploy / no `main` merge (`main` @ `5ad0f11`). As of `dev` @ `d83d088`.
+- Squash-merged to `dev`: #108 → … → #120 `d485031` → #121 `cee5ae0` → #122 `fbd0fe7` → #123 `d6902fc` → #124 `bcea84f` (Item 1) → #125 `d83d088` (Item 2 BYOK rewrap). Item 3 (signed-out guest encryption settings) is this PR.
 - Earlier Wave 3 hardening also merged to `dev`: #94–#104 (acceptance E2E, cleanup, Items 1–8, focused follow-ups 1–5, raw IDB + CI browser jobs).
 - **#116 deploy guard (merged `6447bd2`):** `next.config` refuses any `NEXT_PUBLIC_E2E_*` in deploy contexts and requires `AGENTMEM_ALLOW_E2E_HOOKS=1` for non-deploy CI/test bakes.
 
