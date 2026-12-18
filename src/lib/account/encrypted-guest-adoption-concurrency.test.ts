@@ -2434,7 +2434,10 @@ describe("P0 encrypted guest adoption concurrency", () => {
         path,
         plaintext: raw,
         noteId: head && !head.deleted ? head.noteId : undefined,
-        revisionId: head && !head.deleted ? head.currentRevisionId : undefined,
+        revisionId:
+          head && !head.deleted
+            ? (head.currentRevisionId ?? undefined)
+            : undefined,
       });
       const outcome = await inner.compareAndSetNoteContent(
         clerkId,
