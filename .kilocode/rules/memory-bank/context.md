@@ -2,7 +2,7 @@
 
 ## Item 1 — zero plaintext before successful encrypted adoption (2026-12-18)
 
-- In flight on `cursor/encrypted-adoption-plaintext-sweep-a5ec` (branched from `dev` @ `d6902fc` / #123): before declaring encrypted adoption success, scan all destination heads + `listAllRevisionsForUser` and CAS-reseal residual plaintext under the dest key (covers retry after `plaintext_reseal_failed`). Fail if anything remains unsealed. Regressions: tests 15–18 in `encrypted-guest-adoption-concurrency.test.ts`.
+- **Implemented (via [#124](https://github.com/rsinghal757/agentmem/pull/124), branched from `dev` @ `d6902fc` / #123) — not independently verified.** Before declaring encrypted adoption success, scan all destination heads + `listAllRevisionsForUser` and CAS-reseal residual plaintext under the dest key (covers retry after `plaintext_reseal_failed`). Fail if anything remains unsealed. Regressions: tests 15–18 in `encrypted-guest-adoption-concurrency.test.ts`.
 
 ## Gate guest settings / Nostr (merged to `dev`)
 
@@ -11,7 +11,7 @@
 ## Wave 3 consolidated status (2026-12-18)
 
 - Docs consolidation: `docs/roadmap/17-wave3-acceptance-and-roadmap.md` holds **one** Status table and **one** Limitations list. Status phrase everywhere: **Implemented (merged to `dev`) — not independently verified**. No production deploy / no `main` merge (`main` @ `5ad0f11`). As of `dev` @ `d6902fc`.
-- Squash-merged to `dev`: #108 → … → #120 `d485031` → #121 `cee5ae0` (hosted vault/chat auth) → #122 `fbd0fe7` (retain-key rollback reseal) → #123 `d6902fc` (guest settings/Nostr gate). Item 1 (success-path plaintext sweep) is this PR.
+- Squash-merged to `dev`: #108 → … → #120 `d485031` → #121 `cee5ae0` (hosted vault/chat auth) → #122 `fbd0fe7` (retain-key rollback reseal) → #123 `d6902fc` (guest settings/Nostr gate). Item 1 (success-path plaintext sweep) is [#124](https://github.com/rsinghal757/agentmem/pull/124).
 - Earlier Wave 3 hardening also merged to `dev`: #94–#104 (acceptance E2E, cleanup, Items 1–8, focused follow-ups 1–5, raw IDB + CI browser jobs).
 - **#116 deploy guard (merged `6447bd2`):** `next.config` refuses any `NEXT_PUBLIC_E2E_*` in deploy contexts and requires `AGENTMEM_ALLOW_E2E_HOOKS=1` for non-deploy CI/test bakes.
 
