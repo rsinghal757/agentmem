@@ -1,8 +1,12 @@
 # Active Context: Obsidian Memory Agent
 
+## Item 3 — Signed-out guest encryption settings (2026-12-18)
+
+- Branch `cursor/guest-encryption-settings-6686` from `dev` @ `d6902fc` (#123): Clerk-configured signed-out guests resolve `local-guest:` for `VaultEncryptionSettings`, skip all `/api/vault/encryption` hosted-policy calls, and keep enable/disable/unlock local. Sign-in gates for hosted vault (already), hosted inference without BYOK, hosted vault import, and 401 chat/status fallback. No e2e step — harnesses clear Clerk keys. Did not touch `main`.
+
 ## Gate guest settings / Nostr (2026-12-18)
 
-- In flight on `cursor/gate-guest-settings-nostr-546d` (rebased onto `dev` @ `fbd0fe7` / #122): `requireHostedUserId` on `/api/settings/inference`, `/api/settings/agent-permissions`, and every `/api/identity/nostr/*`. Guests persist inference prefs/consents, agent permissions, and relay settings on-device; client never calls those endpoints in guest mode. Guest hosted provider/model reaches `/api/chat` via selection-hint headers (`x-agentmem-hosted-provider-id` / `x-agentmem-hosted-model-id`) validated in `resolveInferenceForUser` (stored prefs still win for authenticated users; consent not bypassed). Guest Nostr↔Clerk linking disabled in UI. BYOK secrets stay client-only. Did not touch `encrypted-guest-adoption.ts`.
+- Merged to `dev` via #123 @ `d6902fc`: `requireHostedUserId` on `/api/settings/inference`, `/api/settings/agent-permissions`, and every `/api/identity/nostr/*`. Guests persist inference prefs/consents, agent permissions, and relay settings on-device; client never calls those endpoints in guest mode. Guest hosted provider/model reaches `/api/chat` via selection-hint headers. Guest Nostr↔Clerk linking disabled in UI. BYOK secrets stay client-only.
 
 ## Wave 3 consolidated status (2026-12-18)
 
