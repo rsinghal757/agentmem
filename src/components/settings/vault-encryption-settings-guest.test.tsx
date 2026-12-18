@@ -88,8 +88,10 @@ const fetchMock = mock(
 
 globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-mock.module("@clerk/nextjs", () => ({
-  useUser: () => ({ user: null, isLoaded: true }),
+// Mock the local Clerk bridge — not `@clerk/nextjs` directly. Other suites
+// (e.g. OnboardingDialog) stub `@clerk/nextjs` with a partial export surface;
+// bun keeps that stub, so a later `useAuth` import from `@clerk/nextjs` fails.
+mock.module("@/lib/clerk/use-clerk-auth", () => ({
   useAuth: () => ({
     userId: null,
     isSignedIn: false,

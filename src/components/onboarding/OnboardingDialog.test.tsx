@@ -12,6 +12,14 @@ Object.assign(globalThis as object, {
 mock.module("@clerk/nextjs", () => ({
   SignedIn: ({ children }: { children: unknown }) => children,
   SignedOut: () => null,
+  // Keep a usable auth surface so later files that still import from
+  // `@clerk/nextjs` are not left with a stub missing named exports.
+  useAuth: () => ({
+    userId: null,
+    isSignedIn: false,
+    isLoaded: true,
+  }),
+  useUser: () => ({ user: null, isLoaded: true }),
 }));
 
 mock.module("@/components/workspace/VaultModeProvider", () => ({

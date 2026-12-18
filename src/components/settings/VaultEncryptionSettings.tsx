@@ -6,9 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { VaultUnlockPanel } from "@/components/vault/VaultUnlockPanel";
-import { useAuth } from "@clerk/nextjs";
 import { getActiveAccountUserId } from "@/lib/account/account-scope";
 import { isAccountlessLocalGuestUserId } from "@/lib/account/local-guest-identity";
+import { useAuth } from "@/lib/clerk/use-clerk-auth";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { prepareLocalVaultEncryptionAtRest } from "@/lib/vault/client/encrypted-vault-at-rest";
 import {
