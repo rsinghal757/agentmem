@@ -1,6 +1,7 @@
 "use client";
 
 import { getActiveAccountUserId } from "@/lib/account/account-scope";
+import { LOCAL_GUEST_USER_ID_PREFIX } from "@/lib/account/local-guest-identity";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { fetchHostedEncryptionPolicy } from "./hosted-encryption-policy";
 import {
@@ -134,6 +135,19 @@ async function resolveHostedEncryptionEnabled(): Promise<{
   if (hostedEncryptionEnabledForTests !== undefined) {
     return {
       enabled: hostedEncryptionEnabledForTests,
+      policyUnknown: false,
+      policyError: null,
+    };
+  }
+  // Accountless local-guest vaults never authorize hosted storage; a 401 must not
+  // block local V1→V2 schema completion (treat hosted as definitively disabled).
+  const activeUserId = getActiveAccountUserId();
+  if (
+    typeof activeUserId === "string" &&
+    activeUserId.startsWith(LOCAL_GUEST_USER_ID_PREFIX)
+  ) {
+    return {
+      enabled: false,
       policyUnknown: false,
       policyError: null,
     };
