@@ -12,11 +12,15 @@ import {
   scopedStorageKey,
   type StorageDriver,
 } from "@/lib/account/user-scoped-storage";
+import { wrapByokApiKeyForStorage } from "./crypto";
 import {
   BYOK_CREDENTIALS_STORAGE_KEY,
+  keyHintFromApiKey,
   readByokApiKey,
   readByokCredentialRecord,
-  saveByokCredentials,
+  validateByokApiKeyFormat,
+  validateByokConfig,
+  type ByokCredentialRecordV1,
   type ByokStorageDriver,
 } from "./storage";
 
@@ -25,6 +29,78 @@ export type RewrapByokAdoptionResult =
   | { status: "skipped_destination_occupied" }
   | { status: "unreadable_skipped" }
   | { status: "rewrapped"; writtenRaw: string };
+
+function driverTag(driver: ByokStorageDriver): object {
+  return driver as object;
+}
+
+/**
+ * Build the destination record in memory (crypto) without writing storage.
+ * The final write must re-check that the destination slot is still empty.
+ */
+async function prepareRewrappedByokRecord(input: {
+  guestDriver: ByokStorageDriver;
+  clerkDriver: ByokStorageDriver;
+  guestUserId: string;
+  clerkUserId: string;
+  guestVaultKey?: Uint8Array | null;
+  destinationVaultKey?: Uint8Array | null;
+}): Promise<
+  | { status: "none" }
+  | { status: "unreadable_skipped" }
+  | { status: "prepared"; writtenRaw: string }
+> {
+  const guestRecord = readByokCredentialRecord(input.guestDriver);
+  if (!guestRecord) {
+    return { status: "none" };
+  }
+
+  const apiKey = await readByokApiKey(input.guestDriver, {
+    userId: input.guestUserId,
+    vaultKey: input.guestVaultKey,
+  });
+  if (!apiKey) {
+    return { status: "unreadable_skipped" };
+  }
+
+  const format = validateByokApiKeyFormat(apiKey);
+  if (!format.ok) {
+    return { status: "unreadable_skipped" };
+  }
+  const configCheck = validateByokConfig({
+    providerKind: guestRecord.providerKind,
+    providerId: guestRecord.providerId,
+    modelId: guestRecord.modelId,
+    baseUrl: guestRecord.baseUrl,
+    apiKey,
+  });
+  if (!configCheck.ok) {
+    return { status: "unreadable_skipped" };
+  }
+
+  const wrapped = await wrapByokApiKeyForStorage({
+    driverTag: driverTag(input.clerkDriver),
+    apiKey: apiKey.trim(),
+    providerId: guestRecord.providerId,
+    userId: input.clerkUserId,
+    vaultKey: input.destinationVaultKey,
+  });
+
+  const record: ByokCredentialRecordV1 = {
+    version: 1,
+    providerKind: guestRecord.providerKind,
+    providerId: guestRecord.providerId,
+    modelId: guestRecord.modelId.trim(),
+    baseUrl: guestRecord.baseUrl?.trim() || undefined,
+    keyHint: keyHintFromApiKey(apiKey),
+    wrapMode: wrapped.mode,
+    ivB64: wrapped.ivB64,
+    ctB64: wrapped.ctB64,
+    updatedAt: new Date().toISOString(),
+  };
+
+  return { status: "prepared", writtenRaw: JSON.stringify(record) };
+}
 
 export async function rewrapByokCredentialsForAdoption(input: {
   guestUserId: string;
@@ -52,43 +128,41 @@ export async function rewrapByokCredentialsForAdoption(input: {
     return { status: "none" };
   }
 
-  const guestRecord = readByokCredentialRecord(guestDriver);
-  if (!guestRecord) {
+  // Fast path: destination already has BYOK — never clobber.
+  if (readByokCredentialRecord(clerkDriver) != null) {
+    return { status: "skipped_destination_occupied" };
+  }
+  if (readByokCredentialRecord(guestDriver) == null) {
     return { status: "none" };
   }
+
+  // Crypto first (slow). Do not write until we re-check the destination slot.
+  const prepared = await prepareRewrappedByokRecord({
+    guestDriver,
+    clerkDriver,
+    guestUserId,
+    clerkUserId,
+    guestVaultKey: input.guestVaultKey,
+    destinationVaultKey: input.destinationVaultKey,
+  });
+  if (prepared.status !== "prepared") {
+    return prepared;
+  }
+
+  // Guard against a concurrent tab that filled the destination during wrap.
   if (readByokCredentialRecord(clerkDriver) != null) {
     return { status: "skipped_destination_occupied" };
   }
 
-  const apiKey = await readByokApiKey(guestDriver, {
-    userId: guestUserId,
-    vaultKey: input.guestVaultKey,
-  });
-  if (!apiKey) {
-    // Do not copy an unreadable credential — destination must not look configured.
-    return { status: "unreadable_skipped" };
-  }
-
-  await saveByokCredentials(
-    clerkDriver,
-    {
-      providerKind: guestRecord.providerKind,
-      providerId: guestRecord.providerId,
-      modelId: guestRecord.modelId,
-      baseUrl: guestRecord.baseUrl,
-      apiKey,
-    },
-    {
-      userId: clerkUserId,
-      vaultKey: input.destinationVaultKey,
-    },
-  );
+  clerkDriver.setItem(BYOK_CREDENTIALS_STORAGE_KEY, prepared.writtenRaw);
 
   const writtenRaw = clerkDriver.getItem(BYOK_CREDENTIALS_STORAGE_KEY);
-  if (!writtenRaw) {
-    return { status: "unreadable_skipped" };
+  if (writtenRaw !== prepared.writtenRaw) {
+    // Another writer won the slot after our setItem — do not claim ownership
+    // (rollback must not delete their credentials).
+    return { status: "skipped_destination_occupied" };
   }
-  return { status: "rewrapped", writtenRaw };
+  return { status: "rewrapped", writtenRaw: prepared.writtenRaw };
 }
 
 /**

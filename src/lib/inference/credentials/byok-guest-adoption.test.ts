@@ -165,6 +165,65 @@ describe("BYOK guest → signed-in adoption (option A rewrap)", () => {
     expect(await readByokApiKey(guestDriver, { userId: guest })).toBe(API_KEY);
   });
 
+  test("rewrap skips when destination BYOK appears before the final write", async () => {
+    const guestId = "local-guest:byok-race";
+    const clerkId = "user_clerk_byok_race";
+    await bindAccountScope({ userId: guestId, rememberedUserId: guestId });
+    const guestDriver = getAccountScopedStorageDriver(guestId)!;
+    await saveByokCredentials(
+      guestDriver,
+      {
+        providerKind: "openai",
+        providerId: "openai",
+        modelId: "gpt-4o-mini",
+        apiKey: API_KEY,
+      },
+      { userId: guestId },
+    );
+
+    let byokReads = 0;
+    const racingBase = {
+      getItem: (k: string) => {
+        if (k === scopedStorageKey(BYOK_CREDENTIALS_STORAGE_KEY, clerkId)) {
+          byokReads += 1;
+          // After the initial empty check, inject a concurrent destination
+          // credential so the post-prepare write guard must skip.
+          if (byokReads >= 2 && ls.getItem(k) == null) {
+            ls.setItem(
+              k,
+              JSON.stringify({
+                version: 1,
+                providerKind: "openai",
+                providerId: "openai",
+                modelId: "gpt-4o-mini",
+                keyHint: "zzzz",
+                wrapMode: "device",
+                ivB64: "dGVzdGl2",
+                ctB64: "dGVzdGN0",
+                updatedAt: new Date().toISOString(),
+              }),
+            );
+          }
+        }
+        return ls.getItem(k);
+      },
+      setItem: (k: string, v: string) => ls.setItem(k, v),
+      removeItem: (k: string) => ls.removeItem(k),
+    };
+
+    await bindAccountScope({ userId: clerkId, rememberedUserId: clerkId });
+    const result = await rewrapByokCredentialsForAdoption({
+      guestUserId: guestId,
+      clerkUserId: clerkId,
+      base: racingBase,
+    });
+    expect(result.status).toBe("skipped_destination_occupied");
+    const clerkDriver = getAccountScopedStorageDriver(clerkId)!;
+    // Destination slot must still hold the concurrent record (hint zzzz), not guest.
+    expect(readByokCredentialRecord(clerkDriver)?.keyHint).toBe("zzzz");
+    expect(await readByokApiKey(guestDriver, { userId: guestId })).toBe(API_KEY);
+  });
+
   test("rollback leaves no half-rewrapped BYOK on the destination", async () => {
     const guestId = "local-guest:byok-rollback";
     const clerkId = "user_clerk_byok_rollback";

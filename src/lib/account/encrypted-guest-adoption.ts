@@ -19,6 +19,11 @@
  * plaintext under the retained key (or emit `plaintext_reseal_failed`) — never
  * leave plaintext while encryption stays enabled, and never remove a key that
  * surviving ciphertext needs; leave guest intact.
+ *
+ * Before declaring success, scan every destination head and every revision
+ * (`listAllRevisionsForUser`) and CAS-reseal residual plaintext under the
+ * destination key (e.g. leftover from a prior `plaintext_reseal_failed`
+ * rollback). Anything still plaintext fails the adoption — never report success.
  */
 
 import {
@@ -1383,6 +1388,27 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
     ) {
       keysMigrated.push(BYOK_CREDENTIALS_STORAGE_KEY);
     }
+
+    // Success gate: encryption-enabled destinations must have zero plaintext
+    // heads/revisions. Repairs residual plaintext from a prior
+    // plaintext_reseal_failed rollback (or any other leftover) via CAS under
+    // the destination key; refuse success if anything remains unsealed.
+    // Keep byokRewrapWrittenRaw until this passes so failure still rolls BYOK back.
+    if (readVaultEncryptionEnabled(clerkDriver)) {
+      const residualConflicts = await resealAllPlaintextUnderRetainedKey({
+        underlying,
+        clerkUserId: input.clerkUserId,
+        session: clerkSession,
+      });
+      if (residualConflicts.length > 0) {
+        throw new EncryptedGuestAdoptionError(
+          "reseal_failed",
+          "destination_plaintext_remains_before_success",
+          { rollbackConflicts: residualConflicts },
+        );
+      }
+    }
+
     // Adoption succeeded — keep the rewrapped BYOK (do not roll it back).
     byokRewrapWrittenRaw = null;
 
