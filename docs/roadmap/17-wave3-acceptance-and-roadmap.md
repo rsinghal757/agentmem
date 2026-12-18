@@ -3,7 +3,7 @@
 **Date:** 2026-12-17  
 **Canonical 15-step scenario:** [`00-master-plan.md`](./00-master-plan.md) §8 “End-to-end MVP scenario” / checklist in [`09-product-requirements.md`](./09-product-requirements.md)
 
-## Status (as of `dev` @ `4f8c4f6`)
+## Status (as of `dev` @ `d485031`)
 
 All rows below are **Implemented (merged to `dev`) — not independently verified**. Independent verification is a separate reviewer pass later. No production deploy and no `main` merge from this wave.
 
