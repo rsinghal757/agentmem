@@ -65,6 +65,13 @@ import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import { VaultNoteAlreadyExistsError } from "@/lib/vault/errors";
 import type { VaultStorage } from "@/types/vault";
 import {
+  BYOK_CREDENTIALS_STORAGE_KEY,
+} from "@/lib/inference/credentials/storage";
+import {
+  rewrapByokCredentialsForAdoption,
+  rollbackRewrappedByokCredentialsIfUnchanged,
+} from "@/lib/inference/credentials/adoption-rewrap";
+import {
   isLocalGuestUserId,
   type AdoptLocalGuestVaultResult,
 } from "./local-guest-identity";
@@ -390,11 +397,13 @@ function migrateNonVaultIsolatedKeys(input: {
   const keysMigrated: string[] = [];
   for (const logicalKey of ACCOUNT_ISOLATED_STORAGE_KEYS) {
     // Wrap / encryption flags are handled explicitly during reseal setup.
+    // BYOK is AAD-bound to userId — rewrapped earlier, never byte-copied.
     if (
       logicalKey === "0xmem.vault.wrapped-key" ||
       logicalKey === "0xmem.vault.encryption-enabled" ||
       logicalKey === "0xmem.vault.wrapped-key-pending" ||
-      logicalKey === "0xmem.vault.rotation-state"
+      logicalKey === "0xmem.vault.rotation-state" ||
+      logicalKey === BYOK_CREDENTIALS_STORAGE_KEY
     ) {
       continue;
     }
@@ -695,9 +704,20 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
   let notesImported = 0;
   let notesSkipped = 0;
   let notesConflicted = 0;
+  /** Exact BYOK record bytes written during rewrap; cleared on rollback. */
+  let byokRewrapWrittenRaw: string | null = null;
 
   const rollbackDestination = async (): Promise<AdoptionRollbackConflict[]> => {
     const conflicts: AdoptionRollbackConflict[] = [];
+
+    if (byokRewrapWrittenRaw != null) {
+      rollbackRewrappedByokCredentialsIfUnchanged({
+        clerkUserId: input.clerkUserId,
+        base,
+        writtenRaw: byokRewrapWrittenRaw,
+      });
+      byokRewrapWrittenRaw = null;
+    }
 
     for (const imported of importedNotes) {
       try {
@@ -1223,6 +1243,20 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
 
     await clerkStorage.prepareEncryptionAtRest(input.clerkUserId);
 
+    // Rewrap BYOK under destination AAD before note import so a later failure
+    // can roll the destination credential slot back (never leave guest-sealed
+    // ciphertext looking "configured" for the Clerk identity).
+    const byokRewrap = await rewrapByokCredentialsForAdoption({
+      guestUserId: input.guestUserId,
+      clerkUserId: input.clerkUserId,
+      base,
+      guestVaultKey: guestSession.getUnlocked()?.vaultKey ?? null,
+      destinationVaultKey: clerkSession.getUnlocked()?.vaultKey ?? null,
+    });
+    if (byokRewrap.status === "rewrapped") {
+      byokRewrapWrittenRaw = byokRewrap.writtenRaw;
+    }
+
     const paths = await underlying.list(input.guestUserId, "", true);
     for (const path of paths) {
       let plaintext: string | null;
@@ -1343,6 +1377,14 @@ export async function adoptEncryptedLocalGuestVaultOnSignIn(input: {
     ) {
       keysMigrated.push("0xmem.vault.wrapped-key");
     }
+    if (
+      byokRewrapWrittenRaw != null &&
+      !keysMigrated.includes(BYOK_CREDENTIALS_STORAGE_KEY)
+    ) {
+      keysMigrated.push(BYOK_CREDENTIALS_STORAGE_KEY);
+    }
+    // Adoption succeeded — keep the rewrapped BYOK (do not roll it back).
+    byokRewrapWrittenRaw = null;
 
     return {
       notesImported,
