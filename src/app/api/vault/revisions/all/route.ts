@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 import { getVaultStorage } from "@/lib/vault/storage";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 
 /** GET — all revision rows for the user (raw ciphertext for client-side sealing). */
 export async function GET() {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

@@ -14,6 +14,7 @@ import {
   resetAccountScopeForTests,
   setAccountScopeStorageForTests,
 } from "@/lib/account/account-scope";
+import { LOCAL_GUEST_USER_ID_PREFIX } from "@/lib/account/local-guest-identity";
 import { countV1EnvelopesAtRest } from "@/lib/crypto/note-migration";
 import {
   decryptNoteContent,
@@ -40,6 +41,31 @@ import {
   setV1V2MigrationStorageForTests,
   stopV1V2MigrationLifecycle,
 } from "./v1-v2-migration-lifecycle";
+
+/** Injected policy fetcher — immune to acceptance-fetch mock.module pollution. */
+function failingHostedPolicyFetcher(status = 401): {
+  callCount: () => number;
+  fetcher: () => Promise<{
+    ok: false;
+    kind: "http";
+    status: number;
+    message: string;
+  }>;
+} {
+  let calls = 0;
+  return {
+    callCount: () => calls,
+    fetcher: async () => {
+      calls += 1;
+      return {
+        ok: false as const,
+        kind: "http" as const,
+        status,
+        message: "Unauthorized",
+      };
+    },
+  };
+}
 
 function memoryDriver() {
   const store = new Map<string, string>();
@@ -349,5 +375,112 @@ describe("hosted V1→V2 production lifecycle resume", () => {
     expect(peekEnvelopeCipherVersion((await hostedStorage.read(userId, "notes/locked.md"))!)).toBe(
       1,
     );
+  });
+
+  test("authenticated user: hosted policy fetch failure yields policyUnknown (partial)", async () => {
+    // Drive the policy-fetch path (no hostedEncryptionEnabled override).
+    const probe = failingHostedPolicyFetcher(401);
+    setV1V2MigrationStorageForTests({
+      localStorage,
+      hostedStorage,
+      hostedEncryptionPolicyFetcher: probe.fetcher,
+    });
+    await writeV1Placeholder({
+      storage: localStorage,
+      unlocked: getVaultKeySession().requireUnlocked(),
+      userId,
+      path: "notes/auth-policy.md",
+      plaintext: "auth-policy",
+    });
+
+    const snap = await resumeV1V2MigrationIfNeeded(userId);
+    expect(probe.callCount()).toBeGreaterThan(0);
+    expect(snap.phase).toBe("partial");
+    expect(snap.progress?.complete).not.toBe(true);
+    expect(snap.error).toMatch(/Unauthorized|hosted_encryption_policy/i);
+    // Schema must not flip while hosted policy is unknown.
+    expect(readNoteCipherSchemaVersionForUser(userId)).toBe(1);
+  });
+});
+
+describe("local-guest V1→V2 lifecycle (hosted policy skip)", () => {
+  const passphrase = "local-guest-v1v2-passphrase";
+  let userId: string;
+  let localStorage: InMemoryVaultStorage;
+  let hostedStorage: InMemoryVaultStorage;
+
+  beforeEach(async () => {
+    setPbkdf2IterationsOverrideForTests(1_000);
+    resetV1V2MigrationRuntimeForTests();
+    stopV1V2MigrationLifecycle();
+    await resetAccountScopeForTests();
+    resetVaultKeySessionForTests(null);
+
+    userId = `${LOCAL_GUEST_USER_ID_PREFIX}v1v2-${randomUUID()}`;
+    const baseDriver = memoryDriver();
+    setAccountScopeStorageForTests(baseDriver.driver);
+    await bindAccountScope({ userId, rememberedUserId: userId });
+
+    const scoped = getAccountScopedStorageDriver(userId)!;
+    const session = new VaultKeySession(scoped);
+    resetVaultKeySessionForTests(session);
+    await session.enableEncryption({
+      passphrase,
+      acknowledgedLockout: true,
+    });
+
+    localStorage = new InMemoryVaultStorage();
+    hostedStorage = new InMemoryVaultStorage();
+    // No hostedEncryptionEnabled override — must exercise resolveHostedEncryptionEnabled.
+    setV1V2MigrationStorageForTests({
+      localStorage,
+      hostedStorage,
+    });
+  });
+
+  afterEach(async () => {
+    stopV1V2MigrationLifecycle();
+    resetV1V2MigrationRuntimeForTests();
+    resetVaultKeySessionForTests(null);
+    await resetAccountScopeForTests();
+    setAccountScopeStorageForTests(null);
+    setPbkdf2IterationsOverrideForTests(null);
+  });
+
+  test("encrypted local-guest completes local V1→V2 without hosted policy fetch", async () => {
+    /**
+     * REPRO / regression: on 61634b4, resolveHostedEncryptionEnabled fetched
+     * /api/vault/encryption, got 401, set policyUnknown, and left migration
+     * permanently partial (flipSchemaOnComplete=false). Guest local-first must
+     * complete with schema v2 and zero hosted policy fetches.
+     */
+    const probe = failingHostedPolicyFetcher(401);
+    setV1V2MigrationStorageForTests({
+      localStorage,
+      hostedStorage,
+      hostedEncryptionPolicyFetcher: probe.fetcher,
+    });
+    const session = getVaultKeySession();
+    await writeV1Placeholder({
+      storage: localStorage,
+      unlocked: session.requireUnlocked(),
+      userId,
+      path: "notes/guest-local.md",
+      plaintext: "guest-local-v1",
+    });
+    expect((await countV1EnvelopesAtRest(localStorage, userId)).total).toBeGreaterThan(0);
+    expect(readNoteCipherSchemaVersionForUser(userId)).toBe(1);
+
+    const snap = await resumeV1V2MigrationIfNeeded(userId);
+    expect(probe.callCount()).toBe(0);
+    expect(snap.phase).toBe("complete");
+    expect(snap.progress?.complete).toBe(true);
+    expect(snap.progress?.remainingV1).toBe(0);
+    expect(snap.progress?.errors).toBe(0);
+    expect(snap.error).toBeNull();
+    expect(readNoteCipherSchemaVersionForUser(userId)).toBe(2);
+
+    const raw = await localStorage.read(userId, "notes/guest-local.md");
+    expect(peekEnvelopeCipherVersion(raw!)).toBe(2);
   });
 });

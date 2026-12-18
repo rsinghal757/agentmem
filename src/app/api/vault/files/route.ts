@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getPolicyVaultStorage, getVaultStorage } from "@/lib/vault/storage";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import { hostedVaultReadMetadata } from "@/lib/vault/server/encryption-policy";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 import { normalizeVaultPath } from "@/lib/vault/paths";
 import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
 import {
@@ -17,7 +17,7 @@ import { readVaultNoteSnapshot } from "@/lib/vault/note-snapshot";
 
 /** GET /api/vault/files?path=&recursive=false — List vault files */
 export async function GET(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -40,7 +40,7 @@ export async function GET(request: Request) {
 
 /** POST /api/vault/files — Read a specific file */
 export async function POST(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -85,7 +85,7 @@ export async function POST(request: Request) {
 
 /** PUT /api/vault/files — Write/update a file */
 export async function PUT(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -175,7 +175,7 @@ export async function PUT(request: Request) {
 
 /** DELETE /api/vault/files — Delete a file */
 export async function DELETE(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

@@ -7,6 +7,7 @@ const userId = "cas-route-user";
 
 mock.module("@/lib/auth", () => ({
   requireUserId: async () => userId,
+  requireHostedUserId: async () => userId,
 }));
 
 mock.module("@/lib/vault/storage", () => ({

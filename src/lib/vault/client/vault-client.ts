@@ -39,15 +39,15 @@ import {
 } from "@/lib/vault/expected-revision-mutation";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import { isVaultNoteContentMissing } from "@/lib/vault/retrieval/vault-note-content";
-import { acceptanceFetch } from "@/lib/acceptance/acceptance-fetch";
+import { hostedStorageFetch } from "@/lib/acceptance/acceptance-fetch";
 
-/** Hosted vault HTTP with accountless/acceptance identity headers when needed. */
+/** Hosted vault HTTP — Clerk cookies or gated acceptance identity only (never guest headers). */
 function vaultFetch(
   input: RequestInfo | URL,
   init?: RequestInit,
   userId?: string | null,
 ): Promise<Response> {
-  return acceptanceFetch(input, init, userId);
+  return hostedStorageFetch(input, init, userId);
 }
 
 export type VaultFileListResponse = { files: string[]; count: number };

@@ -165,6 +165,24 @@ describe("P2-1 accountless local-first onboarding", () => {
     expect(read.content).toBe("# Hello local");
     expect(hostedCalls).toEqual([]);
 
+    // Create → edit → "reload" (re-read via local IndexedDB path) with zero hosted calls.
+    await vaultClientWriteFile(
+      "local",
+      started.userId,
+      "inbox/first.md",
+      "# Hello local\n\nEdited offline.",
+    );
+    const edited = await vaultClientReadFile("local", started.userId, "inbox/first.md");
+    expect(edited.content).toBe("# Hello local\n\nEdited offline.");
+    // Simulate reload: new local client read under the same guest id.
+    const afterReload = await vaultClientReadFile(
+      "local",
+      ensureLocalGuestVaultUserId(),
+      "inbox/first.md",
+    );
+    expect(afterReload.content).toBe("# Hello local\n\nEdited offline.");
+    expect(hostedCalls).toEqual([]);
+
     // Guest settings live under ::user:<guestId>, never unscoped / Clerk.
     const guestDriver = getAccountScopedStorageDriver(started.userId)!;
     guestDriver.setItem(

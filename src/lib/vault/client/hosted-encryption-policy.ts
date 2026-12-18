@@ -22,9 +22,9 @@ async function defaultVaultApiFetch(
   input: RequestInfo | URL,
   init?: RequestInit,
 ): Promise<Response> {
-  // Accountless / acceptance identity headers (Clerk cookie auth unchanged).
-  const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
-  return acceptanceFetch(input, init);
+  // Hosted storage auth only (Clerk cookies or gated acceptance — never guest headers).
+  const { hostedStorageFetch } = await import("@/lib/acceptance/acceptance-fetch");
+  return hostedStorageFetch(input, init);
 }
 
 export async function fetchHostedEncryptionPolicy(

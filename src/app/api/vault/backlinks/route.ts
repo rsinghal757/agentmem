@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getBacklinks } from "@/lib/vault/graph";
 import { getVaultStorage } from "@/lib/vault/storage";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 
 /** GET /api/vault/backlinks?path=… — inbound links for a note */
 export async function GET(request: NextRequest) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

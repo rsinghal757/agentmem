@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 import { getPolicyVaultStorage, getVaultStorage } from "@/lib/vault/storage";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 
 /** GET /api/vault/revisions?noteId= — List revisions for a note */
 export async function GET(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -34,7 +34,7 @@ export async function GET(request: Request) {
 
 /** POST /api/vault/revisions — Restore a historical revision */
 export async function POST(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

@@ -69,6 +69,11 @@ mock.module("@/lib/acceptance/acceptance-fetch", () => ({
     init?: RequestInit,
     _userId?: string | null,
   ) => fetchMock(input, init),
+  hostedStorageFetch: (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+    _userId?: string | null,
+  ) => fetchMock(input, init),
 }));
 
 type ReactDomClient = typeof import("react-dom/client");

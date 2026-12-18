@@ -1,8 +1,12 @@
 "use client";
 
 import { getActiveAccountUserId } from "@/lib/account/account-scope";
+import { LOCAL_GUEST_USER_ID_PREFIX } from "@/lib/account/local-guest-identity";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
-import { fetchHostedEncryptionPolicy } from "./hosted-encryption-policy";
+import {
+  fetchHostedEncryptionPolicy,
+  type HostedPolicySyncResult,
+} from "./hosted-encryption-policy";
 import {
   countV1EnvelopesAtRestForMigration,
   readNoteCipherSchemaVersionForUser,
@@ -49,6 +53,9 @@ let interruptAfterUpgradesForTests: number | undefined;
 let localStorageForTests: VaultStorage | undefined;
 let hostedStorageForTests: VaultStorage | undefined;
 let hostedEncryptionEnabledForTests: boolean | undefined;
+let hostedEncryptionPolicyFetcherForTests:
+  | (() => Promise<HostedPolicySyncResult>)
+  | undefined;
 
 export function readV1V2MigrationRuntimeSnapshot(): V1V2MigrationRuntimeSnapshot {
   return {
@@ -97,6 +104,7 @@ export function resetV1V2MigrationRuntimeForTests(): void {
   localStorageForTests = undefined;
   hostedStorageForTests = undefined;
   hostedEncryptionEnabledForTests = undefined;
+  hostedEncryptionPolicyFetcherForTests = undefined;
   snapshot = { ...IDLE_SNAPSHOT };
   listeners.clear();
 }
@@ -109,6 +117,8 @@ export function setV1V2MigrationStorageForTests(options: {
   localStorage?: VaultStorage | null;
   hostedStorage?: VaultStorage | null;
   hostedEncryptionEnabled?: boolean | null;
+  /** Injected policy fetch for tests (avoids globalThis.fetch / mock.module pollution). */
+  hostedEncryptionPolicyFetcher?: (() => Promise<HostedPolicySyncResult>) | null;
 }): void {
   localStorageForTests = options.localStorage ?? undefined;
   hostedStorageForTests = options.hostedStorage ?? undefined;
@@ -116,6 +126,11 @@ export function setV1V2MigrationStorageForTests(options: {
     options.hostedEncryptionEnabled === null || options.hostedEncryptionEnabled === undefined
       ? undefined
       : options.hostedEncryptionEnabled;
+  hostedEncryptionPolicyFetcherForTests =
+    options.hostedEncryptionPolicyFetcher === null ||
+    options.hostedEncryptionPolicyFetcher === undefined
+      ? undefined
+      : options.hostedEncryptionPolicyFetcher;
 }
 
 function buildRunOptions(): RunUpgradeV1EnvelopesToV2Options {
@@ -138,7 +153,22 @@ async function resolveHostedEncryptionEnabled(): Promise<{
       policyError: null,
     };
   }
-  const policy = await fetchHostedEncryptionPolicy();
+  // Accountless local-guest vaults never authorize hosted storage; a 401 must not
+  // block local V1→V2 schema completion (treat hosted as definitively disabled).
+  const activeUserId = getActiveAccountUserId();
+  if (
+    typeof activeUserId === "string" &&
+    activeUserId.startsWith(LOCAL_GUEST_USER_ID_PREFIX)
+  ) {
+    return {
+      enabled: false,
+      policyUnknown: false,
+      policyError: null,
+    };
+  }
+  const policy = hostedEncryptionPolicyFetcherForTests
+    ? await hostedEncryptionPolicyFetcherForTests()
+    : await fetchHostedEncryptionPolicy();
   if (!policy.ok) {
     return {
       enabled: false,

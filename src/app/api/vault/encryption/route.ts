@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 import { getVaultEncryptionSettingsStorage } from "@/lib/vault/encryption-settings-storage";
 
 /** GET — server-side ciphertext-only transport flag (no key material). */
 export async function GET() {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -17,7 +17,7 @@ export async function GET() {
 
 /** PUT — opt-in only; client enables after local wrap is created. */
 export async function PUT(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

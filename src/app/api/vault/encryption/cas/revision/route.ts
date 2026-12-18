@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import { getVaultStorage } from "@/lib/vault/storage";
 
 /** PUT — atomic compare-and-set on hosted revision ciphertext. */
 export async function PUT(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

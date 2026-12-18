@@ -4,6 +4,8 @@ let mockUserId: string | null = "user-a";
 
 mock.module("@/lib/auth", () => ({
   requireUserId: async () => mockUserId,
+  requireHostedUserId: async () =>
+    mockUserId?.startsWith("local-guest:") ? null : mockUserId,
 }));
 
 mock.module("@/lib/inference/resolve", () => ({

@@ -4,7 +4,7 @@
  * must work end-to-end.
  */
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
-import { requireUserId } from "@/lib/auth";
+import { requireUserId, requireHostedUserId } from "@/lib/auth";
 import {
   getIdentityProvider,
   setIdentityProvider,
@@ -16,7 +16,11 @@ import {
   parseAccountlessUserIdHeader,
 } from "@/lib/identity/accountless-provider";
 import { resetAcceptanceE2EBootstrapForTests } from "@/lib/acceptance/bootstrap";
-import { buildAcceptanceE2EHeaders } from "@/lib/acceptance/client-headers";
+import {
+  buildAcceptanceE2EHeaders,
+  buildHostedStorageAuthHeaders,
+  canAttemptHostedStorageAuth,
+} from "@/lib/acceptance/client-headers";
 import {
   resolveInferenceForUser,
   InferenceResolveError,
@@ -126,12 +130,30 @@ describe("accountless production mode (Item 5)", () => {
     expect(headers["x-acceptance-user-id"]).toBeUndefined();
   });
 
+  test("hosted storage headers never attach local-guest id", () => {
+    expect(buildHostedStorageAuthHeaders("local-guest:test-1")).toEqual({});
+    expect(canAttemptHostedStorageAuth()).toBe(false);
+  });
+
   test("requireUserId returns null (no 500) without Clerk and without guest header", async () => {
     mock.module("next/headers", () => ({
       headers: async () => new Headers(),
     }));
     setIdentityProvider(new AccountlessIdentityProvider());
     expect(await requireUserId()).toBeNull();
+  });
+
+  test("requireHostedUserId rejects local-guest ids even when accountless provider resolves them", async () => {
+    mock.module("next/headers", () => ({
+      headers: async () => {
+        const h = new Headers();
+        h.set(ACCOUNTLESS_USER_HEADER, "local-guest:hosted-must-reject");
+        return h;
+      },
+    }));
+    setIdentityProvider(new AccountlessIdentityProvider());
+    expect(await requireUserId()).toBe("local-guest:hosted-must-reject");
+    expect(await requireHostedUserId()).toBeNull();
   });
 
   test("guest BYOK in accountless local mode requires explicit client consent", async () => {

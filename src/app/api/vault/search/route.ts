@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { vaultSearch } from "@/lib/vault/search";
 import { getVaultStorage } from "@/lib/vault/storage";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 
 /** GET /api/vault/search?q=query&mode=fulltext&limit=5 */
 export async function GET(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

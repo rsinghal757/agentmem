@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAgentUIStreamResponse } from "ai";
 import { createAgent } from "@/lib/agent/agent";
 import { requireUserId } from "@/lib/auth";
+import { LOCAL_GUEST_USER_ID_PREFIX } from "@/lib/account/local-guest-identity";
 import { getInferenceRegistry } from "@/lib/inference/registry";
 import { getInferencePreferencesStorage } from "@/lib/inference/preferences/storage";
 import {
@@ -64,6 +65,24 @@ export async function POST(request: Request) {
           ...agentMaxStepsResponseFields(),
         },
         { status: routing.status },
+      ),
+    );
+  }
+
+  // Guest partition keys must never drive hosted vault tools / server storage.
+  if (
+    routing.vaultMode === "hosted" &&
+    userId.startsWith(LOCAL_GUEST_USER_ID_PREFIX)
+  ) {
+    return withAgentMaxStepsHeaders(
+      NextResponse.json(
+        {
+          error: "Unauthorized",
+          message:
+            "Hosted vault chat requires an authenticated identity. Sign in, or use local vault mode.",
+          ...agentMaxStepsResponseFields(),
+        },
+        { status: 401 },
       ),
     );
   }

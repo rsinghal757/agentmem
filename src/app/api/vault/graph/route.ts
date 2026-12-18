@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { buildVaultGraph } from "@/lib/vault/graph";
 import { getVaultStorage } from "@/lib/vault/storage";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 
 /** GET /api/vault/graph — Return D3-compatible graph data */
 export async function GET() {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
