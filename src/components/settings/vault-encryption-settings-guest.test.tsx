@@ -327,17 +327,15 @@ describe("VaultEncryptionSettings: Clerk configured + signed out guest", () => {
     await flushEffects();
     expect(getVaultKeySession().isUnlocked()).toBe(true);
 
-    // Disable locally (preference off) without hosted sync.
-    const disableBtn = asButton(
-      Array.from(mountTarget.querySelectorAll("button")).find(
-        (el) => el.getAttribute("data-testid") === "disable-vault-encryption",
-      ),
-    );
-    expect(disableBtn, "disable control must be present when unlocked").toBeTruthy();
-    await act(async () => {
-      disableBtn.click();
-    });
-    await flushEffects();
+    // Disable via the existing session API (no UI disable path on `dev` —
+    // `disableEncryptionPreference` has no production callers). A settings
+    // button was rejected: it left existing ciphertext with no unlock path.
+    // Asserting the session API keeps the same local-first guarantees
+    // (flag false, zero hosted-policy calls) at least as strictly as a click.
+    expect(
+      mountTarget.querySelector('[data-testid="disable-vault-encryption"]'),
+    ).toBeNull();
+    getVaultKeySession().disableEncryptionPreference();
     expect(getVaultKeySession().isEncryptionEnabled()).toBe(false);
     expect(
       hostedPolicyCalls,

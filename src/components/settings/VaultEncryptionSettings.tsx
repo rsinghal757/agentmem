@@ -239,25 +239,6 @@ function VaultEncryptionSettingsInner({
     refresh();
   }
 
-  function handleDisable() {
-    setError(null);
-    setServerSyncError(null);
-    session.disableEncryptionPreference();
-    setServerFlag(null);
-    refresh();
-    // Hosted policy sync for disable is signed-in only; guests stay local-first.
-    if (!skipHostedPolicy) {
-      void syncHostedEncryptionPolicy(false).then((sync) => {
-        if (sync.ok) {
-          setServerFlag(sync.state);
-          setServerSyncError(null);
-        } else {
-          setServerSyncError(sync.message);
-        }
-      });
-    }
-  }
-
   function handleExportWrap() {
     const record = session.getWrappedRecord();
     setExportedWrap(record ? JSON.stringify(record, null, 2) : null);
@@ -444,14 +425,6 @@ function VaultEncryptionSettingsInner({
                     data-testid="lock-vault-session"
                   >
                     Lock session
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={handleDisable}
-                    data-testid="disable-vault-encryption"
-                    disabled={busy}
-                  >
-                    Disable encryption
                   </Button>
                 </div>
                 <div className="rounded-md border p-3 space-y-2">
