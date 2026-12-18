@@ -68,7 +68,6 @@ if (!globalThis.crypto?.subtle) {
 }
 
 const hostedPolicyCalls: string[] = [];
-const prepareAtRestCalls: string[] = [];
 
 const fetchMock = mock(
   async (
@@ -99,11 +98,9 @@ mock.module("@/lib/clerk/use-clerk-auth", () => ({
   }),
 }));
 
-mock.module("@/lib/vault/client/encrypted-vault-at-rest", () => ({
-  prepareLocalVaultEncryptionAtRest: async (userId: string) => {
-    prepareAtRestCalls.push(userId);
-  },
-}));
+// Do not mock prepareLocalVaultEncryptionAtRest: other suites may already have
+// bound the real module (bun mock.module does not rewire), which made CI flake
+// on prepareAtRestCalls. Local enable is proven via session state below.
 
 mock.module("@/lib/acceptance/acceptance-fetch", () => ({
   acceptanceFetch: (
@@ -202,14 +199,26 @@ async function flushEffects() {
   });
 }
 
+async function waitUntil(
+  predicate: () => boolean,
+  label: string,
+  attempts = 40,
+): Promise<void> {
+  for (let i = 0; i < attempts; i += 1) {
+    if (predicate()) return;
+    await flushEffects();
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
 describe("VaultEncryptionSettings: Clerk configured + signed out guest", () => {
   let mountTarget: ReturnType<typeof dom.document.createElement>;
   let root: ReturnType<ReactDomClient["createRoot"]>;
   let ls: ReturnType<typeof memoryStorage>;
 
   beforeEach(async () => {
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_item3_guest_enc";
     hostedPolicyCalls.length = 0;
-    prepareAtRestCalls.length = 0;
     fetchMock.mockClear();
     ls = memoryStorage();
     setAccountScopeStorageForTests(ls);
@@ -282,23 +291,30 @@ describe("VaultEncryptionSettings: Clerk configured + signed out guest", () => {
     await act(async () => {
       enableBtn.click();
     });
-    await flushEffects();
-    await flushEffects();
+    await waitUntil(
+      () => getVaultKeySession().isEncryptionEnabled() && getVaultKeySession().isUnlocked(),
+      "local encryption enable + unlock",
+    );
+    await waitUntil(
+      () =>
+        Boolean(
+          mountTarget.querySelector('[data-testid="lock-vault-session"]'),
+        ),
+      "lock session control after enable",
+    );
 
     expect(
       hostedPolicyCalls,
       `hosted policy calls after enable: ${hostedPolicyCalls.join(", ")}`,
     ).toEqual([]);
-    expect(prepareAtRestCalls).toEqual([GUEST_ID]);
     expect(getVaultKeySession().isEncryptionEnabled()).toBe(true);
     expect(getVaultKeySession().isUnlocked()).toBe(true);
     expect(mountTarget.textContent).not.toMatch(/Hosted policy not synced/i);
+    expect(mountTarget.textContent).not.toMatch(/Enable failed/i);
 
     // Lock + unlock locally (no hosted policy).
     const lockBtn = asButton(
-      Array.from(mountTarget.querySelectorAll("button")).find(
-        (el) => el.getAttribute("data-testid") === "lock-vault-session",
-      ),
+      mountTarget.querySelector('[data-testid="lock-vault-session"]'),
     );
     expect(lockBtn).toBeTruthy();
     await act(async () => {
