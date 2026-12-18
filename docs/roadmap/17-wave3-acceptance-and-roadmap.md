@@ -3,7 +3,7 @@
 **Date:** 2026-12-17  
 **Canonical 15-step scenario:** [`00-master-plan.md`](./00-master-plan.md) §8 “End-to-end MVP scenario” / checklist in [`09-product-requirements.md`](./09-product-requirements.md)
 
-## Status (as of `dev` @ `cee5ae0`)
+## Status (as of `dev` @ `d6902fc`)
 
 All rows below are **Implemented (merged to `dev`) — not independently verified**. Independent verification is a separate reviewer pass later. No production deploy and no `main` merge from this wave.
 
@@ -38,9 +38,10 @@ All rows below are **Implemented (merged to `dev`) — not independently verifie
 | Adoption rollback: no plaintext at rest when encryption key is retained | **Implemented (merged to `dev`) — not independently verified** | [#120](https://github.com/rsinghal757/agentmem/pull/120) `d485031` | Decide retain-vs-disable before restoring sealed snapshots; multi-note concurrent-edit regression + recovery + retry in `encrypted-guest-adoption-concurrency.test.ts` |
 | Hosted storage requires authenticated identity (guests stay local-first) | **Implemented (merged to `dev`) — not independently verified** | [#121](https://github.com/rsinghal757/agentmem/pull/121) `cee5ae0` | `requireHostedUserId` on every `/api/vault/*` + chat history/threads; `/api/chat` rejects guest+`vaultMode:hosted`; gated `acceptance:` for #112; local-guest IndexedDB path unchanged |
 | Adoption rollback retain-key exits reseal remaining plaintext (or report `plaintext_reseal_failed`) | **Implemented (merged to `dev`) — not independently verified** | [#122](https://github.com/rsinghal757/agentmem/pull/122) `fbd0fe7` | Partial seal + concurrent ciphertext on sibling note; full head/revision scan on both retain-key exits; Test 10 asserts no plaintext-restore fallthrough; `encrypted-guest-adoption-concurrency.test.ts` |
-| Gate settings + Nostr identity for guests (client-only settings) | **Implemented (merged to `dev`) — not independently verified** | this PR | `requireHostedUserId` on `/api/settings/inference`, `/api/settings/agent-permissions`, every `/api/identity/nostr/*`; guests persist prefs/consents/permissions/relays on-device; guest Nostr↔Clerk linking disabled in UI |
+| Gate settings + Nostr identity for guests (client-only settings) | **Implemented (merged to `dev`) — not independently verified** | [#123](https://github.com/rsinghal757/agentmem/pull/123) `d6902fc` | `requireHostedUserId` on `/api/settings/inference`, `/api/settings/agent-permissions`, every `/api/identity/nostr/*`; guests persist prefs/consents/permissions/relays on-device; guest Nostr↔Clerk linking disabled in UI |
+| **Item 1** — Zero plaintext before successful encrypted adoption (incl. retry after `plaintext_reseal_failed`) | **Implemented (merged to `dev`) — not independently verified** | this PR | Success-path scan of all heads + `listAllRevisionsForUser`; CAS-reseal residual plaintext under dest key; refuse success if any remain. Tests 15–18 in `encrypted-guest-adoption-concurrency.test.ts` (failing-before on `d6902fc`: (b)/(c); (a)+final-sweep already green) |
 
-Squash-merged to `dev` on 2026-12-17 after `quality`, `e2e-hardening`, and `e2e-acceptance` passed (each PR): #108 → #105 → #106 → #107 → #111 → #110 → #109 → #112 → #113 → #114 → #116 → #115 → #117 → #118 → #119 `ea943ca` → #120 `d485031` → #121 `cee5ae0` → #122 `fbd0fe7`.
+Squash-merged to `dev` on 2026-12-17/18 after `quality`, `e2e-hardening`, and `e2e-acceptance` passed (each PR): #108 → #105 → #106 → #107 → #111 → #110 → #109 → #112 → #113 → #114 → #116 → #115 → #117 → #118 → #119 `ea943ca` → #120 `d485031` → #121 `cee5ae0` → #122 `fbd0fe7` → #123 `d6902fc`.
 
 ### Wave 3 feature summary (non-status)
 
@@ -76,6 +77,7 @@ Squash-merged to `dev` on 2026-12-17 after `quality`, `e2e-hardening`, and `e2e-
 - **Remaining (hosted-auth follow-up):** no live Clerk-signed hosted vault smoke in CI (acceptance identity covers #112 only); keyless UI still blocks switching to hosted (by design); public accountless deployments that previously relied on guest-header hosted partitions must migrate callers to signed-in Clerk (or keep data local-first)
 - **Guest settings / Nostr identity (resolved):** `/api/settings/inference`, `/api/settings/agent-permissions`, and every `/api/identity/nostr/*` use `requireHostedUserId`. Guests store inference prefs/consents, agent permissions, and relay settings on-device (localStorage via existing account-scoped drivers); client never calls those endpoints in guest mode. BYOK secrets remain client-only. Guest Nostr↔Clerk linking is disabled in UI (linking inherently needs hosted identity); local Nostr signer/keys still work on-device.
 - **Adoption rollback key-retain path:** when rollback keeps the destination wrap because surviving ciphertext depends on it, sealed destination heads/revisions are left encrypted (not restored to pre-adoption plaintext). Both retain-key exits scan every head/revision and CAS-reseal remaining plaintext (or emit `plaintext_reseal_failed`). Full plaintext snapshot restore still applies only when encryption is fully disabled and the key is removed.
+- **Encrypted adoption success gate (Item 1):** before reporting success, encryption-enabled destinations are scanned (all heads + `listAllRevisionsForUser`) and residual plaintext is CAS-resealed under the destination key. A retry after `plaintext_reseal_failed` must repair leftover plaintext or fail — never succeed with plaintext at rest.
 
 ## Hardening Pass (Items 1–8) — reference
 
