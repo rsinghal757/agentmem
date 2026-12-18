@@ -45,6 +45,16 @@ export function VaultModeIndicator() {
 
   async function handleHostedImport() {
     if (!userId || importing) return;
+    // Guests / signed-out cannot authorize hosted vault reads (401).
+    const { isAccountlessLocalGuestUserId } = await import(
+      "@/lib/account/local-guest-identity"
+    );
+    if (isAccountlessLocalGuestUserId(userId)) {
+      setImportMessage(
+        "Sign in to import from the hosted vault. Your local notes stay on this device.",
+      );
+      return;
+    }
     setImporting(true);
     setImportMessage(null);
     try {

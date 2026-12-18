@@ -835,6 +835,9 @@ function AgentDockChat({
     const hostedPrefs = readClientInferencePreferences(userId);
     const inferenceHeaders = await buildClientByokChatHeaders(userId);
     const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
+    const { isAccountlessLocalGuestUserId } = await import(
+      "@/lib/account/local-guest-identity"
+    );
     const state = await fetchInferenceConsentState(
       vaultMode,
       async (input, init) => {
@@ -863,6 +866,9 @@ function AgentDockChat({
             : hostedPrefs?.providerId,
         modelId:
           inferenceMode === "hosted" ? hostedPrefs?.modelId : undefined,
+        userId,
+        // Guests are never Clerk-signed-in; signed-in Clerk users have non-guest ids.
+        isSignedIn: Boolean(userId) && !isAccountlessLocalGuestUserId(userId),
       },
     );
     setInferenceConsent(state);

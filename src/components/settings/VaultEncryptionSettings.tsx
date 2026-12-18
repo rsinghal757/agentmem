@@ -6,7 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { VaultUnlockPanel } from "@/components/vault/VaultUnlockPanel";
-import { useUser } from "@clerk/nextjs";
+import { useAuth } from "@clerk/nextjs";
+import { getActiveAccountUserId } from "@/lib/account/account-scope";
+import { isAccountlessLocalGuestUserId } from "@/lib/account/local-guest-identity";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
 import { prepareLocalVaultEncryptionAtRest } from "@/lib/vault/client/encrypted-vault-at-rest";
 import {
@@ -29,24 +31,78 @@ import {
   type V1V2MigrationRuntimeSnapshot,
 } from "@/lib/vault/client/v1-v2-migration-lifecycle";
 import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
-import { canAttemptHostedStorageAuth } from "@/lib/acceptance/client-headers";
+import { isAcceptanceE2EClientEnabled } from "@/lib/acceptance/acceptance-mode";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
+
+/** Prefer Clerk session id, then active account scope, then remembered offline id. */
+export function resolveVaultEncryptionSettingsUserId(
+  clerkUserId: string | null | undefined,
+): string | null {
+  return clerkUserId ?? getActiveAccountUserId() ?? readOfflineVaultUserId();
+}
+
+/**
+ * Hosted encryption policy requires a real hosted session (Clerk cookies or
+ * gated acceptance). Local-guest / signed-out clients must skip the round-trip.
+ */
+export function shouldSkipHostedEncryptionPolicy(input: {
+  userId: string | null;
+  isSignedIn?: boolean;
+}): boolean {
+  if (isAccountlessLocalGuestUserId(input.userId)) {
+    return true;
+  }
+  if (isAcceptanceE2EClientEnabled()) {
+    return false;
+  }
+  if (isClerkPublishableKeyConfigured() && input.isSignedIn !== true) {
+    return true;
+  }
+  // Keyless / no Clerk: never attempt hosted policy (same as canAttemptHostedStorageAuth false).
+  if (!isClerkPublishableKeyConfigured() && !isAcceptanceE2EClientEnabled()) {
+    return true;
+  }
+  return false;
+}
 
 export function VaultEncryptionSettings() {
   if (!isClerkPublishableKeyConfigured()) {
-    return <VaultEncryptionSettingsInner userId={readOfflineVaultUserId()} />;
+    return (
+      <VaultEncryptionSettingsInner
+        userId={resolveVaultEncryptionSettingsUserId(null)}
+        isSignedIn={false}
+      />
+    );
   }
   return <VaultEncryptionSettingsClerkBridge />;
 }
 
 function VaultEncryptionSettingsClerkBridge() {
-  const { user } = useUser();
-  return <VaultEncryptionSettingsInner userId={user?.id ?? null} />;
+  const { userId: clerkUserId, isSignedIn } = useAuth();
+  const userId = resolveVaultEncryptionSettingsUserId(
+    isSignedIn === true ? clerkUserId : null,
+  );
+  return (
+    <VaultEncryptionSettingsInner
+      userId={userId}
+      isSignedIn={isSignedIn === true}
+    />
+  );
 }
 
-function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
+function VaultEncryptionSettingsInner({
+  userId,
+  isSignedIn,
+}: {
+  userId: string | null;
+  isSignedIn: boolean;
+}) {
   const user = userId ? { id: userId } : null;
   const session = getVaultKeySession();
+  const skipHostedPolicy = shouldSkipHostedEncryptionPolicy({
+    userId,
+    isSignedIn,
+  });
   const [enabled, setEnabled] = useState(false);
   const unlocked = useVaultSessionUnlocked();
   const [passphrase, setPassphrase] = useState("");
@@ -89,8 +145,8 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
   }, [session, user?.id, serverFlag?.atRestEncryptionEnabled]);
 
   const loadServerPolicy = useCallback(async () => {
-    // Local-first guests cannot authorize hosted storage — skip the round-trip.
-    if (!canAttemptHostedStorageAuth()) {
+    // Local-first guests / signed-out cannot authorize hosted storage — skip.
+    if (skipHostedPolicy) {
       setServerFlag(null);
       setServerSyncError(null);
       return;
@@ -102,7 +158,7 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
     } else if (session.isEncryptionEnabled()) {
       setServerSyncError(result.message);
     }
-  }, [session]);
+  }, [session, skipHostedPolicy]);
 
   useEffect(() => {
     refresh();
@@ -118,12 +174,11 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
     }
   }, [unlocked, refreshUnencryptedCount]);
 
-  const hostedAuthAvailable = canAttemptHostedStorageAuth();
   const outOfSync =
-    hostedAuthAvailable && hostedPolicyOutOfSync(enabled, serverFlag);
+    !skipHostedPolicy && hostedPolicyOutOfSync(enabled, serverFlag);
 
   async function retryServerPolicySync() {
-    if (!canAttemptHostedStorageAuth()) {
+    if (skipHostedPolicy) {
       return;
     }
     setBusy(true);
@@ -159,7 +214,7 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
       if (user?.id) {
         await prepareLocalVaultEncryptionAtRest(user.id);
       }
-      if (canAttemptHostedStorageAuth()) {
+      if (!skipHostedPolicy) {
         const sync = await syncHostedEncryptionPolicy(true);
         if (!sync.ok) {
           setServerSyncError(sync.message);
@@ -182,6 +237,25 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
   function handleLock() {
     session.lock();
     refresh();
+  }
+
+  function handleDisable() {
+    setError(null);
+    setServerSyncError(null);
+    session.disableEncryptionPreference();
+    setServerFlag(null);
+    refresh();
+    // Hosted policy sync for disable is signed-in only; guests stay local-first.
+    if (!skipHostedPolicy) {
+      void syncHostedEncryptionPolicy(false).then((sync) => {
+        if (sync.ok) {
+          setServerFlag(sync.state);
+          setServerSyncError(null);
+        } else {
+          setServerSyncError(sync.message);
+        }
+      });
+    }
   }
 
   function handleExportWrap() {
@@ -209,7 +283,7 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
       if (user?.id) {
         await prepareLocalVaultEncryptionAtRest(user.id);
       }
-      if (canAttemptHostedStorageAuth()) {
+      if (!skipHostedPolicy) {
         const sync = await syncHostedEncryptionPolicy(true);
         if (!sync.ok) {
           setServerSyncError(sync.message);
@@ -363,13 +437,23 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
               />
             ) : (
               <>
-                <Button
-                  variant="outline"
-                  onClick={handleLock}
-                  data-testid="lock-vault-session"
-                >
-                  Lock session
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    onClick={handleLock}
+                    data-testid="lock-vault-session"
+                  >
+                    Lock session
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={handleDisable}
+                    data-testid="disable-vault-encryption"
+                    disabled={busy}
+                  >
+                    Disable encryption
+                  </Button>
+                </div>
                 <div className="rounded-md border p-3 space-y-2">
                   <p className="text-sm font-medium">Encrypt existing notes &amp; history</p>
                   <p className="text-[13px] text-[var(--text-muted)]">
