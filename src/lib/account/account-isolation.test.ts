@@ -319,6 +319,9 @@ describe("P0-1 account isolation", () => {
     expect(ACCOUNT_ISOLATED_STORAGE_KEYS).toContain(
       "0xmem.inference.provider-consents.v1",
     );
+    expect(ACCOUNT_ISOLATED_STORAGE_KEYS).toContain(
+      "0xmem.inference.preferences.v1",
+    );
   });
 
   test("client vault storage crypto access follows the active account session", async () => {

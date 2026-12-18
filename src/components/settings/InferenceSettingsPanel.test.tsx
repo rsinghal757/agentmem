@@ -22,6 +22,10 @@ import {
 import { resetVaultKeySessionForTests } from "@/lib/crypto/vault-session";
 
 const TEST_USER_ID = "local-guest:inference-panel";
+/** Hosted/Clerk identity for server CONSENT_REQUIRED path (guests never hit that API). */
+const HOSTED_USER_ID = "user_item5_consent_hosted";
+
+let mockVaultUserId = TEST_USER_ID;
 
 const originalWindow = globalThis.window;
 const originalDocument = globalThis.document;
@@ -57,8 +61,8 @@ mock.module("@/components/workspace/VaultModeProvider", () => ({
   useVaultMode: () => ({
     mode: "local",
     setMode: async () => {},
-    userId: TEST_USER_ID,
-    vaultCacheKey: `local:${TEST_USER_ID}:lk0`,
+    userId: mockVaultUserId,
+    vaultCacheKey: `local:${mockVaultUserId}:lk0`,
     vaultLockEpoch: 0,
   }),
 }));
@@ -156,6 +160,7 @@ describe("InferenceSettingsPanel consent hardening (Item 5)", () => {
 
   beforeEach(async () => {
     fetchMock.mockReset();
+    mockVaultUserId = TEST_USER_ID;
     ls = memoryStorage();
     setAccountScopeStorageForTests(ls);
     Object.defineProperty(globalThis, "localStorage", {
@@ -211,6 +216,15 @@ describe("InferenceSettingsPanel consent hardening (Item 5)", () => {
   });
 
   test("CONSENT_REQUIRED is not swallowed and does not save the key", async () => {
+    // Server CONSENT_REQUIRED applies to hosted identities; guests never call
+    // `/api/settings/inference` after requireHostedUserId gating (local consent only).
+    mockVaultUserId = HOSTED_USER_ID;
+    await resetAccountScopeForTests();
+    await bindAccountScope({
+      userId: HOSTED_USER_ID,
+      rememberedUserId: HOSTED_USER_ID,
+    });
+
     let putCount = 0;
     fetchMock.mockImplementation(async (input, init) => {
       const url = String(input);

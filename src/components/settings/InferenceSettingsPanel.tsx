@@ -27,10 +27,15 @@ import {
   recordClientProviderConsent,
 } from "@/lib/inference/credentials/client-consents";
 import {
+  readClientInferencePreferences,
+  writeClientInferencePreferences,
+} from "@/lib/inference/preferences/client-storage";
+import {
   probeByokCredentials,
   resolveByokProviderId,
 } from "@/lib/inference/credentials/create-model";
 import { validateByokApiKeyFormat } from "@/lib/inference/credentials/storage";
+import { isAccountlessLocalGuestUserId } from "@/lib/account/local-guest-identity";
 import type { InferenceCatalogue, InferenceCatalogueProvider } from "@/types/inference";
 import type {
   ByokCredentialStatus,
@@ -116,32 +121,79 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
     setLoading(true);
     setError(null);
     try {
+      const mode = getClientInferenceMode(userId);
+      const status = getClientByokStatus(userId);
+      const guestLocalOnly = isAccountlessLocalGuestUserId(userId);
+
+      // Accountless guests never call hosted settings APIs — prefs/consents stay
+      // on-device. Catalogue remains available (not gated by requireHostedUserId).
+      if (guestLocalOnly) {
+        const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
+        const catalogueRes = await acceptanceFetch(
+          "/api/inference/catalogue",
+          undefined,
+          userId,
+        );
+        const localConsents = getClientProviderConsents(userId);
+        const localPrefs = readClientInferencePreferences(userId);
+        const providerIdLocal =
+          localPrefs?.providerId ?? status?.providerId ?? "openrouter";
+        const modelIdLocal = localPrefs?.modelId ?? status?.modelId ?? "";
+        setCatalogue(
+          catalogueRes.ok
+            ? ((await catalogueRes.json()) as InferenceCatalogue)
+            : { defaultProviderId: "openrouter", providers: [] },
+        );
+        setSaved({
+          providerId: providerIdLocal,
+          modelId: modelIdLocal,
+          providerConsents: localConsents,
+        });
+        setProviderId(providerIdLocal);
+        setModelId(modelIdLocal);
+        const consentProviderId = status
+          ? resolveByokProviderId({
+              providerKind: status.providerKind,
+              providerId: status.providerId,
+            })
+          : providerIdLocal;
+        setConsentChecked(Boolean(localConsents[consentProviderId]));
+        setInferenceMode(mode);
+        setByokStatus(status);
+        if (status) {
+          setByokProviderKind(status.providerKind);
+          setByokBaseUrl(status.baseUrl ?? "");
+          setByokModelId(status.modelId);
+        }
+        return;
+      }
+
       const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
       const [catalogueRes, prefsRes] = await Promise.all([
         acceptanceFetch("/api/inference/catalogue", undefined, userId),
         acceptanceFetch("/api/settings/inference", undefined, userId),
       ]);
 
-      const mode = getClientInferenceMode(userId);
-      const status = getClientByokStatus(userId);
-
       if (!catalogueRes.ok || !prefsRes.ok) {
-        // Accountless / guest local mode: still surface BYOK controls when
-        // hosted settings APIs are unavailable (401 without Clerk keys).
-        // Never pre-tick consent — explicit opt-in is required.
+        // Local vault without guest id (e.g. offline Clerk): still surface BYOK
+        // when hosted settings APIs are unavailable. Never pre-tick consent.
         if (vaultMode === "local") {
           const localConsents = getClientProviderConsents(userId);
+          const localPrefs = readClientInferencePreferences(userId);
           setCatalogue({
             defaultProviderId: "openrouter",
             providers: [],
           });
           setSaved({
-            providerId: status?.providerId ?? "openrouter",
-            modelId: status?.modelId ?? "",
+            providerId:
+              localPrefs?.providerId ?? status?.providerId ?? "openrouter",
+            modelId: localPrefs?.modelId ?? status?.modelId ?? "",
             providerConsents: localConsents,
           });
-          setProviderId(status?.providerId ?? "openrouter");
-          setModelId(status?.modelId ?? "");
+          setProviderId(
+            localPrefs?.providerId ?? status?.providerId ?? "openrouter",
+          );
+          setModelId(localPrefs?.modelId ?? status?.modelId ?? "");
           const consentProviderId = status
             ? resolveByokProviderId({
                 providerKind: status.providerKind,
@@ -249,6 +301,31 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
     setError(null);
     setSuccess(null);
     try {
+      if (showConsentCheckbox && !consentChecked) {
+        throw new Error(
+          "You must confirm that note and chat context may be sent to this provider.",
+        );
+      }
+
+      if (isAccountlessLocalGuestUserId(userId)) {
+        if (showConsentCheckbox && consentChecked) {
+          recordClientProviderConsent(providerId, userId);
+        }
+        writeClientInferencePreferences(userId, { providerId, modelId });
+        const nextConsents = getClientProviderConsents(userId);
+        setSaved({
+          providerId,
+          modelId,
+          providerConsents: nextConsents,
+        });
+        setClientInferenceMode("hosted", userId);
+        setInferenceMode("hosted");
+        setSuccess("Inference settings saved on this device.");
+        notifyInferenceConsentChanged(userId);
+        refreshLocalByok();
+        return;
+      }
+
       const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
       const res = await acceptanceFetch(
         "/api/settings/inference",
@@ -326,52 +403,18 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
         );
       }
 
-      const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
-      const res = await acceptanceFetch(
-        "/api/settings/inference",
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            providerId: consentProviderId,
-            modelId: model,
-            consent: showConsentCheckbox ? consentChecked : true,
-            localVaultMode: vaultMode === "local",
-            byokMode: true,
-          }),
-        },
-        userId,
-      );
-      const data = (await res.json().catch(() => ({}))) as SavedPreferences & {
-        message?: string;
-        error?: string;
-      };
-
-      // Never swallow CONSENT_REQUIRED or fabricate consent on a failed save.
-      const settingsUnavailable =
-        vaultMode === "local" && (res.status === 401 || res.status === 503);
-      if (!res.ok && !settingsUnavailable) {
-        throw new Error(data.message || data.error || "Save failed");
-      }
-
       let nextConsents: Record<string, string>;
-      if (res.ok) {
-        nextConsents = data.providerConsents ?? saved?.providerConsents ?? {};
-        setSaved(data);
-        if (nextConsents[consentProviderId]) {
-          recordClientProviderConsent(
-            consentProviderId,
-            userId,
-            nextConsents[consentProviderId]!,
-          );
-        }
-      } else {
-        // Settings API unavailable in accountless local mode — persist consent
-        // only when the user explicitly checked the box (already enforced above).
+      if (isAccountlessLocalGuestUserId(userId)) {
+        // Guests never call hosted settings — consent + prefs stay on-device.
+        // BYOK secrets are never sent to settings APIs for storage.
         const consentedAt = recordClientProviderConsent(
           consentProviderId,
           userId,
         );
+        writeClientInferencePreferences(userId, {
+          providerId: consentProviderId,
+          modelId: model,
+        });
         nextConsents = {
           ...(saved?.providerConsents ?? {}),
           [consentProviderId]: consentedAt,
@@ -381,6 +424,64 @@ export function InferenceSettingsPanel({ embedded = false }: { embedded?: boolea
           modelId: model,
           providerConsents: nextConsents,
         });
+      } else {
+        const { acceptanceFetch } = await import(
+          "@/lib/acceptance/acceptance-fetch"
+        );
+        const res = await acceptanceFetch(
+          "/api/settings/inference",
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              providerId: consentProviderId,
+              modelId: model,
+              consent: showConsentCheckbox ? consentChecked : true,
+              localVaultMode: vaultMode === "local",
+              byokMode: true,
+            }),
+          },
+          userId,
+        );
+        const data = (await res.json().catch(() => ({}))) as SavedPreferences & {
+          message?: string;
+          error?: string;
+        };
+
+        // Never swallow CONSENT_REQUIRED or fabricate consent on a failed save.
+        const settingsUnavailable =
+          vaultMode === "local" && (res.status === 401 || res.status === 503);
+        if (!res.ok && !settingsUnavailable) {
+          throw new Error(data.message || data.error || "Save failed");
+        }
+
+        if (res.ok) {
+          nextConsents = data.providerConsents ?? saved?.providerConsents ?? {};
+          setSaved(data);
+          if (nextConsents[consentProviderId]) {
+            recordClientProviderConsent(
+              consentProviderId,
+              userId,
+              nextConsents[consentProviderId]!,
+            );
+          }
+        } else {
+          // Settings API unavailable in local mode — persist consent only when
+          // the user explicitly checked the box (already enforced above).
+          const consentedAt = recordClientProviderConsent(
+            consentProviderId,
+            userId,
+          );
+          nextConsents = {
+            ...(saved?.providerConsents ?? {}),
+            [consentProviderId]: consentedAt,
+          };
+          setSaved({
+            providerId: consentProviderId,
+            modelId: model,
+            providerConsents: nextConsents,
+          });
+        }
       }
 
       const status = await saveClientByokCredentials(

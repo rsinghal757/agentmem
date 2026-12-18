@@ -6,6 +6,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { resolveAccountLocalStorageDriver } from "@/lib/account/resolve-account-storage";
+import { getActiveAccountUserId } from "@/lib/account/account-scope";
+import { isAccountlessLocalGuestUserId } from "@/lib/account/local-guest-identity";
 import {
   DEFAULT_RELAY_SETTINGS,
   readLocalRelaySettings,
@@ -18,6 +20,10 @@ import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
 import { isRevisionCapableStorage } from "@/lib/vault/note-revision-engine";
 import { RelaySyncStatusPanel } from "@/components/settings/RelaySyncStatusPanel";
 import { runClientRelaySyncNow } from "@/lib/vault/client/relay-sync-lifecycle";
+
+function resolveSettingsUserId(): string | null {
+  return getActiveAccountUserId() ?? readOfflineVaultUserId();
+}
 
 export function NostrRelaySettings() {
   const [settings, setSettings] = useState<RelaySettingsV1>(() => {
@@ -37,6 +43,10 @@ export function NostrRelaySettings() {
   }, []);
 
   const syncFromHosted = useCallback(async () => {
+    // Guests keep relay settings on-device only — never call hosted APIs.
+    if (isAccountlessLocalGuestUserId(resolveSettingsUserId())) {
+      return;
+    }
     const response = await fetch("/api/identity/nostr/relays");
     if (!response.ok) return;
     const data = (await response.json()) as { syncEnabled: boolean; relayUrls: string[] };
@@ -58,6 +68,10 @@ export function NostrRelaySettings() {
     setMessage(null);
     try {
       persistLocal(settings);
+      if (isAccountlessLocalGuestUserId(resolveSettingsUserId())) {
+        setMessage("Relay settings saved on this device.");
+        return;
+      }
       const response = await fetch("/api/identity/nostr/relays", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
