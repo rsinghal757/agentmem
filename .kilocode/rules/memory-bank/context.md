@@ -2,7 +2,8 @@
 
 ## Item 3 — Signed-out guest encryption settings (2026-12-18)
 
-- Branch `cursor/guest-encryption-settings-6686` (merged onto `dev` @ `d83d088` / #125): Clerk-configured signed-out guests resolve `local-guest:` for `VaultEncryptionSettings`, skip all `/api/vault/encryption` hosted-policy calls, and keep enable/unlock local (disable via session API only; no Disable UI). Sign-in gates use Clerk `SignInButton`. Guest enable proves `GUEST_ID` via `setPrepareLocalVaultEncryptionAtRestForTests` seam (not `mock.module`); awaits enable + unlock promises (no retry-until-pass polls). No e2e step — harnesses clear Clerk keys. Did not touch `main`.
+- **Implemented (merged to `dev` via [#126](https://github.com/rsinghal757/agentmem/pull/126) @ `413991d`) — not independently verified.** Clerk-configured signed-out guests resolve `local-guest:` for `VaultEncryptionSettings`, skip all `/api/vault/encryption` hosted-policy calls, and keep enable/unlock local (disable via session API only; no Disable UI). Sign-in gates use Clerk `SignInButton`. Guest enable proves `GUEST_ID` via `setPrepareLocalVaultEncryptionAtRestForTests` seam (not `mock.module`); awaits enable + unlock promises (no retry-until-pass polls). No e2e step — harnesses clear Clerk keys. Did not touch `main`.
+- **CI note (push `413991d` e2e-acceptance fail):** step 11 timed out on `(acceptance stub)` after server logged `AI_APICallError` 401 `Invalid token.` at `https://llm.chutes.ai/v1/chat/completions`. Not a PR-vs-push secrets split (`ci.yml` maps no `${{ secrets.* }}`). Likely BYOK mode stuck after step 10: Hosted radio is UI-only until Save; BYOK save for `acceptance:` users writes `providerId=chutes` into prefs; Hosted Save of unavailable chutes 400s; chat still sends fake BYOK Chutes key.
 
 ## Item 2 — BYOK guest adoption rewrap (2026-12-18)
 
