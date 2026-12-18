@@ -13,6 +13,18 @@ export const BYOK_HEADER_MODE = "x-agentmem-inference-mode";
 export const BYOK_HEADER_CONSENT_PROVIDER = "x-agentmem-byok-consent-provider";
 /** ISO timestamp of that explicit consent. */
 export const BYOK_HEADER_CONSENT_AT = "x-agentmem-byok-consent-at";
+/**
+ * Guest on-device hosted provider/model selection hint for `/api/chat`.
+ * Never authoritative for authenticated users with stored preferences.
+ */
+export const HOSTED_HINT_HEADER_PROVIDER_ID =
+  "x-agentmem-hosted-provider-id";
+export const HOSTED_HINT_HEADER_MODEL_ID = "x-agentmem-hosted-model-id";
+
+export type HostedSelectionHint = {
+  providerId: string;
+  modelId: string;
+};
 
 const BYOK_PROVIDER_KINDS = new Set<ByokProviderKind>([
   "openrouter",
@@ -114,6 +126,26 @@ export function buildExplicitProviderConsentHeaders(
     [BYOK_HEADER_CONSENT_PROVIDER]: providerId,
     [BYOK_HEADER_CONSENT_AT]: consentedAt,
   };
+}
+
+export function buildHostedSelectionHintHeaders(
+  hint: HostedSelectionHint,
+): Record<string, string> {
+  return {
+    [HOSTED_HINT_HEADER_PROVIDER_ID]: hint.providerId,
+    [HOSTED_HINT_HEADER_MODEL_ID]: hint.modelId,
+  };
+}
+
+export function parseHostedSelectionHintHeaders(
+  headers: Headers | Record<string, string | undefined> | null | undefined,
+): HostedSelectionHint | null {
+  const providerId = headerValue(headers, HOSTED_HINT_HEADER_PROVIDER_ID);
+  const modelId = headerValue(headers, HOSTED_HINT_HEADER_MODEL_ID);
+  if (!providerId || !modelId) {
+    return null;
+  }
+  return { providerId, modelId };
 }
 
 /**

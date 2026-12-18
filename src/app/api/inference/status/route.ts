@@ -10,7 +10,10 @@ import {
   agentMaxStepsResponseFields,
   withAgentMaxStepsHeaders,
 } from "@/lib/agent/agent-step-response";
-import { parseExplicitProviderConsentHeaders } from "@/lib/inference/credentials/headers";
+import {
+  parseExplicitProviderConsentHeaders,
+  parseHostedSelectionHintHeaders,
+} from "@/lib/inference/credentials/headers";
 import type {
   ByokProviderKind,
   InferenceCredentialMode,
@@ -48,6 +51,17 @@ export async function GET(request: Request) {
   try {
     const explicitProviderConsents =
       parseExplicitProviderConsentHeaders(request.headers);
+    const headerHint = parseHostedSelectionHintHeaders(request.headers);
+    const hostedSelectionHint =
+      inferenceMode === "hosted"
+        ? headerHint ??
+          (providerIdParam
+            ? {
+                providerId: providerIdParam,
+                modelId: url.searchParams.get("modelId") || undefined,
+              }
+            : null)
+        : null;
     const resolved = await resolveInferenceForUser(
       userId,
       getInferenceRegistry(),
@@ -60,6 +74,7 @@ export async function GET(request: Request) {
         byokProviderId: providerIdParam,
         byokProviderKind,
         explicitProviderConsents,
+        hostedSelectionHint,
       },
     );
     return withAgentMaxStepsHeaders(

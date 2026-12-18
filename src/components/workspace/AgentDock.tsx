@@ -821,15 +821,28 @@ function AgentDockChat({
   );
 
   const refreshInferenceConsent = useCallback(async () => {
-    const { getClientInferenceMode, clientHasByokConfigured, getClientByokStatus } =
-      await import("@/lib/inference/credentials/client");
+    const {
+      getClientInferenceMode,
+      clientHasByokConfigured,
+      getClientByokStatus,
+      buildClientByokChatHeaders,
+    } = await import("@/lib/inference/credentials/client");
+    const { readClientInferencePreferences } = await import(
+      "@/lib/inference/preferences/client-storage"
+    );
     const inferenceMode = getClientInferenceMode(userId);
     const byokStatus = getClientByokStatus(userId);
+    const hostedPrefs = readClientInferencePreferences(userId);
+    const inferenceHeaders = await buildClientByokChatHeaders(userId);
     const { acceptanceFetch } = await import("@/lib/acceptance/acceptance-fetch");
     const state = await fetchInferenceConsentState(
       vaultMode,
       async (input, init) => {
-        const res = await acceptanceFetch(input, init, userId);
+        const headers = new Headers(init?.headers);
+        for (const [key, value] of Object.entries(inferenceHeaders)) {
+          headers.set(key, value);
+        }
+        const res = await acceptanceFetch(input, { ...init, headers }, userId);
         applyMaxAgentStepsFromResponse(res);
         try {
           const data = (await res.clone().json()) as {
@@ -844,7 +857,12 @@ function AgentDockChat({
       {
         inferenceMode,
         byokConfigured: clientHasByokConfigured(userId),
-        providerId: byokStatus?.providerId,
+        providerId:
+          inferenceMode === "byok"
+            ? byokStatus?.providerId
+            : hostedPrefs?.providerId,
+        modelId:
+          inferenceMode === "hosted" ? hostedPrefs?.modelId : undefined,
       },
     );
     setInferenceConsent(state);
