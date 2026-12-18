@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 import { getAgentSettingsStorage } from "@/lib/agent/permissions/database-storage";
 import { DEFAULT_AGENT_SETTINGS } from "@/lib/agent/permissions/defaults";
 import {
@@ -9,7 +9,7 @@ import {
 } from "@/lib/agent/permissions/agent-settings-patch";
 
 export async function GET() {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -22,7 +22,7 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

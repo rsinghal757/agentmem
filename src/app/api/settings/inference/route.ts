@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 import { getInferenceRegistry } from "@/lib/inference/registry";
 import { getInferencePreferencesStorage } from "@/lib/inference/preferences/storage";
 import {
@@ -39,7 +39,7 @@ function syntheticByokProvider(providerId: string, modelId: string): InferencePr
 }
 
 export async function GET() {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -73,7 +73,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
