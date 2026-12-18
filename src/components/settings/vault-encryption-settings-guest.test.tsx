@@ -184,6 +184,14 @@ function setNativeInputValue(input: HTMLInputElement, value: string) {
   );
 }
 
+function asInput(el: unknown): HTMLInputElement {
+  return el as HTMLInputElement;
+}
+
+function asButton(el: unknown): HTMLButtonElement {
+  return el as HTMLButtonElement;
+}
+
 async function flushEffects() {
   await act(async () => {
     await Promise.resolve();
@@ -247,22 +255,22 @@ describe("VaultEncryptionSettings: Clerk configured + signed out guest", () => {
     expect(mountTarget.textContent).not.toMatch(/Hosted policy not synced/i);
     expect(mountTarget.textContent).not.toMatch(/Unauthorized/i);
 
-    const enableBtn = Array.from(
-      mountTarget.querySelectorAll("button"),
-    ).find((el) => el.getAttribute("data-testid") === "enable-vault-encryption");
+    const enableBtn = asButton(
+      Array.from(mountTarget.querySelectorAll("button")).find(
+        (el) => el.getAttribute("data-testid") === "enable-vault-encryption",
+      ),
+    );
     expect(enableBtn).toBeTruthy();
 
-    const ack = mountTarget.querySelector(
-      'input[type="checkbox"]',
-    ) as HTMLInputElement | null;
+    const ack = asInput(mountTarget.querySelector('input[type="checkbox"]'));
     expect(ack).toBeTruthy();
     await act(async () => {
-      ack!.click();
+      ack.click();
     });
 
     const inputs = Array.from(
       mountTarget.querySelectorAll('input[type="password"]'),
-    ) as HTMLInputElement[];
+    ).map((el) => asInput(el));
     expect(inputs.length).toBeGreaterThanOrEqual(2);
     await act(async () => {
       setNativeInputValue(inputs[0]!, PASSPHRASE);
@@ -270,7 +278,7 @@ describe("VaultEncryptionSettings: Clerk configured + signed out guest", () => {
     });
 
     await act(async () => {
-      (enableBtn as HTMLButtonElement).click();
+      enableBtn.click();
     });
     await flushEffects();
     await flushEffects();
@@ -285,39 +293,47 @@ describe("VaultEncryptionSettings: Clerk configured + signed out guest", () => {
     expect(mountTarget.textContent).not.toMatch(/Hosted policy not synced/i);
 
     // Lock + unlock locally (no hosted policy).
-    const lockBtn = Array.from(mountTarget.querySelectorAll("button")).find(
-      (el) => el.getAttribute("data-testid") === "lock-vault-session",
+    const lockBtn = asButton(
+      Array.from(mountTarget.querySelectorAll("button")).find(
+        (el) => el.getAttribute("data-testid") === "lock-vault-session",
+      ),
     );
     expect(lockBtn).toBeTruthy();
     await act(async () => {
-      (lockBtn as HTMLButtonElement).click();
+      lockBtn.click();
     });
     await flushEffects();
     expect(getVaultKeySession().isUnlocked()).toBe(false);
 
-    const unlockInput = mountTarget.querySelector(
-      '[data-testid="vault-unlock-panel"] input[type="password"]',
-    ) as HTMLInputElement | null;
-    const unlockBtn = Array.from(
-      mountTarget.querySelectorAll('[data-testid="vault-unlock-panel"] button'),
-    )[0];
+    const unlockInput = asInput(
+      mountTarget.querySelector(
+        '[data-testid="vault-unlock-panel"] input[type="password"]',
+      ),
+    );
+    const unlockBtn = asButton(
+      Array.from(
+        mountTarget.querySelectorAll('[data-testid="vault-unlock-panel"] button'),
+      )[0],
+    );
     expect(unlockInput).toBeTruthy();
     expect(unlockBtn).toBeTruthy();
     await act(async () => {
-      setNativeInputValue(unlockInput!, PASSPHRASE);
-      (unlockBtn as HTMLButtonElement).click();
+      setNativeInputValue(unlockInput, PASSPHRASE);
+      unlockBtn.click();
     });
     await flushEffects();
     await flushEffects();
     expect(getVaultKeySession().isUnlocked()).toBe(true);
 
     // Disable locally (preference off) without hosted sync.
-    const disableBtn = Array.from(
-      mountTarget.querySelectorAll("button"),
-    ).find((el) => el.getAttribute("data-testid") === "disable-vault-encryption");
+    const disableBtn = asButton(
+      Array.from(mountTarget.querySelectorAll("button")).find(
+        (el) => el.getAttribute("data-testid") === "disable-vault-encryption",
+      ),
+    );
     expect(disableBtn, "disable control must be present when unlocked").toBeTruthy();
     await act(async () => {
-      (disableBtn as HTMLButtonElement).click();
+      disableBtn.click();
     });
     await flushEffects();
     expect(getVaultKeySession().isEncryptionEnabled()).toBe(false);

@@ -69,7 +69,8 @@ export function shouldGateHostedInferenceForSignIn(input: {
   if (isAccountlessLocalGuestUserId(input.userId)) {
     return true;
   }
-  if (isClerkPublishableKeyConfigured() && input.isSignedIn !== true) {
+  // isSignedIn is false | undefined here (signed-in already returned above).
+  if (isClerkPublishableKeyConfigured()) {
     return true;
   }
   return false;
