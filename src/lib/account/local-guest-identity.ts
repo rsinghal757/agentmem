@@ -21,6 +21,12 @@ import {
   isAcceptanceUserId,
 } from "@/lib/acceptance/acceptance-mode";
 import {
+  BYOK_CREDENTIALS_STORAGE_KEY,
+} from "@/lib/inference/credentials/storage";
+import {
+  rewrapByokCredentialsForAdoption,
+} from "@/lib/inference/credentials/adoption-rewrap";
+import {
   isLocalVaultFeatureEnabled,
   writeVaultPersistenceMode,
 } from "@/lib/vault/client/mode";
@@ -215,6 +221,10 @@ export async function adoptLocalGuestVaultOnSignIn(input: {
 
   if (base) {
     for (const logicalKey of ACCOUNT_ISOLATED_STORAGE_KEYS) {
+      // BYOK ciphertext is AAD-bound to userId — never byte-copy it.
+      if (logicalKey === BYOK_CREDENTIALS_STORAGE_KEY) {
+        continue;
+      }
       const guestKey = scopedStorageKey(logicalKey, guestUserId);
       const clerkKey = scopedStorageKey(logicalKey, clerkUserId);
       const guestValue = base.getItem(guestKey);
@@ -226,11 +236,22 @@ export async function adoptLocalGuestVaultOnSignIn(input: {
         keysMigrated.push(logicalKey);
       }
     }
+    const byok = await rewrapByokCredentialsForAdoption({
+      guestUserId,
+      clerkUserId,
+      base,
+    });
+    if (byok.status === "rewrapped") {
+      keysMigrated.push(BYOK_CREDENTIALS_STORAGE_KEY);
+    }
   } else {
     const guestDriver = getAccountScopedStorageDriver(guestUserId);
     const clerkDriver = getAccountScopedStorageDriver(clerkUserId);
     if (guestDriver && clerkDriver) {
       for (const logicalKey of ACCOUNT_ISOLATED_STORAGE_KEYS) {
+        if (logicalKey === BYOK_CREDENTIALS_STORAGE_KEY) {
+          continue;
+        }
         const guestValue = guestDriver.getItem(logicalKey);
         if (guestValue == null) {
           continue;
@@ -239,6 +260,15 @@ export async function adoptLocalGuestVaultOnSignIn(input: {
           clerkDriver.setItem(logicalKey, guestValue);
           keysMigrated.push(logicalKey);
         }
+      }
+      const byok = await rewrapByokCredentialsForAdoption({
+        guestUserId,
+        clerkUserId,
+        guestDriver,
+        clerkDriver,
+      });
+      if (byok.status === "rewrapped") {
+        keysMigrated.push(BYOK_CREDENTIALS_STORAGE_KEY);
       }
     }
   }

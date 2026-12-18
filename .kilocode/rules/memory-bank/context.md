@@ -1,5 +1,9 @@
 # Active Context: Obsidian Memory Agent
 
+## Item 2 — BYOK guest adoption rewrap (2026-12-18)
+
+- In flight on `cursor/byok-guest-adoption-rewrap-f0c3` (merged `origin/dev` @ `bcea84f` / #124): option A unwraps guest BYOK and rewraps under Clerk `userId` AAD during plaintext + encrypted adoption; unreadable credentials are not copied; encrypted-adoption rollback removes an unchanged destination BYOK write. Regressions: `byok-guest-adoption.test.ts` (failing-before on `d6902fc` in `/opt/cursor/artifacts/failing-before-item2-d6902fc.log`). BYOK secrets stay client-only. Roadmap Status row added for item 2 only.
+
 ## Item 1 — zero plaintext before successful encrypted adoption (2026-12-18)
 
 - **Implemented (via [#124](https://github.com/rsinghal757/agentmem/pull/124), branched from `dev` @ `d6902fc` / #123) — not independently verified.** Before declaring encrypted adoption success, scan all destination heads + `listAllRevisionsForUser` and CAS-reseal residual plaintext under the dest key (covers retry after `plaintext_reseal_failed`). Fail if anything remains unsealed. Regressions: tests 15–18 in `encrypted-guest-adoption-concurrency.test.ts`.
