@@ -10,7 +10,7 @@ import type {
   VaultDualBlobCasOutcome,
   VaultRawBlobCasOutcome,
 } from "@/lib/crypto/vault-raw-blob-cas";
-import { acceptanceFetch } from "@/lib/acceptance/acceptance-fetch";
+import { hostedStorageFetch } from "@/lib/acceptance/acceptance-fetch";
 
 /**
  * Browser-only hosted Postgres adapter for zero-knowledge CAS sealing.
@@ -20,8 +20,8 @@ export class HostedCasVaultStorage implements RevisionCapableVaultStorage {
   constructor(private readonly userId: string) {}
 
   private apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-    // Accountless local-guest (and acceptance) identity — Clerk cookie auth unchanged.
-    return acceptanceFetch(input, init, this.userId);
+    // Clerk cookies or gated acceptance identity — never local-guest headers.
+    return hostedStorageFetch(input, init, this.userId);
   }
 
   private async fetchFileSnapshot(path: string): Promise<{

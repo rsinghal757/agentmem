@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 import { getVaultStorage } from "@/lib/vault/storage";
 
 /** GET — counts of hosted note bodies / revisions still holding plaintext. */
 export async function GET() {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

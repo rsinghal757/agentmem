@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 import { getVaultStorage } from "@/lib/vault/storage";
 import { getVaultEncryptionSettingsStorage } from "@/lib/vault/encryption-settings-storage";
 import { HostedPlaintextPurgeBlockedError } from "@/lib/vault/hosted-seal-state";
 
 /** POST — remove revision rows that still hold plaintext markdown (client-sealed first). */
 export async function POST(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

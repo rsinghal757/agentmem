@@ -2,13 +2,15 @@
  * P1-3 — Browser acceptance: interrupted hosted V1→V2 migration must resume
  * through ordinary unlock + V1V2MigrationLifecycleHost against live Postgres.
  *
- * Runs in `bun run test:e2e:hardening` (ordinary production bake +
- * NEXT_PUBLIC_E2E_HARDENING_V1V2=1 for inert interrupt/seed hooks only).
+ * Runs in `bun run test:e2e:hardening` phase 2: gated acceptance bake
+ * (`ACCEPTANCE_E2E` + `NEXT_PUBLIC_ACCEPTANCE_E2E`) so hosted vault APIs see an
+ * authenticated acceptance identity. Guest `local-guest:…` headers no longer
+ * authorize hosted storage. `NEXT_PUBLIC_E2E_HARDENING_V1V2=1` enables interrupt/seed hooks only.
  */
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ACCOUNTLESS_USER_HEADER } from "@/lib/identity/accountless-shared";
+import { ACCEPTANCE_USER_HEADER } from "@/lib/acceptance/acceptance-mode";
 import { VAULT_PERSISTENCE_MODE_KEY } from "@/lib/vault/client/mode";
 import {
   assertAllHostedEnvelopesAreV2Bound,
@@ -118,8 +120,9 @@ async function switchToHostedModeAndReload(page: Page) {
   expect(mode).toBe("hosted");
 }
 
-function guestHeaders(userId: string): Record<string, string> {
-  return { [ACCOUNTLESS_USER_HEADER]: userId };
+/** Gated acceptance identity headers (never local-guest — hosted rejects those). */
+function acceptanceAuthHeaders(userId: string): Record<string, string> {
+  return { [ACCEPTANCE_USER_HEADER]: userId };
 }
 
 test.describe.configure({ mode: "serial" });
@@ -147,11 +150,11 @@ test("hosted V1→V2 interrupt → new context unlock resumes via lifecycle host
     const userId = await page.evaluate(() =>
       localStorage.getItem("agentmem:last-vault-user-id"),
     );
-    expect(userId).toMatch(/^local-guest:/);
+    expect(userId).toMatch(/^acceptance:/);
     logLines.push(`- userId: \`${userId}\``);
 
-    // Ensure subsequent navigations / fetches carry accountless identity.
-    await context.setExtraHTTPHeaders(guestHeaders(userId!));
+    // Ensure subsequent navigations / fetches carry gated acceptance identity.
+    await context.setExtraHTTPHeaders(acceptanceAuthHeaders(userId!));
 
     await enableVaultEncryption(page, PASSPHRASE);
     logLines.push("- encryption enabled + hosted policy synced");
@@ -233,7 +236,7 @@ test("hosted V1→V2 interrupt → new context unlock resumes via lifecycle host
     context = await browser.newContext({
       serviceWorkers: "allow",
       storageState,
-      extraHTTPHeaders: guestHeaders(userId!),
+      extraHTTPHeaders: acceptanceAuthHeaders(userId!),
     });
     page = await context.newPage();
     page.setDefaultTimeout(90_000);

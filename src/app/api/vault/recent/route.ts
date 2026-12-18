@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { vaultNotes } from "@/db/schema";
-import { requireUserId } from "@/lib/auth";
+import { requireHostedUserId } from "@/lib/auth";
 import { isEncryptedNoteEnvelope } from "@/lib/crypto/note-envelope";
 import { countWords, extractBody, parseFrontmatter } from "@/lib/vault/markdown";
 
@@ -19,7 +19,7 @@ function buildExcerpt(content: string) {
 
 /** GET /api/vault/recent?limit=8 — Most recently touched notes, newest first */
 export async function GET(request: Request) {
-  const userId = await requireUserId();
+  const userId = await requireHostedUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

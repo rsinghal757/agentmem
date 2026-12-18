@@ -29,6 +29,7 @@ import {
   type V1V2MigrationRuntimeSnapshot,
 } from "@/lib/vault/client/v1-v2-migration-lifecycle";
 import { isClerkPublishableKeyConfigured } from "@/lib/clerk/is-clerk-configured";
+import { canAttemptHostedStorageAuth } from "@/lib/acceptance/client-headers";
 import { readOfflineVaultUserId } from "@/lib/vault/client/offline-vault-user";
 
 export function VaultEncryptionSettings() {
@@ -88,6 +89,12 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
   }, [session, user?.id, serverFlag?.atRestEncryptionEnabled]);
 
   const loadServerPolicy = useCallback(async () => {
+    // Local-first guests cannot authorize hosted storage — skip the round-trip.
+    if (!canAttemptHostedStorageAuth()) {
+      setServerFlag(null);
+      setServerSyncError(null);
+      return;
+    }
     const result = await fetchHostedEncryptionPolicy();
     if (result.ok) {
       setServerFlag(result.state);
@@ -111,9 +118,14 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
     }
   }, [unlocked, refreshUnencryptedCount]);
 
-  const outOfSync = hostedPolicyOutOfSync(enabled, serverFlag);
+  const hostedAuthAvailable = canAttemptHostedStorageAuth();
+  const outOfSync =
+    hostedAuthAvailable && hostedPolicyOutOfSync(enabled, serverFlag);
 
   async function retryServerPolicySync() {
+    if (!canAttemptHostedStorageAuth()) {
+      return;
+    }
     setBusy(true);
     setError(null);
     setServerSyncError(null);
@@ -147,14 +159,16 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
       if (user?.id) {
         await prepareLocalVaultEncryptionAtRest(user.id);
       }
-      const sync = await syncHostedEncryptionPolicy(true);
-      if (!sync.ok) {
-        setServerSyncError(sync.message);
-        setError("Local encryption is on, but the hosted policy was not synced.");
-        refresh();
-        return;
+      if (canAttemptHostedStorageAuth()) {
+        const sync = await syncHostedEncryptionPolicy(true);
+        if (!sync.ok) {
+          setServerSyncError(sync.message);
+          setError("Local encryption is on, but the hosted policy was not synced.");
+          refresh();
+          return;
+        }
+        setServerFlag(sync.state);
       }
-      setServerFlag(sync.state);
       setPassphrase("");
       setConfirmPassphrase("");
       refresh();
@@ -195,14 +209,16 @@ function VaultEncryptionSettingsInner({ userId }: { userId: string | null }) {
       if (user?.id) {
         await prepareLocalVaultEncryptionAtRest(user.id);
       }
-      const sync = await syncHostedEncryptionPolicy(true);
-      if (!sync.ok) {
-        setServerSyncError(sync.message);
-        setError("Wrapped key imported locally, but the hosted policy was not synced.");
-        refresh();
-        return;
+      if (canAttemptHostedStorageAuth()) {
+        const sync = await syncHostedEncryptionPolicy(true);
+        if (!sync.ok) {
+          setServerSyncError(sync.message);
+          setError("Wrapped key imported locally, but the hosted policy was not synced.");
+          refresh();
+          return;
+        }
+        setServerFlag(sync.state);
       }
-      setServerFlag(sync.state);
       setImportWrapJson("");
       setImportPassphrase("");
       refresh();

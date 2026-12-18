@@ -1,9 +1,9 @@
 /**
- * Hardening Item 8 runner:
- * 1) migrate + build/start Next as an ordinary production server
- *    (NO ACCEPTANCE_E2E, NO Clerk keys)
- * 2) run production-hardening Playwright suite with real service workers
- * 3) tear down process groups (next-server) on success, failure, and signals
+ * Hardening Item 8 runner (two phases):
+ * 1) Ordinary production bake (NO ACCEPTANCE_E2E, NO Clerk) → production-hardening suite
+ * 2) Gated acceptance bake → hosted V1→V2 interrupted-resume (#112) — hosted storage
+ *    requires authenticated identity; guest headers no longer authorize vault APIs
+ * 3) Tear down process groups (next-server) on success, failure, and signals
  */
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -71,7 +71,7 @@ function killProcessTree(pid: number, signal: NodeJS.Signals) {
     try {
       process.kill(pid, signal);
     } catch {
-      // already gone
+      // ignore
     }
   }
 }
@@ -141,6 +141,7 @@ async function shutdown() {
     // ignore
   }
   await sleep(200);
+  shuttingDown = false;
 }
 
 function listOrphans(): string {
@@ -197,14 +198,10 @@ const databaseUrl =
   process.env.DATABASE_URL ??
   "postgresql://agentmem:agentmem@127.0.0.1:5432/agentmem_e2e";
 
-/** Ordinary production env: local vault on, acceptance off, Clerk absent. */
-const prodEnv: Record<string, string | undefined> = {
+const sharedClears: Record<string, string | undefined> = {
   DATABASE_URL: databaseUrl,
   NEXT_PUBLIC_ENABLE_LOCAL_VAULT: "true",
   AUTO_DB_MIGRATE: "true",
-  // Explicitly clear acceptance + Clerk so the bake is ordinary production.
-  ACCEPTANCE_E2E: "",
-  NEXT_PUBLIC_ACCEPTANCE_E2E: "",
   CLERK_SECRET_KEY: "",
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
   RAILWAY_ENVIRONMENT: "",
@@ -214,12 +211,73 @@ const prodEnv: Record<string, string | undefined> = {
   RAILWAY_DEPLOYMENT_ID: "",
   RAILWAY_PUBLIC_DOMAIN: "",
   VERCEL_ENV: "",
-  // Hardening-only: enables inert window.__agentmemE2E interrupt/seed hooks for
-  // the hosted V1→V2 resume browser case. Must stay unset in real deployments.
-  NEXT_PUBLIC_E2E_HARDENING_V1V2: "1",
   // CI/test-only opt-in for next.config NEXT_PUBLIC_E2E_* build guard.
   AGENTMEM_ALLOW_E2E_HOOKS: "1",
 };
+
+/** Ordinary production env: local vault on, acceptance off, Clerk absent. */
+const prodEnv: Record<string, string | undefined> = {
+  ...sharedClears,
+  ACCEPTANCE_E2E: "",
+  NEXT_PUBLIC_ACCEPTANCE_E2E: "",
+  // Present in the Item 8 bake so a single client flag set is fine; hooks are
+  // only exercised by the acceptance-phase V1→V2 suite.
+  NEXT_PUBLIC_E2E_HARDENING_V1V2: "1",
+};
+
+/**
+ * Gated acceptance env for #112 hosted V1→V2 resume.
+ * Hosted vault APIs require Clerk or this gated acceptance identity — never
+ * local-guest headers. Still hard-disabled in deploy contexts via acceptance-mode.ts.
+ */
+const acceptanceHostedEnv: Record<string, string | undefined> = {
+  ...sharedClears,
+  ACCEPTANCE_E2E: "1",
+  NEXT_PUBLIC_ACCEPTANCE_E2E: "true",
+  NEXT_PUBLIC_E2E_HARDENING_V1V2: "1",
+};
+
+async function bakeAndRun(options: {
+  label: string;
+  env: Record<string, string | undefined>;
+  testFile: string;
+  envArtifact: Record<string, unknown>;
+}): Promise<number> {
+  console.log(`[hardening] building Next.js (${options.label})…`);
+  const build = await run("bun", ["run", "build"], options.env);
+  if (build.code !== 0) {
+    throw new Error(`build failed (${options.label})`);
+  }
+
+  console.log("[hardening] starting Next.js on", BASE_URL, `(${options.label})`);
+  track("bun", ["run", "start", "--", "-p", PORT], options.env);
+  await waitForUrl(BASE_URL, 60_000);
+
+  writeFileSync(
+    join(ARTIFACTS, "hardening-env.json"),
+    JSON.stringify({ baseUrl: BASE_URL, ...options.envArtifact }, null, 2),
+  );
+
+  console.log(`[hardening] running Playwright ${options.testFile}…`);
+  const pw = await run(
+    "bunx",
+    [
+      "playwright",
+      "test",
+      "-c",
+      "e2e/playwright.hardening.config.ts",
+      options.testFile,
+    ],
+    {
+      ...options.env,
+      E2E_BASE_URL: BASE_URL,
+    },
+  );
+
+  await shutdown();
+  await assertNoOrphans();
+  return pw.code;
+}
 
 async function main() {
   console.log("[hardening] ensuring DB migrations…");
@@ -228,57 +286,41 @@ async function main() {
     throw new Error("db:migrate failed");
   }
 
-  console.log(
-    "[hardening] building Next.js as ordinary production (no ACCEPTANCE_E2E, no Clerk)…",
-  );
-  const build = await run("bun", ["run", "build"], prodEnv);
-  if (build.code !== 0) {
-    throw new Error("build failed");
-  }
-
-  console.log("[hardening] starting Next.js on", BASE_URL);
-  track("bun", ["run", "start", "--", "-p", PORT], prodEnv);
-  await waitForUrl(BASE_URL, 60_000);
-
-  writeFileSync(
-    join(ARTIFACTS, "hardening-env.json"),
-    JSON.stringify(
-      {
-        baseUrl: BASE_URL,
-        acceptanceE2E: false,
-        clerkKeys: false,
-        localVault: true,
-        serviceWorkers: "allow",
-      },
-      null,
-      2,
-    ),
-  );
-
-  console.log(
-    "[hardening] running Playwright production-hardening + hosted V1→V2 resume suite…",
-  );
-  const pw = await run(
-    "bunx",
-    [
-      "playwright",
-      "test",
-      "-c",
-      "e2e/playwright.hardening.config.ts",
-    ],
-    {
-      ...prodEnv,
-      E2E_BASE_URL: BASE_URL,
+  const item8 = await bakeAndRun({
+    label: "ordinary production — no ACCEPTANCE_E2E, no Clerk",
+    env: prodEnv,
+    testFile: "e2e/acceptance/production-hardening.e2e.ts",
+    envArtifact: {
+      phase: "item8-ordinary-production",
+      acceptanceE2E: false,
+      clerkKeys: false,
+      localVault: true,
+      serviceWorkers: "allow",
     },
-  );
-
-  await shutdown();
-  await assertNoOrphans();
-  if (pw.code !== 0) {
-    process.exit(pw.code);
+  });
+  if (item8 !== 0) {
+    process.exit(item8);
   }
+
+  const hostedResume = await bakeAndRun({
+    label: "gated acceptance — hosted V1→V2 resume (#112)",
+    env: acceptanceHostedEnv,
+    testFile: "e2e/acceptance/v1-v2-hosted-resume.e2e.ts",
+    envArtifact: {
+      phase: "v1v2-hosted-resume-acceptance",
+      acceptanceE2E: true,
+      clerkKeys: false,
+      localVault: true,
+      serviceWorkers: "allow",
+      hostedAuth: "acceptance-identity",
+    },
+  });
+  if (hostedResume !== 0) {
+    process.exit(hostedResume);
+  }
+
   console.log(
-    "[hardening] PASS — see artifacts/production-hardening-acceptance.log.md",
+    "[hardening] PASS — see artifacts/production-hardening-acceptance.log.md and artifacts/v1-v2-hosted-resume-hardening.log.md",
   );
 }
 

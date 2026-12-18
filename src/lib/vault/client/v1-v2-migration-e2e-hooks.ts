@@ -6,7 +6,7 @@ import {
   peekEnvelopeCipherVersion,
 } from "@/lib/crypto/note-envelope";
 import { getVaultKeySession } from "@/lib/crypto/vault-session";
-import { acceptanceFetch } from "@/lib/acceptance/acceptance-fetch";
+import { hostedStorageFetch } from "@/lib/acceptance/acceptance-fetch";
 import { normalizeVaultPath } from "@/lib/vault/paths";
 import { HostedCasVaultStorage } from "./hosted-cas-vault-storage";
 import {
@@ -62,7 +62,7 @@ async function putHostedCiphertext(path: string, content: string): Promise<{
   noteId: string;
   currentRevisionId: string;
 }> {
-  const response = await acceptanceFetch("/api/vault/files", {
+  const response = await hostedStorageFetch("/api/vault/files", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path: normalizeVaultPath(path), content }),
